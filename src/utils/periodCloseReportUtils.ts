@@ -195,16 +195,19 @@ export function buildPeriodCloseReport(
     });
   } else if (mode === '3d') {
     const allRoundIds = new Set(data.lottery3D.rounds.map((r) => r.id));
+    const consumedVoucherIds3D = new Set<string>();
     data.lottery3D.rounds.forEach((round) => {
       const rDate = (round.drawDate || '').slice(0, 10);
       if (rDate < periodStart || rDate > periodEnd) return;
 
       const vouchers = data.lottery3D.vouchers.filter(
         (v) =>
+          !consumedVoucherIds3D.has(v.id) &&
           (v.roundId ? v.roundId === round.id : !v.roundId && (v.createdAt || '').slice(0, 10) === rDate) &&
           v.status !== 'cancelled' &&
           !v.deletedAt
       );
+      vouchers.forEach((v) => consumedVoucherIds3D.add(v.id));
       const forwards = data.lottery3D.forwardSlips.filter(
         (f) => f.roundId === round.id && !(f as any).deletedAt
       );
@@ -229,6 +232,7 @@ export function buildPeriodCloseReport(
     });
 
     const orphaned = data.lottery3D.vouchers.filter((v) => {
+      if (consumedVoucherIds3D.has(v.id)) return false;
       const d = (v.createdAt || '').slice(0, 10);
       return d >= periodStart && d <= periodEnd && v.status !== 'cancelled' && !v.deletedAt && (!v.roundId || !allRoundIds.has(v.roundId));
     });

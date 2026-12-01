@@ -50,7 +50,8 @@ import {
   computeStatementGrandTotals,
   getStatementDateRange,
   getStatementPeriodLabel,
-  StatementPeriodPreset
+  StatementPeriodPreset,
+  resolveThreeDVoucherTotals
 } from '../utils/statementUtils';
 import {
   COMMISSION_UPDATED_EVENT,
@@ -257,16 +258,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Excel Export Handlers
   const handleExport3DExcel = () => {
-    const data = lottery3D.vouchers.map((v, i) => ({
-      'စဉ်': i + 1,
-      'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
-      'ဝယ်သူအမည်': v.customerName,
-      'ဖုန်း': ((v) as { customerPhone?: string }).customerPhone || '-',
-      'စုစုပေါင်းထိုးငွေ': v.subtotal,
-      'ကော်မရှင်': v.discountAmount,
-      'ပေးငွေ': v.netPayable,
-      'ရက်စွဲ': new Date(v.createdAt).toLocaleString()
-    }));
+    const globalRates3D = getCustomerCommissionRatesByMode()['3d'] || {};
+    const roundRates3D = getAllRoundCustomerCommissions();
+    const data = lottery3D.vouchers
+      .filter(v => !v.deletedAt && v.status !== 'cancelled')
+      .map((v, i) => {
+        const totals = resolveThreeDVoucherTotals({
+          voucher: v,
+          roundId: v.roundId,
+          defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
+          globalRates: globalRates3D,
+          roundRates: roundRates3D
+        });
+        return {
+          'စဉ်': i + 1,
+          'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
+          'ဝယ်သူအမည်': v.customerName,
+          'ဖုန်း': ((v) as { customerPhone?: string }).customerPhone || '-',
+          'စုစုပေါင်းထိုးငွေ': totals.gross,
+          'ကော်မရှင်': totals.discountAmount,
+          'ပေးငွေ': totals.netPayable,
+          'ရက်စွဲ': new Date(v.createdAt).toLocaleString()
+        };
+      });
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, '3D Sales');
@@ -611,6 +625,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     // 3D Vouchers
     if (statementMode === 'all' || statementMode === '3d') {
+      const globalRates3D = getCustomerCommissionRatesByMode()['3d'] || {};
+      const roundRates3D = getAllRoundCustomerCommissions();
       const roundDate3DMap = new Map(lottery3D.rounds.map(r => [r.id, (r.drawDate || '').slice(0, 10)]));
       lottery3D.vouchers
         .filter(v => {
@@ -619,6 +635,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           return d >= stmtStartDate && d <= stmtEndDate;
         })
         .forEach(v => {
+          const totals = resolveThreeDVoucherTotals({
+            voucher: v,
+            roundId: v.roundId,
+            defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
+            globalRates: globalRates3D,
+            roundRates: roundRates3D
+          });
           const itemsStr = v.items?.map(it => `${it.number}=${it.amount}${it.betType === 'rumble' ? 'R' : ''}`).join(', ') || '-';
           rows.push({
             'စဉ်': idx++,
@@ -628,9 +651,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
             'ဖုန်းနံပါတ်': ((v) as { customerPhone?: string }).customerPhone || '-',
             'ထိုးဂဏန်းများ': itemsStr,
-            'မူလထိုးကြေး (ကျပ်)': v.subtotal ?? v.items?.reduce((s, it) => s + (it.amount || 0), 0) ?? 0,
-            'အောက်လက်ကော်မရှင် (ကျပ်)': v.discountAmount || 0,
-            'အမှန်ပေးငွေ (ကျပ်)': v.netPayable || 0,
+            'မူလထိုးကြေး (ကျပ်)': totals.gross,
+            'အောက်လက်ကော်မရှင် (ကျပ်)': totals.discountAmount,
+            'အမှန်ပေးငွေ (ကျပ်)': totals.netPayable,
             'ငွေရှင်းပြီးမှု': v.isPaid ? 'ရှင်းပြီး' : 'ကြွေးကျန်',
             'ပေါက်မဲ': v.items?.some(it => it.isWon) ? 'ပေါက်မဲရှိ' : '-'
           });
@@ -750,23 +773,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
 
     // 3D
-    archive3DVouchers.forEach(v => {
-      const itemsStr = v.items?.map(it => `${it.number}=${it.amount}${it.betType === 'rumble' ? 'R' : ''}`).join(', ') || '-';
-      rows.push({
-        'စဉ်': idx++,
-        'လုပ်ငန်း': 'အိုးစည်လေး (3D)',
-        'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
-        'ရက်စွဲ/အချိန်': v.createdAt ? new Date(v.createdAt).toLocaleString('en-GB') : '-',
-        'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
-        'ဖုန်းနံပါတ်': ((v) as { customerPhone?: string }).customerPhone || '-',
-        'ထိုးဂဏန်းများ': itemsStr,
-        'မူလထိုးကြေး (ကျပ်)': v.subtotal ?? v.items?.reduce((s, it) => s + (it.amount || 0), 0) ?? 0,
-        'အောက်လက်ကော်မရှင် (ကျပ်)': v.discountAmount || 0,
-        'အမှန်ပေးငွေ (ကျပ်)': v.netPayable || 0,
-        'ငွေရှင်းပြီးမှု': v.isPaid ? 'ရှင်းပြီး' : 'ကြွေးကျန်',
-        'ပေါက်မဲ': v.items?.some(it => it.isWon) ? 'ပေါက်မဲရှိ' : '-'
+    const globalRates3DArchive = getCustomerCommissionRatesByMode()['3d'] || {};
+    const roundRates3DArchive = getAllRoundCustomerCommissions();
+    archive3DVouchers
+      .filter(v => !v.deletedAt && v.status !== 'cancelled')
+      .forEach(v => {
+        const totals = resolveThreeDVoucherTotals({
+          voucher: v,
+          roundId: v.roundId,
+          defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
+          globalRates: globalRates3DArchive,
+          roundRates: roundRates3DArchive
+        });
+        const itemsStr = v.items?.map(it => `${it.number}=${it.amount}${it.betType === 'rumble' ? 'R' : ''}`).join(', ') || '-';
+        rows.push({
+          'စဉ်': idx++,
+          'လုပ်ငန်း': 'အိုးစည်လေး (3D)',
+          'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
+          'ရက်စွဲ/အချိန်': v.createdAt ? new Date(v.createdAt).toLocaleString('en-GB') : '-',
+          'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
+          'ဖုန်းနံပါတ်': ((v) as { customerPhone?: string }).customerPhone || '-',
+          'ထိုးဂဏန်းများ': itemsStr,
+          'မူလထိုးကြေး (ကျပ်)': totals.gross,
+          'အောက်လက်ကော်မရှင် (ကျပ်)': totals.discountAmount,
+          'အမှန်ပေးငွေ (ကျပ်)': totals.netPayable,
+          'ငွေရှင်းပြီးမှု': v.isPaid ? 'ရှင်းပြီး' : 'ကြွေးကျန်',
+          'ပေါက်မဲ': v.items?.some(it => it.isWon) ? 'ပေါက်မဲရှိ' : '-'
+        });
       });
-    });
 
     // Football
     archiveFootballSlips.forEach(s => {
@@ -4446,6 +4480,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     const toddSet = is3D && /^\d{3}$/.test(winNum) && (lottery3D.settings.defaultToddMultiplier ?? 0) > 0
                       ? new Set(getToddWinningNumbers(winNum))
                       : null;
+                    const globalRates3DModal = is3D ? (getCustomerCommissionRatesByMode()['3d'] || {}) : undefined;
+                    const roundRates3DModal = is3D ? getAllRoundCustomerCommissions() : undefined;
 
                     return vouchersToDisplay.map((v: any, index: number) => {
                       const itemsStr = v.items
@@ -4456,6 +4492,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       const hasWonItem = v.items
                         ? v.items.some((it: any) => it.isWon || it.number === winNum || (toddSet?.has(String(it.number || '').trim()) ?? false))
                         : (v.status === 'settled' && (v.outcome === 'won' || v.outcome === 'half_won'));
+                      const displayAmount3D = is3D
+                        ? resolveThreeDVoucherTotals({
+                            voucher: v,
+                            roundId: selectedRecord.rawRoundId || v.roundId,
+                            defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
+                            globalRates: globalRates3DModal,
+                            roundRates: roundRates3DModal
+                          }).netPayable
+                        : (v.netPayable || v.subtotal || v.stakeAmount);
 
                       return (
                         <div key={v.id || index} className="p-2.5 hover:bg-slate-50 transition-colors flex items-center justify-between text-[11px]">
@@ -4475,7 +4520,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </div>
                           </div>
                           <div className="text-right shrink-0">
-                            <span className="font-bold font-mono text-slate-900 block">{formatAmount(v.netPayable || v.subtotal || v.stakeAmount, currency)}</span>
+                            <span className="font-bold font-mono text-slate-900 block">{formatAmount(displayAmount3D, currency)}</span>
                             <span className={`text-[10px] ${(isFB ? v.status === 'settled' : v.isPaid) ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
                               {isFB
                                 ? (v.status === 'settled' ? 'ရှင်းပြီး ✓' : 'ဖွင့်လှစ်ဆဲ')

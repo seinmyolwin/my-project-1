@@ -31,6 +31,12 @@ import { cleanMasterAgentName } from '../utils/storage';
 import { formatAmount, getToddWinningNumbers } from '../utils/lotteryUtils';
 import { printVoucherSlip } from '../utils/printUtils';
 import { getRawClips, findRawClipForVoucher, RawBetClip } from '../utils/rawClipsUtils';
+import { resolveThreeDVoucherTotals } from '../utils/statementUtils';
+import {
+  COMMISSION_UPDATED_EVENT,
+  getCustomerCommissionRates,
+  getAllRoundCustomerCommissions
+} from '../utils/commissionUtils';
 
 interface VouchersViewProps {
   onOpenPrintVoucher: (voucher: Voucher) => void;
@@ -97,12 +103,32 @@ export const VouchersView: React.FC<VouchersViewProps> = ({
 
   const [customerFilter, setCustomerFilter] = useState<string>('all');
   const [rawClips, setRawClips] = useState<RawBetClip[]>(() => getRawClips());
+  const [commissionRevision, setCommissionRevision] = useState(0);
 
   useEffect(() => {
     const syncClips = () => setRawClips(getRawClips());
+    const onCommUpdated = () => setCommissionRevision((r) => r + 1);
     window.addEventListener('shwe_raw_clips_updated', syncClips);
-    return () => window.removeEventListener('shwe_raw_clips_updated', syncClips);
+    window.addEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    return () => {
+      window.removeEventListener('shwe_raw_clips_updated', syncClips);
+      window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    };
   }, []);
+
+  const { globalRates3D, roundRates3D } = useMemo(() => ({
+    globalRates3D: getCustomerCommissionRates('3d'),
+    roundRates3D: getAllRoundCustomerCommissions()
+  }), [commissionRevision, activeRound?.id]);
+
+  const getResolved3DTotals = (v: Voucher) =>
+    resolveThreeDVoucherTotals({
+      voucher: v,
+      roundId: v.roundId || activeRound?.id,
+      defaultDownlineRate: settings.defaultCustomerDiscount ?? 0,
+      globalRates: globalRates3D,
+      roundRates: roundRates3D
+    });
 
   useEffect(() => {
     if (focusedVoucher?.voucherNo) {
@@ -159,6 +185,7 @@ export const VouchersView: React.FC<VouchersViewProps> = ({
 
   // Copy raw customer voucher text for SMS/Chat
   const handleCopyVoucherText = (v: Voucher) => {
+    const totals = getResolved3DTotals(v);
     const lines = v.items.map((i) => `${i.number} = ${formatAmount(i.amount, settings.currency)}`).join('\n');
     const text = `🧾 ${settings.shopName} (အိုးစည်လေး 3D)
 ဘောင်ချာအမှတ်: ${v.voucherNo}
@@ -167,9 +194,9 @@ export const VouchersView: React.FC<VouchersViewProps> = ({
 ------------------------
 ${lines}
 ------------------------
-စုစုပေါင်း: ${formatAmount(v.subtotal, settings.currency)}
-လျှော့ငွေ: ${formatAmount(v.discountAmount, settings.currency)}
-အသားတင်ပေးချေငွေ: ${formatAmount(v.netPayable, settings.currency)}
+စုစုပေါင်း: ${formatAmount(totals.gross, settings.currency)}
+လျှော့ငွေ (${totals.discountPercent}%): ${formatAmount(totals.discountAmount, settings.currency)}
+အသားတင်ပေးချေငွေ: ${formatAmount(totals.netPayable, settings.currency)}
 
 ${settings.voucherFooterMessage || 'ကျေးဇူးတင်ပါသည်'}`;
 
@@ -786,16 +813,29 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
                     </div>
 
                     {/* Total & Payable */}
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between font-mono">
-                      <div>
-                        <span className="text-[10px] text-slate-400 block uppercase font-sans">
-                          အသားတင် ပေးချေငွေ:
-                        </span>
-                        <span className="text-base font-black text-emerald-700">
-                          {formatAmount(v.netPayable, settings.currency)}
-                        </span>
-                      </div>
-                    </div>
+                    {(() => {
+                      const totals = getResolved3DTotals(v);
+                      return (
+                        <div className="pt-2 border-t border-slate-100 flex items-center justify-between font-mono">
+                          <div>
+                            <span className="text-[10px] text-slate-400 block uppercase font-sans">
+                              အသားတင် ပေးချေငွေ:
+                            </span>
+                            <span className="text-base font-black text-emerald-700">
+                              {formatAmount(totals.netPayable, settings.currency)}
+                            </span>
+                          </div>
+                          {totals.discountAmount > 0 && (
+                            <div className="text-right text-[10px] text-slate-500">
+                              <span>မူလ {formatAmount(totals.gross, settings.currency)}</span>
+                              <span className="block text-amber-700 font-bold">
+                                ကော် {totals.discountPercent}% (-{formatAmount(totals.discountAmount, settings.currency)})
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Card Action Buttons */}
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1 font-sans">

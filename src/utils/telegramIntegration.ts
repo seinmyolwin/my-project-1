@@ -19,6 +19,7 @@ export interface TelegramIncomingOrder {
   status: 'pending_review' | 'approved' | 'rejected';
   timestamp: number;
   notes?: string;
+  voucherId?: string;
 }
 
 export interface TelegramBotInfo {

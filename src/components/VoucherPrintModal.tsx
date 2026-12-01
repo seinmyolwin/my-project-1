@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Printer,
@@ -15,6 +15,12 @@ import { useLottery } from '../context/LotteryContext';
 import { formatAmount, getToddWinningNumbers } from '../utils/lotteryUtils';
 import { printVoucherSlip } from '../utils/printUtils';
 import { findRawClipForVoucher } from '../utils/rawClipsUtils';
+import { resolveThreeDVoucherTotals } from '../utils/statementUtils';
+import {
+  COMMISSION_UPDATED_EVENT,
+  getCustomerCommissionRates,
+  getAllRoundCustomerCommissions
+} from '../utils/commissionUtils';
 
 interface VoucherPrintModalProps {
   voucher: Voucher | null;
@@ -26,9 +32,27 @@ export const VoucherPrintModal: React.FC<VoucherPrintModalProps> = ({ voucher, o
   const { settings, activeRound } = useLottery();
   const [copied, setCopied] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
+  const [commissionRevision, setCommissionRevision] = useState(0);
   const printRef = useRef<HTMLDivElement>(null);
 
-  if (!voucher) return null;
+  useEffect(() => {
+    const onCommUpdated = () => setCommissionRevision((r) => r + 1);
+    window.addEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    return () => window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+  }, []);
+
+  const totals = useMemo(() => {
+    if (!voucher) return null;
+    return resolveThreeDVoucherTotals({
+      voucher,
+      roundId: voucher.roundId || activeRound?.id,
+      defaultDownlineRate: settings.defaultCustomerDiscount ?? 0,
+      globalRates: getCustomerCommissionRates('3d'),
+      roundRates: getAllRoundCustomerCommissions()
+    });
+  }, [voucher, activeRound?.id, settings.defaultCustomerDiscount, commissionRevision]);
+
+  if (!voucher || !totals) return null;
 
   const isMyanmar = settings.language === 'my';
   const isSettledRound = activeRound?.status === 'settled' && !!activeRound?.winningNumber;
@@ -61,8 +85,8 @@ export const VoucherPrintModal: React.FC<VoucherPrintModalProps> = ({ voucher, o
 --------------------------------
 ${lines}
 --------------------------------
-စုစုပေါင်း: ${formatAmount(voucher.subtotal, settings.currency)}
-${voucher.discountAmount > 0 ? `လျှော့ငွေ (${voucher.discountPercent}%): -${formatAmount(voucher.discountAmount, settings.currency)}\n` : ''}အသားတင် ကျသင့်ငွေ: ${formatAmount(voucher.netPayable, settings.currency)}
+စုစုပေါင်း: ${formatAmount(totals.gross, settings.currency)}
+${totals.discountAmount > 0 ? `လျှော့ငွေ (${totals.discountPercent}%): -${formatAmount(totals.discountAmount, settings.currency)}\n` : ''}အသားတင် ကျသင့်ငွေ: ${formatAmount(totals.netPayable, settings.currency)}
 ငွေပေးချေမှု: ${voucher.isPaid ? 'ငွေပေးချေပြီး' : 'ကြွေးကျန်'}
 
 ${settings.voucherFooterMessage || 'ဘောင်ချာအား ပေါက်ဂဏန်းထွက်သည်အထိ သိမ်းဆည်းထားပါ'}`;
@@ -218,17 +242,17 @@ ${settings.voucherFooterMessage || 'ဘောင်ချာအား ပေါ�
               <div className="space-y-0.5 text-[11px]">
                 <div className="flex justify-between text-slate-600">
                   <span>စုစုပေါင်း ({voucher.items.length} ကွက်):</span>
-                  <span>{formatAmount(voucher.subtotal, settings.currency)}</span>
+                  <span>{formatAmount(totals.gross, settings.currency)}</span>
                 </div>
-                {voucher.discountAmount > 0 && (
+                {totals.discountAmount > 0 && (
                   <div className="flex justify-between text-rose-600">
-                    <span>လျှော့ငွေ ({voucher.discountPercent}%):</span>
-                    <span>-{formatAmount(voucher.discountAmount, settings.currency)}</span>
+                    <span>လျှော့ငွေ ({totals.discountPercent}%):</span>
+                    <span>-{formatAmount(totals.discountAmount, settings.currency)}</span>
                   </div>
                 )}
                 <div className="flex justify-between font-black text-xs text-slate-950 pt-1 border-t border-slate-300">
                   <span>ကျသင့်ငွေ စုစုပေါင်း:</span>
-                  <span className="text-indigo-950">{formatAmount(voucher.netPayable, settings.currency)}</span>
+                  <span className="text-indigo-950">{formatAmount(totals.netPayable, settings.currency)}</span>
                 </div>
               </div>
 

@@ -30,6 +30,7 @@ import {
   getAllRoundUplineCommissions,
   getCustomerCommissionRates,
   getAllRoundCustomerCommissions,
+  resolveCustomerCommissionRate,
   COMMISSION_UPDATED_EVENT
 } from '../utils/commissionUtils';
 import { calculateThreeDSingleRoundStatement, getVoucherGrossTurnover } from '../utils/statementUtils';
@@ -37,6 +38,9 @@ import { evaluateWinnings, exportLotteryDataToExcel, calculate3DForwardMasterPay
 import { getLocalDateString, safeRound, calculatePayout } from '../utils/moneyUtils';
 import { generateUpToDate3DRounds } from '../utils/thaiLotteryApi';
 import { generateSubmissionFingerprint, isDuplicateSubmission } from '../utils/transactionUtils';
+import { merge3DVouchersNoDuplicates } from '../utils/deduplicationUtils';
+import { clearRawClipsByCategory } from '../utils/rawClipsUtils';
+import { updateTelegramOrderOnServer } from '../utils/telegramIntegration';
 import { TELEGRAM_STORAGE_KEYS } from '../utils/backupUtils';
 import { triggerRibbonsCelebration } from '../utils/audioUtils';
 import { runIdMigration } from '../utils/idMigration';
@@ -44,6 +48,60 @@ import { runPhonePurgeMigration } from '../utils/migrationUtils';
 import { generateUUID } from '../utils/restorePoints';
 import { getDeviceShortCode } from '../utils/deviceId';
 import { assertDateOpen, dateOfRound } from '../utils/periodGuard';
+
+function normalizeLoaded3DVouchers(loaded: unknown): Voucher[] {
+  if (!loaded || !Array.isArray(loaded)) return [];
+  return loaded.map((v: Voucher) => {
+    const gross = getVoucherGrossTurnover(v);
+    if (gross > 0 && (v.subtotal !== gross || (v.subtotal % 50 !== 0))) {
+      const disc = v.discountPercent ? safeRound((gross * v.discountPercent) / 100) : safeRound(v.discountAmount || 0);
+      return {
+        ...v,
+        subtotal: gross,
+        discountAmount: disc,
+        netPayable: Math.max(0, safeRound(gross - disc))
+      };
+    }
+    return v;
+  });
+}
+
+function prune3DRoundCommissionKeys(targetRoundId?: string) {
+  try {
+    let changed = false;
+    const keys = ['shwe_round_customer_commissions_v1', 'shwe_round_upline_commissions_v1'];
+    keys.forEach((storageKey) => {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      let keyModified = false;
+      if (targetRoundId) {
+        const specificKey = `3d-${targetRoundId}`;
+        if (Object.prototype.hasOwnProperty.call(parsed, specificKey)) {
+          delete parsed[specificKey];
+          keyModified = true;
+        }
+      } else {
+        Object.keys(parsed).forEach((k) => {
+          if (k.startsWith('3d-')) {
+            delete parsed[k];
+            keyModified = true;
+          }
+        });
+      }
+      if (keyModified) {
+        localStorage.setItem(storageKey, JSON.stringify(parsed));
+        changed = true;
+      }
+    });
+    if (changed && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(COMMISSION_UPDATED_EVENT));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface LotteryContextType {
   settings: AppSettings;
@@ -125,7 +183,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!active) return;
         // Reload potentially migrated data so state stays synchronized with localStorage
         setRounds(loadStoredData(STORAGE_KEYS.ROUNDS, INITIAL_ROUNDS));
-        setVouchers(loadStoredData<Voucher[]>(STORAGE_KEYS.VOUCHERS, []));
+        setVouchers(normalizeLoaded3DVouchers(loadStoredData<Voucher[]>(STORAGE_KEYS.VOUCHERS, [])));
         setForwardSlips(loadStoredData<ForwardSlip[]>(STORAGE_KEYS.FORWARD_SLIPS, []));
         setMigrationDone(true);
       });
@@ -205,20 +263,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [rawVouchers, setVouchers] = useState<Voucher[]>(() => {
     const loaded = loadStoredData<Voucher[]>(STORAGE_KEYS.VOUCHERS, []);
-    if (!loaded || !Array.isArray(loaded)) return [];
-    return loaded.map(v => {
-      const gross = getVoucherGrossTurnover(v);
-      if (gross > 0 && (v.subtotal !== gross || (v.subtotal % 50 !== 0))) {
-        const disc = v.discountPercent ? Math.round((gross * v.discountPercent) / 100) : (v.discountAmount || 0);
-        return {
-          ...v,
-          subtotal: gross,
-          discountAmount: disc,
-          netPayable: gross - disc
-        };
-      }
-      return v;
-    });
+    return normalizeLoaded3DVouchers(loaded);
   });
   const vouchers = useMemo(() => rawVouchers.filter(v => !v.deletedAt && v.status !== 'cancelled'), [rawVouchers]);
 
@@ -260,7 +305,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     if (!migrationDone) return;
     saveStoredData(STORAGE_KEYS.ROUNDS, rawRounds);
-  }, [rounds, migrationDone]);
+  }, [rawRounds, migrationDone]);
 
   useEffect(() => {
     if (!migrationDone) return;
@@ -270,12 +315,12 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     if (!migrationDone) return;
     saveStoredData(STORAGE_KEYS.VOUCHERS, rawVouchers);
-  }, [vouchers, migrationDone]);
+  }, [rawVouchers, migrationDone]);
 
   useEffect(() => {
     if (!migrationDone) return;
     saveStoredData(STORAGE_KEYS.FORWARD_SLIPS, rawForwardSlips);
-  }, [forwardSlips, migrationDone]);
+  }, [rawForwardSlips, migrationDone]);
 
   useEffect(() => {
     if (!migrationDone) return;
@@ -355,20 +400,61 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const updatedForwards = rawForwardSlips.map(f =>
       f.roundId === roundId ? ({ ...f, deletedAt: nowIso, deletedReason: reason, deletedBy: 'user' } as any) : f);
 
-    // Linked telegram orders go back to pending (unchanged behaviour)
-    const deletedVoucherIds = new Set(rawVouchers.filter(v => v.roundId === roundId).map(v => v.id));
+    const roundVouchers = rawVouchers.filter(v => v.roundId === roundId);
+    const deletedVoucherIds = new Set(roundVouchers.map(v => v.id));
+    const deletedVoucherNos = new Set(roundVouchers.map(v => v.voucherNo).filter(Boolean));
     const toSave: Record<string, any> = {
       [STORAGE_KEYS.ROUNDS]: updatedRounds,
       [STORAGE_KEYS.VOUCHERS]: updatedVouchers,
       [STORAGE_KEYS.FORWARD_SLIPS]: updatedForwards,
     };
+
+    let rawClipsChanged = false;
+    try {
+      const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
+      if (rawStored) {
+        const parsed = JSON.parse(rawStored);
+        if (Array.isArray(parsed)) {
+          const updatedClips = parsed.map((c: any) => {
+            if (!c || c.deletedAt) return c;
+            const is3DClip = !c.category || c.category === '3d';
+            const matchesRound = c.roundId === roundId;
+            const matchesVoucher =
+              (c.voucherNumber && (deletedVoucherNos.has(c.voucherNumber) || deletedVoucherIds.has(c.voucherNumber))) ||
+              (c.id && deletedVoucherIds.has(c.id));
+            if (is3DClip && (matchesRound || matchesVoucher)) {
+              rawClipsChanged = true;
+              return { ...c, deletedAt: nowIso, deletedReason: reason };
+            }
+            return c;
+          });
+          if (rawClipsChanged) {
+            toSave['shwe_mingalar_copied_raw_texts'] = updatedClips;
+          }
+        }
+      }
+    } catch {
+      // ignore malformed raw clips storage
+    }
+
+    const resetOrderIds: string[] = [];
     try {
       const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
       if (tgStored) {
         const parsed = JSON.parse(tgStored);
         if (Array.isArray(parsed)) {
-          toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = parsed.map((o: any) =>
-            o.voucherId && deletedVoucherIds.has(o.voucherId) ? { ...o, status: 'pending_review', voucherId: undefined } : o);
+          toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = parsed.map((o: any) => {
+            const matchedById = o.voucherId && deletedVoucherIds.has(o.voucherId);
+            const matchedByNote =
+              (!o.category || o.category === '3d') &&
+              o.notes &&
+              Array.from(deletedVoucherNos).some((vNo) => vNo && String(o.notes).includes(vNo));
+            if (matchedById || matchedByNote) {
+              if (o.id) resetOrderIds.push(o.id);
+              return { ...o, status: 'pending_review', voucherId: undefined };
+            }
+            return o;
+          });
         }
       }
     } catch {
@@ -382,6 +468,16 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     toSave[STORAGE_KEYS.ACTIVE_ROUND_ID] = nextActiveId;
 
     saveMultipleAtomic(toSave);
+    prune3DRoundCommissionKeys(roundId);
+    if (rawClipsChanged && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+    }
+    if (resetOrderIds.length > 0 && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_telegram_orders_updated'));
+      resetOrderIds.forEach((oid) => {
+        updateTelegramOrderOnServer(oid, { status: 'pending_review' }).catch(() => {});
+      });
+    }
     setRounds(updatedRounds);
     setActiveRoundIdState(nextActiveId);
     setVouchers(updatedVouchers);
@@ -403,6 +499,22 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       throw new Error('ပေါက်ကြေး သတ်မှတ်ထားခြင်း မရှိသေးပါ (Settings တွင် ပြင်ဆင်ပါ)');
     }
 
+    // Strip customerPhone (Rule 5F)
+    const { customerPhone: _discardPhone, ...cleanVoucherData } = voucherData as any;
+    const normalizedCustomerName = (cleanVoucherData.customerName || 'အထွေထွေ').trim() || 'အထွေထွေ';
+
+    const fp = generateSubmissionFingerprint('3D_ADD_VOUCHER', {
+      roundId: cleanVoucherData.roundId,
+      customerName: normalizedCustomerName,
+      items: Array.isArray(cleanVoucherData.items)
+        ? cleanVoucherData.items.map((i: any) => `${String(i.number || '').trim()}:${Number(i.amount) || 0}:${i.betType || 'straight'}`)
+        : [],
+      subtotal: Number(cleanVoucherData.subtotal) || 0
+    });
+    if (isDuplicateSubmission(fp, 1500)) {
+      throw new Error('ဘောင်ချာ ထပ်မံတင်သွင်းခြင်းကို တားဆီးထားပါသည် (Duplicate blocked)');
+    }
+
     const shortCode = getDeviceShortCode();
     let counter = 1;
     try {
@@ -414,16 +526,34 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     localStorage.setItem('voucher_counter_v1', String(counter));
     const pad = String(counter).padStart(6, '0');
 
-    // Strip customerPhone (Rule 5F)
-    const { customerPhone: _discardPhone, ...cleanVoucherData } = voucherData as any;
+    const gross = getVoucherGrossTurnover(cleanVoucherData);
+    const defaultRate = typeof settings.defaultCustomerDiscount === 'number' ? settings.defaultCustomerDiscount : 0;
+    const resolvedComm = resolveCustomerCommissionRate({
+      mode: '3d',
+      roundKey: `3d-${cleanVoucherData.roundId}`,
+      customerName: normalizedCustomerName,
+      defaultRate
+    });
+    const effectiveRate = resolvedComm.isExplicit
+      ? resolvedComm.rate
+      : (typeof cleanVoucherData.discountPercent === 'number' && cleanVoucherData.discountPercent >= 0
+          ? cleanVoucherData.discountPercent
+          : resolvedComm.rate);
+    const discountAmount = effectiveRate > 0 ? safeRound((gross * effectiveRate) / 100) : 0;
+    const netPayable = Math.max(0, safeRound(gross - discountAmount));
 
     const newVoucher: Voucher = {
       ...cleanVoucherData,
+      customerName: normalizedCustomerName,
       customerPhone: undefined,
+      subtotal: gross,
+      discountPercent: effectiveRate,
+      discountAmount,
+      netPayable,
       id: generateUUID(),
       voucherNo: `${shortCode}-V-${pad}`,
       createdAt: new Date().toISOString(),
-      lowerCommissionRate: settings.defaultCustomerDiscount ?? 0,
+      lowerCommissionRate: effectiveRate,
       payoutMultiplier: settings.defaultMultiplier,
       snapshotSource: 'created'
     };
@@ -442,16 +572,23 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!activeRound || activeRound.status !== 'open') {
       throw new Error('ထီပွဲစဉ် ပိတ်သွားပြီဖြစ်သဖြင့် စာရင်း ထည့်သွင်း၍ မရတော့ပါ');
     }
-    const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
-    const effectiveDiscountPct = typeof settings.defaultCustomerDiscount === 'number'
+    const finalCustomerName = (customerName || 'အထွေထွေ').trim() || 'အထွေထွေ';
+    const subtotal = safeRound(items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0));
+    const defaultRate = typeof settings.defaultCustomerDiscount === 'number'
       ? settings.defaultCustomerDiscount
       : 0;
+    const effectiveDiscountPct = resolveCustomerCommissionRate({
+      mode: '3d',
+      roundKey: `3d-${activeRound.id}`,
+      customerName: finalCustomerName,
+      defaultRate
+    }).rate;
     const discountAmount = effectiveDiscountPct > 0 ? safeRound((subtotal * effectiveDiscountPct) / 100) : 0;
-    const netPayable = safeRound(subtotal - discountAmount);
+    const netPayable = Math.max(0, safeRound(subtotal - discountAmount));
 
     return addVoucher({
       roundId: activeRound.id,
-      customerName: customerName || 'အထွေထွေ',
+      customerName: finalCustomerName,
       items,
       subtotal,
       discountPercent: effectiveDiscountPct,
@@ -464,7 +601,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [activeRound, addVoucher, settings.defaultCustomerDiscount]);
 
   const updateVoucher = useCallback((id: string, data: Partial<Voucher>) => {
-    const existingVoucher = vouchers.find(v => v.id === id);
+    const existingVoucher = rawVouchers.find(v => v.id === id && !v.deletedAt);
     if (existingVoucher) {
       assertDateOpen('3D', dateOfRound('3D', existingVoucher.roundId), 'ဘောင်ချာပြင်ဆင်ခြင်း');
     }
@@ -477,7 +614,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
             const parsed = JSON.parse(rawStored);
             if (Array.isArray(parsed)) {
               const updatedClips = parsed.map((c: any) =>
-                (c.voucherNumber === target.voucherNo || c.voucherNumber === id)
+                ((!c.category || c.category === '3d') && (c.voucherNumber === target.voucherNo || c.voucherNumber === id || c.id === id))
                   ? { ...c, customerName: data.customerName }
                   : c
               );
@@ -489,14 +626,48 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           // ignore
         }
       }
-      return prev.map(v => (v.id === id ? { ...v, ...data } : v));
+      return prev.map(v => {
+        if (v.id !== id) return v;
+        const merged = { ...v, ...data };
+        const shouldRecalcFinancials =
+          data.customerName !== undefined ||
+          data.items !== undefined ||
+          data.subtotal !== undefined ||
+          data.discountPercent !== undefined;
+        if (!shouldRecalcFinancials) return merged;
+
+        const nextCustomerName = (merged.customerName || 'အထွေထွေ').trim() || 'အထွေထွေ';
+        const gross = getVoucherGrossTurnover(merged);
+        const defaultRate = typeof settings.defaultCustomerDiscount === 'number' ? settings.defaultCustomerDiscount : 0;
+        const resolved = resolveCustomerCommissionRate({
+          mode: '3d',
+          roundKey: `3d-${merged.roundId}`,
+          customerName: nextCustomerName,
+          defaultRate
+        });
+        const effectiveRate =
+          data.discountPercent !== undefined
+            ? data.discountPercent
+            : resolved.rate;
+        const discountAmount = effectiveRate > 0 ? safeRound((gross * effectiveRate) / 100) : 0;
+        const netPayable = Math.max(0, safeRound(gross - discountAmount));
+        return {
+          ...merged,
+          customerName: nextCustomerName,
+          subtotal: gross,
+          discountPercent: effectiveRate,
+          discountAmount,
+          netPayable,
+          lowerCommissionRate: effectiveRate
+        };
+      });
     });
-  }, [vouchers]);
+  }, [rawVouchers, settings.defaultCustomerDiscount]);
 
   const deleteVoucher = useCallback((id: string, reason: string = 'user-deleted') => {
-    { const v = vouchers.find(x => x.id === id); if (v) assertDateOpen('3D', dateOfRound('3D', v.roundId), 'ဘောင်ချာဖျက်ခြင်း'); }
-    const target = vouchers.find(v => v.id === id);
+    const target = rawVouchers.find(v => v.id === id && !v.deletedAt);
     if (!target) return;
+    assertDateOpen('3D', dateOfRound('3D', target.roundId), 'ဘောင်ချာဖျက်ခြင်း');
 
     const nowIso = new Date().toISOString();
 
@@ -507,7 +678,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const parsed = JSON.parse(rawStored);
         if (Array.isArray(parsed)) {
           const updatedRawClips = parsed.map((c: any) =>
-            ((!c.category || c.category === '3d') && (c.voucherNumber === target.voucherNo || c.voucherNumber === id) && !c.deletedAt)
+            ((!c.category || c.category === '3d') && (c.voucherNumber === target.voucherNo || c.voucherNumber === id || c.id === id) && !c.deletedAt)
               ? { ...c, deletedAt: nowIso, deletedReason: reason }
               : c
           );
@@ -520,6 +691,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     // Reset linked Telegram orders back to pending_review so they can be re-processed if needed
+    const resetOrderIds: string[] = [];
     try {
       const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
       if (tgStored) {
@@ -527,11 +699,18 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (Array.isArray(parsed)) {
           const updatedOrders = parsed.map((o: any) => {
             if (o.voucherId === id || (o.notes && target.voucherNo && o.notes.includes(target.voucherNo))) {
+              if (o.id) resetOrderIds.push(o.id);
               return { ...o, status: 'pending_review', voucherId: undefined };
             }
             return o;
           });
           localStorage.setItem(TELEGRAM_STORAGE_KEYS.ORDERS, JSON.stringify(updatedOrders));
+          if (resetOrderIds.length > 0 && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('shwe_telegram_orders_updated'));
+            resetOrderIds.forEach((oid) => {
+              updateTelegramOrderOnServer(oid, { status: 'pending_review' }).catch(() => {});
+            });
+          }
         }
       }
     } catch {
@@ -541,7 +720,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setVouchers(prev =>
       prev.map(v => v.id === id ? { ...v, status: 'cancelled', deletedAt: nowIso, deletedReason: reason } : v)
     );
-  }, [vouchers]);
+  }, [rawVouchers]);
 
   const addForwardSlip = useCallback((slipData: Omit<ForwardSlip, 'id' | 'slipNo' | 'createdAt'>): ForwardSlip => {
     assertDateOpen('3D', dateOfRound('3D', slipData.roundId), 'ဒိုင်လွှဲထည့်ခြင်း');
@@ -998,6 +1177,8 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setForwardSlips([]);
     setLimits(INITIAL_LIMITS);
     setBlockedNumbers(INITIAL_BLOCKED);
+    clearRawClipsByCategory('3d');
+    prune3DRoundCommissionKeys();
   }, []);
 
   const clearAllData = useCallback(() => {
@@ -1005,6 +1186,8 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setForwardSlips([]);
     setLimits({});
     setBlockedNumbers({});
+    clearRawClipsByCategory('3d');
+    prune3DRoundCommissionKeys();
   }, []);
 
   const exportJSONBackup = useCallback(() => {
@@ -1065,13 +1248,13 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     setActiveRoundIdState(targetRoundId);
 
-    const stampedVouchers = importedVouchers.map((v, idx) => ({
+    const stampedVouchers = importedVouchers.map((v) => ({
       ...v,
       id: v.id || generateUUID(),
       roundId: targetRoundId
     }));
 
-    setVouchers(prev => [...prev, ...stampedVouchers]);
+    setVouchers(prev => merge3DVouchersNoDuplicates(prev, stampedVouchers).merged);
 
     if (roundData.winningNumber && roundData.status === 'settled') {
       setTimeout(() => {

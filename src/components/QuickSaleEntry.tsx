@@ -42,7 +42,12 @@ import {
 import { getTelegramOrders } from '../utils/telegramIntegration';
 import { InlinePhotoScanWorkspace } from './InlinePhotoScanWorkspace';
 import { OverLimitConfirmModal, OverLimitItemInfo } from './OverLimitConfirmModal';
-import { getUplineCommission } from '../utils/commissionUtils';
+import {
+  getUplineCommission,
+  resolveCustomerCommissionRate,
+  COMMISSION_UPDATED_EVENT
+} from '../utils/commissionUtils';
+import { safeRound } from '../utils/moneyUtils';
 import {
   playTapSound,
   playAddSound,
@@ -87,9 +92,24 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
   // Form State
   const [customerName, setCustomerName] = useState('အထွေထွေ');
   const [customerPhone, setCustomerPhone] = useState('');
-  const discountPercent = typeof settings.defaultCustomerDiscount === 'number'
-    ? settings.defaultCustomerDiscount
-    : 0;
+  const [commissionRevision, setCommissionRevision] = useState(0);
+  useEffect(() => {
+    const onCommUpdated = () => setCommissionRevision((r) => r + 1);
+    window.addEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    return () => window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+  }, []);
+
+  const discountPercent = useMemo(() => {
+    const defaultRate = typeof settings.defaultCustomerDiscount === 'number'
+      ? settings.defaultCustomerDiscount
+      : 0;
+    return resolveCustomerCommissionRate({
+      mode: '3d',
+      roundKey: activeRound?.id ? `3d-${activeRound.id}` : undefined,
+      customerName: customerName.trim() || 'အထွေထွေ',
+      defaultRate
+    }).rate;
+  }, [activeRound?.id, customerName, settings.defaultCustomerDiscount, commissionRevision]);
   const [notes, setNotes] = useState('');
 
   // Single Item Input
@@ -227,6 +247,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
   const [isOverLimitModalOpen, setIsOverLimitModalOpen] = useState(false);
   const [pendingOverLimitItems, setPendingOverLimitItems] = useState<OverLimitItemInfo[]>([]);
   const [isSavingVoucher, setIsSavingVoucher] = useState(false);
+  const isSavingRef = useRef(false);
   const lastSubmitTimeRef = useRef<number>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -409,15 +430,15 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
 
   // Calculate Subtotal and Net
   const subtotal = useMemo(() => {
-    return stagedItems.reduce((acc, item) => acc + item.amount, 0);
+    return safeRound(stagedItems.reduce((acc, item) => acc + (Number(item.amount) || 0), 0));
   }, [stagedItems]);
 
   const discountAmount = useMemo(() => {
     if (discountPercent <= 0) return 0;
-    return Math.round((subtotal * discountPercent) / 100);
+    return safeRound((subtotal * discountPercent) / 100);
   }, [subtotal, discountPercent]);
 
-  const netPayable = subtotal - discountAmount;
+  const netPayable = Math.max(0, safeRound(subtotal - discountAmount));
 
   // Add Single or Multiple Bet Handler
   const handleAddBet = (e?: React.FormEvent) => {
@@ -703,38 +724,21 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
     }
   };
 
-  // Edit Draft Item (fills input form and recalculates totals and limits upon update)
+  // Edit Single Draft Item (fills input form and removes only that single item)
   const handleEditItem = (item: BetItem) => {
     playTapSound();
-    const origNum = item.originalNumber || item.number;
-    const origAmt = item.originalAmount || item.amount;
-    const isR = item.isRumble || false;
+    const origNum = item.number;
+    const origAmt = item.amount;
+    const isR = false;
 
     setNumberInput(origNum);
     setAmountInput(String(origAmt));
     setIsRumble(isR);
 
-    // If item is part of a Rumble group, remove the entire group so it doesn't leave orphaned permutations
-    let itemsToRemove: Set<string>;
-    if (item.groupId) {
-      itemsToRemove = new Set(stagedItems.filter(i => i.groupId === item.groupId).map(i => i.id));
-    } else {
-      itemsToRemove = new Set([item.id]);
-    }
-    
-    // Find index of item to be removed
-    const itemIndex = stagedItems.findIndex(i => itemsToRemove.has(i.id));
+    const itemsToRemove = new Set([item.id]);
 
-    setStagedItems(prev => {
-        const nextItems = prev.filter(i => !itemsToRemove.has(i.id));
-        
-        // Mark all items after the removed one as draft
-        const nextDraftIds = new Set(latestDraftIds.filter(id => !itemsToRemove.has(id)));
-        nextItems.slice(itemIndex).forEach(i => nextDraftIds.add(i.id));
-        setLatestDraftIds(Array.from(nextDraftIds));
-        
-        return nextItems;
-    });
+    setStagedItems(prev => prev.filter(i => !itemsToRemove.has(i.id)));
+    setLatestDraftIds(prev => prev.filter(id => !itemsToRemove.has(id)));
     setStagedRawSources(prev => pruneStagedRawSources(prev, itemsToRemove));
 
     numberInputRef.current?.focus();
@@ -745,17 +749,19 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
   };
 
   // Restart / Rollback from a specific Checkpoint item (Rule #9, #10)
-  // Keeps all items before this index (or before this entire rumble group),
-  // populates input controls with this item's data, and cleans up subsequent items.
+  // Keeps all items before this index, populates input controls with this item's data, and cleans up subsequent items.
   const handleRestartFromCheckpoint = (index: number, item: BetItem) => {
-    playTapSound();
-    let preservedItems: BetItem[];
-    if (item.groupId) {
-      const firstGroupIdx = stagedItems.findIndex(i => i.groupId === item.groupId);
-      preservedItems = stagedItems.slice(0, firstGroupIdx >= 0 ? firstGroupIdx : index);
-    } else {
-      preservedItems = stagedItems.slice(0, index);
+    const removedCount = stagedItems.length - index;
+    if (removedCount > 1) {
+      const ok = window.confirm(
+        isMyanmar
+          ? `သတိပြုရန်: "ပြန်စ" ကို နှိပ်ပါက ဤဂဏန်း [${item.number}] နှင့် ၎င်းအောက်ရှိ ဂဏန်း ${removedCount - 1} ကွက် (စုစုပေါင်း ${removedCount} ကွက်) အားလုံး ပျက်သွားပါမည်။\n\n(ဤဂဏန်း တစ်ခုတည်းကိုသာ ဖျက်လိုပါက အမှိုက်ပုံး 🗑️ ခလုတ်ကို နှိပ်ပါ)\n\nဆက်လက်လုပ်ဆောင်မည်လား?`
+          : `Warning: Restarting from here will remove [${item.number}] and all ${removedCount - 1} items below it (${removedCount} items total). To delete only one item, use the Trash icon. Continue?`
+      );
+      if (!ok) return;
     }
+    playTapSound();
+    const preservedItems = stagedItems.slice(0, index);
 
     setStagedItems(preservedItems);
     setStagedRawSources(prev => retainStagedRawSources(prev, new Set(preservedItems.map(i => i.id))));
@@ -770,44 +776,17 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
     });
   };
 
-  // Remove Item (removes entire rumble group if part of a group, avoiding orphaned permutations)
+  // Remove Single Item (deletes only the clicked item, never deletes items below or sibling items)
   const handleRemoveItem = (id: string) => {
     const target = stagedItems.find(i => i.id === id);
     if (!target) return;
 
-    // Check if it's a confirmed (Green) item
-    const isConfirmed = !latestDraftIds.includes(target.id);
-    if (isConfirmed && !window.confirm(isMyanmar ? 'ဤအတည်ပြုပြီး ဂဏန်းကို ဖျက်မည်လား?' : 'Delete confirmed item?')) {
-        return;
-    }
-
     playDeleteSound();
 
-    // Find index of item to be removed
-    const targetIndex = stagedItems.findIndex(i => i.id === id);
-    
-    // If we remove an item, all items after it (which might have been Green/Confirmed)
-    // should be invalidated, or at least re-evaluated.
-    // The requirement says: "If you Edit/Delete a green item, subsequent checkpoints need to be invalidated"
-    
-    let itemsToRemove: Set<string>;
-    if (target?.groupId) {
-      itemsToRemove = new Set(stagedItems.filter(i => i.groupId === target.groupId).map(i => i.id));
-    } else {
-      itemsToRemove = new Set([id]);
-    }
-    
-    // Check if we are removing a confirmed item (green)
-    const isRemovingConfirmed = stagedItems.some(i => itemsToRemove.has(i.id) && !latestDraftIds.includes(i.id));
-
+    const itemsToRemove = new Set([id]);
     setStagedItems(prev => prev.filter(item => !itemsToRemove.has(item.id)));
     setStagedRawSources(prev => pruneStagedRawSources(prev, itemsToRemove));
-    setLatestDraftIds(prev => prev.filter(item => !itemsToRemove.has(item)));
-    
-    // If removing confirmed items, mark everything as draft for re-review
-    if (isRemovingConfirmed) {
-      setLatestDraftIds(stagedItems.filter(i => !itemsToRemove.has(i.id)).map(i => i.id));
-    }
+    setLatestDraftIds(prev => prev.filter(itemId => !itemsToRemove.has(itemId)));
   };
 
   // Add Pattern Numbers (e.g. Triples/Doubles, Power, Natkhat)
@@ -897,6 +876,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
     if (!activeRound || activeRound.status !== 'open') {
       playWarningSound();
       alert('လက်ရှိပွဲစဉ် ပိတ်ထားပါသည် (သို့မဟုတ် ပေါက်ဂဏန်းအတည်ပြုပြီးဖြစ်ပါသည်)။ စာရင်းသွင်းရန် ပွဲစဉ်အသစ် အရင်ဖွင့်ပါ');
+      isSavingRef.current = false;
       setIsSavingVoucher(false);
       return;
     }
@@ -911,24 +891,34 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       permutations: item.permutations
     }));
 
-    const finalSubtotal = itemsToSave.reduce((acc, item) => acc + item.amount, 0);
-    const finalDiscount = discountPercent > 0 ? Math.round((finalSubtotal * discountPercent) / 100) : 0;
-    const finalNetPayable = finalSubtotal - finalDiscount;
+    const resolvedCustomerName = customerName.trim() || 'အထွေထွေ';
+    const finalSubtotal = safeRound(itemsToSave.reduce((acc, item) => acc + (Number(item.amount) || 0), 0));
+    const finalDiscount = discountPercent > 0 ? safeRound((finalSubtotal * discountPercent) / 100) : 0;
+    const finalNetPayable = Math.max(0, safeRound(finalSubtotal - finalDiscount));
 
     const mergedNotes = [notes.trim(), extraNotes].filter(Boolean).join(' ');
 
-    const newVoucher = addVoucher({
-      roundId: activeRound?.id || 'default',
-      customerName: customerName.trim() || 'အထွေထွေ',
-      items: voucherItems,
-      subtotal: finalSubtotal,
-      discountPercent,
-      discountAmount: finalDiscount,
-      netPayable: finalNetPayable,
-      notes: mergedNotes,
-      isPaid: true,
-      status: 'active'
-    });
+    let newVoucher: Voucher;
+    try {
+      newVoucher = addVoucher({
+        roundId: activeRound?.id || 'default',
+        customerName: resolvedCustomerName,
+        items: voucherItems,
+        subtotal: finalSubtotal,
+        discountPercent,
+        discountAmount: finalDiscount,
+        netPayable: finalNetPayable,
+        notes: mergedNotes,
+        isPaid: true,
+        status: 'active'
+      });
+    } catch (err: any) {
+      playWarningSound();
+      alert(err?.message || 'ဘောင်ချာသိမ်းဆည်းရာတွင် အမှားရှိနေပါသည်');
+      isSavingRef.current = false;
+      setIsSavingVoucher(false);
+      return;
+    }
 
     const clipPayload = buildClipPayloadFromStagedSources(
       stagedRawSources,
@@ -948,7 +938,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       date: activeRound?.drawDate || new Date().toLocaleDateString('en-CA'),
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       voucherNumber: newVoucher.voucherNo || `ဘောင်ချာ (${vouchers.length + 1})`,
-      customerName: newVoucher.customerName || customerName.trim() || 'အထွေထွေ',
+      customerName: newVoucher.customerName || resolvedCustomerName,
       customerPhone: newVoucher.customerPhone || customerPhone || undefined,
       rawText: resolvedRawTextForArchive,
       imageDataUrl: resolvedPhotoForArchive,
@@ -973,6 +963,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       type: 'success',
       message: `ဘောင်ချာ ${newVoucher.voucherNo} အား အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ`
     });
+    isSavingRef.current = false;
     setIsSavingVoucher(false);
     onVoucherCreated(newVoucher);
   };
@@ -989,11 +980,12 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       return;
     }
 
-    if (stagedItems.length === 0 || isSavingVoucher) {
+    if (stagedItems.length === 0 || isSavingVoucher || isSavingRef.current) {
       playWarningSound();
       return;
     }
 
+    isSavingRef.current = true;
     setIsSavingVoucher(true);
 
     // 1. Strict Fail-Safe: Check for any Blocked Numbers (ဒိုင်ကာဂဏန်း)
@@ -1004,6 +996,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       const blockedIdSet = new Set(blockedFound.map(b => b.id));
       setStagedItems(prev => prev.filter(item => !isNumberBlocked(item.number)));
       setStagedRawSources(prev => pruneStagedRawSources(prev, blockedIdSet));
+      isSavingRef.current = false;
       setIsSavingVoucher(false);
       return;
     }
@@ -1038,21 +1031,13 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
     if (hasOverLimit) {
       setPendingOverLimitItems(overLimitItemsInfo);
       setIsOverLimitModalOpen(true);
+      isSavingRef.current = false;
       setIsSavingVoucher(false);
       return;
     }
 
     // Save voucher directly to ledger without interrupting the user
     finalizeAndSaveVoucher(stagedItems);
-
-    if (hasOverLimit) {
-      setToastNotification({
-        message: isMyanmar
-          ? 'ဘောင်ချာ သိမ်းဆည်းပြီးပါပြီ'
-          : 'Voucher saved successfully.',
-        type: 'success'
-      });
-    }
   };
 
   // Confirm over-limit resolution from OverLimitConfirmModal
@@ -1130,8 +1115,8 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       const commRate = typeof commissionRate === 'number'
         ? commissionRate
         : getUplineCommission(resolvedAgent, settings.defaultCommissionRate ?? 0, '3d');
-      const commAmt = commRate > 0 ? Math.round((fwdTotal * commRate) / 100) : 0;
-      const netPaid = fwdTotal - commAmt;
+      const commAmt = commRate > 0 ? safeRound((fwdTotal * commRate) / 100) : 0;
+      const netPaid = Math.max(0, safeRound(fwdTotal - commAmt));
 
       addForwardSlip({
         roundId: activeRound?.id || 'default',
@@ -1152,6 +1137,9 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
     setPendingOverLimitItems([]);
 
     if (finalItems.length > 0) {
+      if (isSavingRef.current) return;
+      isSavingRef.current = true;
+      setIsSavingVoucher(true);
       finalizeAndSaveVoucher(finalItems, forwardNotes);
     } else {
       alert(isMyanmar ? 'ထိုးဂဏန်းများ အားလုံး ပယ်ဖျက်လိုက်သဖြင့် ဘောင်ချာမထုတ်ပါ' : 'All bets rejected, voucher not created.');
@@ -2001,8 +1989,8 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
                             <button
                               type="button"
                               onClick={() => handleRemoveItem(item.id)}
-                              className="text-slate-400 hover:text-rose-600 p-1 transition-colors cursor-pointer rounded-lg hover:bg-rose-50"
-                              title={isMyanmar ? 'ဖျက်မည်' : 'Delete item'}
+                              className="text-rose-500 hover:text-rose-700 p-1.5 transition-colors cursor-pointer rounded-lg hover:bg-rose-50"
+                              title={isMyanmar ? 'ဤဂဏန်း တစ်ခုတည်း ဖျက်မည်' : 'Delete this item only'}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

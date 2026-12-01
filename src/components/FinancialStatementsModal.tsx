@@ -56,6 +56,7 @@ import {
   getResolvedVoucherCommission,
   getResolvedForwardCommission
 } from '../utils/statementUtils';
+import { safeRound } from '../utils/moneyUtils';
 import {
   COMMISSION_UPDATED_EVENT,
   getCustomerCommissionRatesByMode,
@@ -87,8 +88,9 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
   const [selectedMode, setSelectedMode] = useState<'all' | '3d' | '2d' | 'football'>(initialMode);
   const [periodPreset, setPeriodPreset] = useState<StatementPeriodPreset>(initialDate ? 'custom' : 'five_days');
 
-  const [selectedRecord, setSelectedRecord] = useState<StatementRecord | null>(null);
-  const [inspectingVoucher, setInspectingVoucher] = useState<any | null>(null);
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
+  const [inspectingVoucherId, setInspectingVoucherId] = useState<string | null>(null);
+  const getInspectingKey = (v: any) => String(v?.id || v?.voucherNo || v?.slipNo || '');
   const [copiedVoucherText, setCopiedVoucherText] = useState(false);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
@@ -118,15 +120,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
   // Reset customer filter when selectedRecord changes
   React.useEffect(() => {
     setSelectedCustomerFilter('all');
-  }, [selectedRecord?.id]);
-
-  const customerListForRecord = useMemo(() => {
-    if (!selectedRecord || !selectedRecord.vouchersList) return [];
-    const names = selectedRecord.vouchersList
-      .map((v: any) => (v.customerName || 'အထွေထွေ').trim())
-      .filter(Boolean);
-    return Array.from(new Set(names));
-  }, [selectedRecord]);
+  }, [selectedRecordId]);
 
   const handleOpenVoucherAction = (type: 'edit' | 'delete', voucher: any) => {
     setVoucherActionModal({ type, voucher });
@@ -301,6 +295,25 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
     football.settings
   ]);
 
+  const selectedRecord = useMemo(
+    () => (selectedRecordId ? statementRecords.find((r) => r.id === selectedRecordId) ?? null : null),
+    [statementRecords, selectedRecordId]
+  );
+
+  const inspectingVoucher = useMemo(() => {
+    if (!inspectingVoucherId || !selectedRecord) return null;
+    const list = selectedRecord.vouchersList || [];
+    return list.find((v: any) => getInspectingKey(v) === inspectingVoucherId) ?? null;
+  }, [selectedRecord, inspectingVoucherId]);
+
+  const customerListForRecord = useMemo(() => {
+    if (!selectedRecord || !selectedRecord.vouchersList) return [];
+    const names = selectedRecord.vouchersList
+      .map((v: any) => (v.customerName || 'အထွေထွေ').trim())
+      .filter(Boolean);
+    return Array.from(new Set(names));
+  }, [selectedRecord]);
+
   // Automatically ask for per-customer & per-upline commission rates before showing calculated statement when modal opens
   React.useEffect(() => {
     if (isOpen && !prevIsOpenRef.current) {
@@ -315,17 +328,13 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
     prevIsOpenRef.current = isOpen;
   }, [isOpen, statementRecords]);
 
-  // Keep selectedRecord in sync whenever statementRecords recalculates after commission/voucher/slip updates
+  // Clear stale selection if the selected record was deleted or filtered out
   React.useEffect(() => {
-    if (selectedRecord) {
-      const updated = statementRecords.find((r) => r.id === selectedRecord.id);
-      if (!updated) {
-        setSelectedRecord(null);
-      } else if (updated !== selectedRecord) {
-        setSelectedRecord(updated);
-      }
+    if (selectedRecordId && !selectedRecord) {
+      setSelectedRecordId(null);
+      setInspectingVoucherId(null);
     }
-  }, [statementRecords, selectedRecord]);
+  }, [selectedRecordId, selectedRecord]);
 
   // Grand Totals across all statement records in the filtered period
   const grandTotals = useMemo(() => {
@@ -503,7 +512,8 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
         forwardsToDelete.forEach((f) => football.deleteForwardSlip(f.id));
       }
       
-      setSelectedRecord(null);
+      setSelectedRecordId(null);
+      setInspectingVoucherId(null);
       setIsConfirmingDelete(false);
       setDeletePassword('');
       setDeleteError(null);
@@ -1090,7 +1100,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                     {statementRecords.map((rec) => (
                       <tr 
                         key={rec.id} 
-                        onClick={() => setSelectedRecord(rec)}
+                        onClick={() => setSelectedRecordId(rec.id)}
                         className="hover:bg-indigo-50/60 transition-all cursor-pointer group"
                         title="အသေးစိတ်ရှင်းတမ်းနှင့် ဘောင်ချာများ ကြည့်ရန် နှိပ်ပါ"
                       >
@@ -1157,7 +1167,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedRecord(rec);
+                              setSelectedRecordId(rec.id);
                             }}
                             className="px-2 py-1 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-lg font-bold text-[11px] transition-all flex items-center justify-center gap-1 mx-auto cursor-pointer"
                             title="ဘောင်ချာများ စာရင်းကြည့်ရန်"
@@ -1217,7 +1227,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                 <span className="font-black text-sm">{selectedRecord.name} (အသေးစိတ်ရှင်းတမ်း)</span>
               </div>
               <button
-                onClick={() => { setSelectedRecord(null); setIsConfirmingDelete(false); setDeletePassword(''); setDeleteError(null); }}
+                onClick={() => { setSelectedRecordId(null); setInspectingVoucherId(null); setIsConfirmingDelete(false); setDeletePassword(''); setDeleteError(null); }}
                 className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1381,11 +1391,14 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                         roundRates
                       });
                       const voucherDisc = resolvedVouch.amount;
+                      const displayNetPayable = is3DRec
+                        ? Math.max(0, safeRound(resolvedVouch.gross - resolvedVouch.amount))
+                        : (v.netPayable || v.subtotal || v.stakeAmount);
                       
                       return (
                         <div 
                           key={v.id || index} 
-                          onClick={() => setInspectingVoucher(v)}
+                          onClick={() => setInspectingVoucherId(getInspectingKey(v))}
                           className="p-2.5 hover:bg-indigo-50/50 transition-colors flex items-center justify-between text-[11px] cursor-pointer group"
                           title="ဤဘောင်ချာအား အပြည့်အစုံ ဖွင့်ကြည့်ရန် နှိပ်ပါ"
                         >
@@ -1409,7 +1422,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                           <div className="text-right shrink-0 flex items-center gap-1.5">
                             <div>
                               <span className="font-bold font-mono text-slate-900 block">
-                                {formatAmount(v.netPayable || v.subtotal || v.stakeAmount, currency)}
+                                {formatAmount(displayNetPayable, currency)}
                               </span>
                               <div className="flex items-center justify-end gap-1.5 mt-0.5">
                                 {voucherDisc > 0 && (
@@ -1428,7 +1441,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setInspectingVoucher(v);
+                                setInspectingVoucherId(getInspectingKey(v));
                               }}
                               className="px-2 py-1 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-lg font-bold text-[10px] flex items-center gap-1 cursor-pointer transition-all"
                               title="ကြည့်မည်"
@@ -1626,7 +1639,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
             <div className="bg-slate-50 px-4 py-2.5 border-t border-slate-200 flex justify-end shrink-0">
               <button
                 type="button"
-                onClick={() => { setSelectedRecord(null); setIsConfirmingDelete(false); setDeletePassword(''); setDeleteError(null); }}
+                onClick={() => { setSelectedRecordId(null); setInspectingVoucherId(null); setIsConfirmingDelete(false); setDeletePassword(''); setDeleteError(null); }}
                 className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl cursor-pointer text-xs"
               >
                 ပိတ်မည်
@@ -1649,7 +1662,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                 </span>
               </div>
               <button
-                onClick={() => setInspectingVoucher(null)}
+                onClick={() => setInspectingVoucherId(null)}
                 className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1757,36 +1770,58 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
               )}
 
               {/* Financial Calculation Breakdown */}
-              <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1.5 text-[11px]">
-                <div className="flex justify-between items-center text-slate-600">
-                  <span>၁။ မူလထိုးကြေး စုစုပေါင်း:</span>
-                  <span className="font-bold font-mono text-slate-900">
-                    {formatAmount(getVoucherGrossTurnover(inspectingVoucher), currency)}
-                  </span>
-                </div>
-                {inspectingVoucher.discountAmount > 0 && (
-                  <div className="flex justify-between items-center text-amber-800">
-                    <span>၂။ အောက်လက် ကော်မရှင်ခ ({inspectingVoucher.discountPercent || 0}%):</span>
-                    <span className="font-bold font-mono">
-                      -{formatAmount(inspectingVoucher.discountAmount, currency)}
-                    </span>
+              {(() => {
+                const is3DInsp = selectedRecord?.mode === '3d';
+                const resolved3DInsp = is3DInsp && selectedRecord
+                  ? getResolvedVoucherCommission({
+                      voucher: inspectingVoucher,
+                      mode: '3d',
+                      roundKey: selectedRecord.id,
+                      defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
+                      globalRatesByMode,
+                      roundRates
+                    })
+                  : null;
+                const inspGross = resolved3DInsp ? resolved3DInsp.gross : getVoucherGrossTurnover(inspectingVoucher);
+                const inspDiscRate = resolved3DInsp ? resolved3DInsp.rate : (inspectingVoucher.discountPercent || 0);
+                const inspDiscAmt = resolved3DInsp ? resolved3DInsp.amount : (inspectingVoucher.discountAmount || 0);
+                const inspNet = resolved3DInsp
+                  ? Math.max(0, safeRound(resolved3DInsp.gross - resolved3DInsp.amount))
+                  : (inspectingVoucher.netPayable || getVoucherGrossTurnover(inspectingVoucher));
+
+                return (
+                  <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1.5 text-[11px]">
+                    <div className="flex justify-between items-center text-slate-600">
+                      <span>၁။ မူလထိုးကြေး စုစုပေါင်း:</span>
+                      <span className="font-bold font-mono text-slate-900">
+                        {formatAmount(inspGross, currency)}
+                      </span>
+                    </div>
+                    {inspDiscAmt > 0 && (
+                      <div className="flex justify-between items-center text-amber-800">
+                        <span>၂။ အောက်လက် ကော်မရှင်ခ ({inspDiscRate}%):</span>
+                        <span className="font-bold font-mono">
+                          -{formatAmount(inspDiscAmt, currency)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between items-center pt-1 border-t border-slate-100 text-slate-900 font-bold">
+                      <span>၃။ အသားတင် ကျသင့်ငွေ (ပေးငွေ):</span>
+                      <span className="text-sm font-black font-mono text-indigo-900">
+                        {formatAmount(inspNet, currency)}
+                      </span>
+                    </div>
+                    {inspectingVoucher.totalPayout > 0 && (
+                      <div className="flex justify-between items-center pt-1 border-t border-slate-100 text-rose-700 font-bold">
+                        <span>★ ပေါက်မဲ ပေးလျော်ငွေ:</span>
+                        <span className="text-sm font-black font-mono">
+                          +{formatAmount(inspectingVoucher.totalPayout || inspectingVoucher.actualPayout || 0, currency)}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                )}
-                <div className="flex justify-between items-center pt-1 border-t border-slate-100 text-slate-900 font-bold">
-                  <span>၃။ အသားတင် ကျသင့်ငွေ (ပေးငွေ):</span>
-                  <span className="text-sm font-black font-mono text-indigo-900">
-                    {formatAmount(inspectingVoucher.netPayable || getVoucherGrossTurnover(inspectingVoucher), currency)}
-                  </span>
-                </div>
-                {inspectingVoucher.totalPayout > 0 && (
-                  <div className="flex justify-between items-center pt-1 border-t border-slate-100 text-rose-700 font-bold">
-                    <span>★ ပေါက်မဲ ပေးလျော်ငွေ:</span>
-                    <span className="text-sm font-black font-mono">
-                      +{formatAmount(inspectingVoucher.totalPayout || inspectingVoucher.actualPayout || 0, currency)}
-                    </span>
-                  </div>
-                )}
-              </div>
+                );
+              })()}
             </div>
 
             {/* Slip Action Buttons */}
@@ -1794,6 +1829,22 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
               <button
                 type="button"
                 onClick={() => {
+                  const is3DInsp = selectedRecord?.mode === '3d';
+                  const resolved3DInsp = is3DInsp && selectedRecord
+                    ? getResolvedVoucherCommission({
+                        voucher: inspectingVoucher,
+                        mode: '3d',
+                        roundKey: selectedRecord.id,
+                        defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
+                        globalRatesByMode,
+                        roundRates
+                      })
+                    : null;
+                  const inspGross = resolved3DInsp ? resolved3DInsp.gross : getVoucherGrossTurnover(inspectingVoucher);
+                  const inspDiscAmt = resolved3DInsp ? resolved3DInsp.amount : (inspectingVoucher.discountAmount || 0);
+                  const inspNet = resolved3DInsp
+                    ? Math.max(0, safeRound(resolved3DInsp.gross - resolved3DInsp.amount))
+                    : (inspectingVoucher.netPayable || getVoucherGrossTurnover(inspectingVoucher));
                   const text = `🧾 ${lottery2D.settings.shopName || lottery3D.settings.shopName || 'ရွှေမင်္ဂလာ'}
 ဘောင်ချာအမှတ်: ${inspectingVoucher.voucherNo || inspectingVoucher.slipNo}
 ရက်စွဲ: ${new Date(inspectingVoucher.createdAt).toLocaleString('en-GB')}
@@ -1801,8 +1852,8 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
 --------------------------------
 ${Array.isArray(inspectingVoucher.items) ? inspectingVoucher.items.map((it: any) => `${it.number}=${it.amount}`).join('\n') : inspectingVoucher.matchesSummary || ''}
 --------------------------------
-မူလထိုးကြေး: ${formatAmount(getVoucherGrossTurnover(inspectingVoucher), currency)}
-${inspectingVoucher.discountAmount > 0 ? `အောက်လက်ကော်: -${formatAmount(inspectingVoucher.discountAmount, currency)}\n` : ''}အမှန်ပေးငွေ: ${formatAmount(inspectingVoucher.netPayable || getVoucherGrossTurnover(inspectingVoucher), currency)}`;
+မူလထိုးကြေး: ${formatAmount(inspGross, currency)}
+${inspDiscAmt > 0 ? `အောက်လက်ကော်: -${formatAmount(inspDiscAmt, currency)}\n` : ''}အမှန်ပေးငွေ: ${formatAmount(inspNet, currency)}`;
                   navigator.clipboard.writeText(text);
                   setCopiedVoucherText(true);
                   setTimeout(() => setCopiedVoucherText(false), 2000);
@@ -1824,7 +1875,7 @@ ${inspectingVoucher.discountAmount > 0 ? `အောက်လက်ကော်: 
                 </button>
                 <button
                   type="button"
-                  onClick={() => setInspectingVoucher(null)}
+                  onClick={() => setInspectingVoucherId(null)}
                   className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
                 >
                   ပိတ်မည်

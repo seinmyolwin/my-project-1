@@ -1,7 +1,13 @@
 import * as XLSX from 'xlsx';
-import { Voucher, DrawRound, ForwardSlip, BetItem, BetType } from '../types';
+import { Voucher, DrawRound, ForwardSlip, BetItem, BetType, AppSettings } from '../types';
 import { formatAmount, calculatePayout, safeRound, getLocalDateString } from './moneyUtils';
 import { generateUUID } from './restorePoints';
+import { STORAGE_KEYS, loadStoredData, DEFAULT_SETTINGS } from './storage';
+import {
+  resolveCustomerCommissionRate,
+  getCustomerCommissionRates,
+  getAllRoundCustomerCommissions
+} from './commissionUtils';
 
 export { formatAmount, safeRound, getLocalDateString };
 
@@ -140,7 +146,7 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
             for (let j = 0; j <= 9; j++) {
               const num = `${headDigit}${i}${j}`;
               items.push({
-                id: `item-${Date.now()}-${idCounter++}`,
+                id: `item-${generateUUID()}`,
                 number: num,
                 amount: headAmt,
                 isRumble: false,
@@ -154,7 +160,7 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
             for (let j = 0; j <= 9; j++) {
               const num = `${i}${j}${tailDigit}`;
               items.push({
-                id: `item-${Date.now()}-${idCounter++}`,
+                id: `item-${generateUUID()}`,
                 number: num,
                 amount: tailAmt,
                 isRumble: false,
@@ -180,7 +186,7 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
                 if ((i + j + k) % 10 === (breakSum % 10)) {
                   const num = `${i}${j}${k}`;
                   items.push({
-                    id: `item-${Date.now()}-${idCounter++}`,
+                    id: `item-${generateUUID()}`,
                     number: num,
                     amount: breakAmt,
                     isRumble: false,
@@ -212,7 +218,7 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
             if (cleanNum.length === 3) {
               // 1. Straight item
               items.push({
-                id: `item-${Date.now()}-${idCounter++}`,
+                id: `item-${generateUUID()}`,
                 number: cleanNum,
                 amount: straightAmt,
                 isRumble: false,
@@ -225,7 +231,7 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
               const groupId = `r3d-batch-${Date.now()}-${idCounter++}-${generateUUID()}`;
               perms.forEach(p => {
                 items.push({
-                  id: `item-${Date.now()}-${idCounter++}`,
+                  id: `item-${generateUUID()}`,
                   number: p,
                   amount: rumbleAmt,
                   isRumble: true,
@@ -279,7 +285,7 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
               const groupId = `r3d-batch-${Date.now()}-${idCounter++}-${generateUUID()}`;
               perms.forEach(p => {
                 items.push({
-                  id: `item-${Date.now()}-${idCounter++}`,
+                  id: `item-${generateUUID()}`,
                   number: p,
                   amount: amount,
                   isRumble: true,
@@ -293,7 +299,7 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
               });
             } else {
               items.push({
-                id: `item-${Date.now()}-${idCounter++}`,
+                id: `item-${generateUUID()}`,
                 number: cleanNum,
                 amount: amount,
                 isRumble: false,
@@ -313,7 +319,7 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
           const groupId = `r3d-batch-${Date.now()}-${idCounter++}-${generateUUID()}`;
           perms.forEach(p => {
             items.push({
-              id: `item-${Date.now()}-${idCounter++}`,
+              id: `item-${generateUUID()}`,
               number: p,
               amount: 1000,
               isRumble: true,
@@ -327,7 +333,7 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
           });
         } else {
           items.push({
-            id: `item-${Date.now()}-${idCounter++}`,
+            id: `item-${generateUUID()}`,
             number: cleanNum,
             amount: 1000,
             isRumble: false,
@@ -521,27 +527,73 @@ export function exportLotteryDataToExcel(
   XLSX.utils.book_append_sheet(wb, wsMaster, 'အရောင်းစာရင်းချုပ်');
 
   // 2. Vouchers Sheet
-  const voucherData: any[] = [];
-  vouchers.forEach((v) => {
-    const numbersList = v.items.map(i => `${i.number}=${i.amount}`).join(', ');
-    const statusText = v.status === 'cancelled'
-      ? 'ပယ်ဖျက်ထားသည် (Cancelled)'
-      : v.isPaid
-      ? 'ပေးပြီး (Paid)'
-      : 'မပေးရသေး (Unpaid)';
+  const storedSettings = loadStoredData<AppSettings>(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS);
+  const defaultDownline3D = typeof storedSettings.defaultCustomerDiscount === 'number'
+    ? storedSettings.defaultCustomerDiscount
+    : 0;
+  const globalRates3D = getCustomerCommissionRates('3d');
+  const roundRates3D = getAllRoundCustomerCommissions();
 
-    voucherData.push({
-      'ဘောင်ချာအမှတ် (Voucher No)': v.voucherNo,
-      'ဝယ်သူအမည် (Customer)': v.customerName,
-      'ဖုန်းနံပါတ် (Phone)': ((v) as { customerPhone?: string }).customerPhone || '-',
-      'ထိုးဂဏန်းများ (Bets)': numbersList,
-      'စုစုပေါင်း ထိုးကြေး (Total Stake)': v.subtotal,
-      'ကော်မရှင်/လျှော့ငွေ (Commission)': v.discountAmount,
-      'အသားတင်ကျသင့်ငွေ (Net Amount)': v.netPayable,
-      'ရက်စွဲ/အချိန် (Date)': new Date(v.createdAt).toLocaleString('en-GB'),
-      'အခြေအနေ (Status)': statusText
+  const getExportVoucherTotals = (v: Voucher) => {
+    const itemsGross = Array.isArray(v.items) && v.items.length > 0
+      ? v.items.reduce((s, it) => s + (Number(it.amount) || 0), 0)
+      : (Number(v.subtotal) || 0);
+    const gross = safeRound(itemsGross);
+    const resolved = resolveCustomerCommissionRate({
+      mode: '3d',
+      roundKey: `3d-${v.roundId || round.id}`,
+      customerName: v.customerName,
+      defaultRate: defaultDownline3D,
+      globalRates: globalRates3D,
+      roundRates: roundRates3D
     });
-  });
+    let discountAmount = 0;
+    if (resolved.isExplicit) {
+      discountAmount = resolved.rate > 0 ? safeRound((gross * resolved.rate) / 100) : 0;
+    } else if (typeof v.discountPercent === 'number' && v.discountPercent > 0) {
+      discountAmount =
+        typeof v.discountAmount === 'number' && v.discountAmount > 0 && v.subtotal === gross
+          ? safeRound(v.discountAmount)
+          : safeRound((gross * v.discountPercent) / 100);
+    } else if (typeof v.discountAmount === 'number' && v.discountAmount > 0) {
+      discountAmount = safeRound(v.discountAmount);
+    } else if (v.snapshotSource === 'created' && v.discountPercent === 0) {
+      discountAmount = 0;
+    } else {
+      discountAmount = defaultDownline3D > 0 ? safeRound((gross * defaultDownline3D) / 100) : 0;
+    }
+    const netPayable = Math.max(0, safeRound(gross - discountAmount));
+    return { gross, discountAmount, netPayable };
+  };
+
+  const voucherData: any[] = [];
+  let resolvedNetSalesTotal = 0;
+  vouchers
+    .filter((v) => !v.deletedAt)
+    .forEach((v) => {
+      const numbersList = v.items.map(i => `${i.number}=${i.amount}`).join(', ');
+      const statusText = v.status === 'cancelled'
+        ? 'ပယ်ဖျက်ထားသည် (Cancelled)'
+        : v.isPaid
+        ? 'ပေးပြီး (Paid)'
+        : 'မပေးရသေး (Unpaid)';
+      const totals = getExportVoucherTotals(v);
+      if (v.status !== 'cancelled') {
+        resolvedNetSalesTotal = safeRound(resolvedNetSalesTotal + totals.netPayable);
+      }
+
+      voucherData.push({
+        'ဘောင်ချာအမှတ် (Voucher No)': v.voucherNo,
+        'ဝယ်သူအမည် (Customer)': v.customerName,
+        'ဖုန်းနံပါတ် (Phone)': ((v) as { customerPhone?: string }).customerPhone || '-',
+        'ထိုးဂဏန်းများ (Bets)': numbersList,
+        'စုစုပေါင်း ထိုးကြေး (Total Stake)': totals.gross,
+        'ကော်မရှင်/လျှော့ငွေ (Commission)': totals.discountAmount,
+        'အသားတင်ကျသင့်ငွေ (Net Amount)': totals.netPayable,
+        'ရက်စွဲ/အချိန် (Date)': new Date(v.createdAt).toLocaleString('en-GB'),
+        'အခြေအနေ (Status)': statusText
+      });
+    });
   const wsVouchers = XLSX.utils.json_to_sheet(voucherData);
   XLSX.utils.book_append_sheet(wb, wsVouchers, 'ဘောင်ချာများ');
 
@@ -562,8 +614,8 @@ export function exportLotteryDataToExcel(
       });
     });
 
-    const netSales = vouchers.reduce((acc, v) => acc + (v.status !== 'cancelled' ? v.netPayable : 0), 0);
-    const netProfit = netSales - winEval.totalPayout;
+    const netSales = resolvedNetSalesTotal;
+    const netProfit = safeRound(netSales - winEval.totalPayout);
 
     winData.push({
       'ဘောင်ချာအမှတ် (Voucher)': 'အကျဉ်းချုပ် (SUMMARY)',

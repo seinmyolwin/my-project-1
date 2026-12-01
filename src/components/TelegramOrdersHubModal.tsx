@@ -69,6 +69,7 @@ import { safeRound } from '../utils/moneyUtils';
 import { playSuccessSound, playAddSound, playWarningSound, playTapSound, playDeleteSound } from '../utils/audioUtils';
 import { saveRawClip } from '../utils/rawClipsUtils';
 import { getStoredEnabledModes, EnabledModes } from '../utils/securityUtils';
+import { COMMISSION_UPDATED_EVENT, resolveCustomerCommissionRate } from '../utils/commissionUtils';
 
 interface TelegramOrdersHubModalProps {
   isOpen: boolean;
@@ -384,10 +385,22 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       setLatestDraftIndices([]);
     }
 
+    const getOpen3DRoundForRate = () =>
+      lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
+      lottery3D.rounds.find(r => r.status === 'open') ||
+      lottery3D.rounds[0];
+
     const resolvedStartCategory = detectedCategory || autoCat;
     setVoucherDiscountPercent(
-      resolvedStartCategory === '3d' && typeof lottery3D.settings.defaultCustomerDiscount === 'number'
-        ? lottery3D.settings.defaultCustomerDiscount
+      resolvedStartCategory === '3d'
+        ? resolveCustomerCommissionRate({
+            mode: '3d',
+            roundKey: getOpen3DRoundForRate()?.id ? `3d-${getOpen3DRoundForRate()?.id}` : undefined,
+            customerName: defaultName,
+            defaultRate: typeof lottery3D.settings.defaultCustomerDiscount === 'number'
+              ? lottery3D.settings.defaultCustomerDiscount
+              : 0
+          }).rate
         : 0
     );
     setAddNumInput('');
@@ -415,6 +428,14 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
   };
 
   const handleRestartFromIndex = (index: number) => {
+    const removedCount = voucherItems.length - index;
+    if (voucherCategory === '3d' && removedCount > 1) {
+      const targetItem = voucherItems[index];
+      const ok = window.confirm(
+        `သတိပြုရန်: "ပြန်စ" ကို နှိပ်ပါက ဤဂဏန်း [${targetItem?.number || ''}] နှင့် ၎င်းအောက်ရှိ ဂဏန်း ${removedCount - 1} ကွက် (စုစုပေါင်း ${removedCount} ကွက်) အားလုံး ပျက်သွားပါမည်။\n\n(ဤဂဏန်း တစ်ခုတည်းကိုသာ ဖျက်လိုပါက အမှိုက်ပုံး 🗑️ ခလုတ်ကို နှိပ်ပါ)\n\nဆက်လက်လုပ်ဆောင်မည်လား?`
+      );
+      if (!ok) return;
+    }
     playTapSound();
     const targetItem = voucherItems[index];
     if (!targetItem) return;
@@ -458,7 +479,38 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
     }));
   };
 
+  const resolve3DDiscountForOrder = (customerName: string, roundId?: string) => {
+    const open3D = roundId
+      ? lottery3D.rounds.find(r => r.id === roundId)
+      : (lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
+         lottery3D.rounds.find(r => r.status === 'open') ||
+         lottery3D.rounds[0]);
+    return resolveCustomerCommissionRate({
+      mode: '3d',
+      roundKey: open3D?.id ? `3d-${open3D.id}` : undefined,
+      customerName: customerName.trim() || 'အထွေထွေ',
+      defaultRate: typeof lottery3D.settings.defaultCustomerDiscount === 'number'
+        ? lottery3D.settings.defaultCustomerDiscount
+        : 0
+    }).rate;
+  };
+
   const handleConfirmEditedVoucher = (order: TelegramIncomingOrder) => {
+    if (order.status === 'approved') {
+      alert('⚠️ ဤအမှာစာအား ယခင်ကပင် ဒိုင်စာရင်းသို့ အတည်ပြုပြီးဖြစ်ပါသည် (Duplicate approval blocked)');
+      return;
+    }
+    const fp = generateSubmissionFingerprint('TG_CONFIRM_VOUCHER', {
+      id: order.id,
+      cat: voucherCategory,
+      raw: rawBatchInputText,
+      count: voucherItems.length
+    });
+    if (isDuplicateSubmission(fp, 4000)) {
+      alert('⚠️ ခေတ္တစောင့်ပါ၊ ဤအမှာစာကို ယခုလေးတင် အတည်ပြုပြီးဖြစ်ပါသည်');
+      return;
+    }
+
     const validItems = voucherItems.filter(it => it.number && it.amount > 0);
     if (validItems.length === 0) {
       alert('⚠️ အနည်းဆုံး ဂဏန်း (၁) ကွက်နှင့် ထိုးကြေး ပမာဏ ဖြည့်သွင်းရပါမည်');
@@ -472,20 +524,24 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
     else if (isAll3D) effectiveCategory = '3d';
 
     const subtotal = validItems.reduce((acc, it) => acc + (it.amount || 0), 0);
+    const finalCustomerName = voucherCustomerName.trim() || 'အထွေထွေ';
+    const open3DRoundCandidate = effectiveCategory === '3d'
+      ? (lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
+         lottery3D.rounds.find(r => r.status === 'open') ||
+         lottery3D.rounds[0])
+      : undefined;
     const appliedDiscountPercent = effectiveCategory === '3d'
-      ? (typeof lottery3D.settings.defaultCustomerDiscount === 'number' ? lottery3D.settings.defaultCustomerDiscount : 0)
+      ? resolve3DDiscountForOrder(finalCustomerName, open3DRoundCandidate?.id)
       : (voucherDiscountPercent || 0);
     const discountAmount = safeRound((subtotal * appliedDiscountPercent) / 100);
-    const netPayable = Math.max(0, subtotal - discountAmount);
-    const finalCustomerName = voucherCustomerName.trim() || 'အထွေထွေ';
+    const netPayable = Math.max(0, safeRound(subtotal - discountAmount));
 
     let createdVoucherNo = '';
+    let createdVoucherId = '';
     let activeRoundObj: any = null;
 
     if (effectiveCategory === '3d') {
-      let open3DRound = lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
-                        lottery3D.rounds.find(r => r.status === 'open') ||
-                        lottery3D.rounds[0];
+      const open3DRound = open3DRoundCandidate;
 
       if (!open3DRound) {
         alert('⚠️ အိုးစည်လေး (3D) ပွဲစဉ် မရှိသေးပါခင်ဗျာ');
@@ -518,6 +574,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         });
 
         createdVoucherNo = created.voucherNo;
+        createdVoucherId = created.id;
         lottery3D.setActiveRoundId(open3DRound.id);
         playSuccessSound();
         alert(`✅ မင်္ဂလာပါ! အိုးစည်လေး (3D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ! (အသားတင်: ${formatAmount(netPayable, 'Ks')})`);
@@ -647,7 +704,11 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       source: hasPhoto ? 'ocr' : 'telegram'
     });
 
-    const updated = orders.map(o => o.id === order.id ? { ...o, status: 'approved' as const } : o);
+    const updated = orders.map(o => o.id === order.id ? {
+      ...o,
+      status: 'approved' as const,
+      ...(createdVoucherId ? { voucherId: createdVoucherId } : {})
+    } : o);
     handleUpdateOrders(updated);
     updateTelegramOrderOnServer(order.id, { status: 'approved' });
 
@@ -661,8 +722,20 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
     setIsVoucherEntryMode(false);
   };
 
+  const [, setTgCommissionRevision] = useState(0);
+
   useEffect(() => {
     setOrders(prev => prev.map(ensureOrderParsed));
+    const syncLocalOrders = () => {
+      setOrders(getTelegramOrders().map(ensureOrderParsed));
+    };
+    const onCommUpdated = () => setTgCommissionRevision((r) => r + 1);
+    window.addEventListener('shwe_telegram_orders_updated', syncLocalOrders);
+    window.addEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    return () => {
+      window.removeEventListener('shwe_telegram_orders_updated', syncLocalOrders);
+      window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    };
   }, []);
 
   useEffect(() => {
@@ -933,8 +1006,10 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
     }));
 
     let createdVoucherNo = '';
+    let createdVoucherId = '';
     let activeRoundObj: any = null;
     let subtotal = 0;
+    let netPayable3DForMsg: number | null = null;
 
     if (effectiveCategory === '3d') {
       let open3DRound = lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
@@ -957,11 +1032,10 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         betType: pi.isRumble ? 'rumble' : 'straight'
       }));
       subtotal = voucherItems.reduce((s, it) => s + it.amount, 0);
-      const discPct3D = typeof lottery3D.settings.defaultCustomerDiscount === 'number'
-        ? lottery3D.settings.defaultCustomerDiscount
-        : 0;
+      const discPct3D = resolve3DDiscountForOrder(finalCustomerName, open3DRound.id);
       const discAmt3D = discPct3D > 0 ? safeRound((subtotal * discPct3D) / 100) : 0;
-      const netPayable3D = Math.max(0, subtotal - discAmt3D);
+      const netPayable3D = Math.max(0, safeRound(subtotal - discAmt3D));
+      netPayable3DForMsg = netPayable3D;
 
       try {
         const created = lottery3D.addVoucher({
@@ -978,9 +1052,10 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         });
 
         createdVoucherNo = created.voucherNo;
+        createdVoucherId = created.id;
         lottery3D.setActiveRoundId(open3DRound.id);
         playSuccessSound();
-        alert(`✅ အိုးစည်လေး (3D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းလိုက်ပါပြီ!`);
+        alert(`✅ အိုးစည်လေး (3D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းလိုက်ပါပြီ! (အသားတင်: ${formatAmount(netPayable3D, 'Ks')})`);
       } catch (err: any) {
         alert(`⚠️ အိုးစည်လေး (3D) စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
         return;
@@ -1125,14 +1200,20 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       source: hasPhoto ? 'ocr' : 'telegram'
     });
 
-    const updated = orders.map(o => o.id === order.id ? { ...o, status: 'approved' as const, parsedItems: effectiveParsedItems, totalAmount: approvedTotal } : o);
+    const updated = orders.map(o => o.id === order.id ? {
+      ...o,
+      status: 'approved' as const,
+      parsedItems: effectiveParsedItems,
+      totalAmount: approvedTotal,
+      ...(createdVoucherId ? { voucherId: createdVoucherId } : {})
+    } : o);
     handleUpdateOrders(updated);
     updateTelegramOrderOnServer(order.id, { status: 'approved', parsedItems: effectiveParsedItems, totalAmount: approvedTotal });
 
     if (order.chatId) {
       sendTelegramMessage(
         order.chatId,
-        generateTelegramConfirmationMessage(finalCustomerName, approvedTotal)
+        generateTelegramConfirmationMessage(finalCustomerName, netPayable3DForMsg ?? approvedTotal)
       ).catch(() => {});
     }
   };
@@ -1848,7 +1929,13 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
                       <input
                         type="text"
                         value={voucherCustomerName}
-                        onChange={(e) => setVoucherCustomerName(e.target.value)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setVoucherCustomerName(val);
+                          if (voucherCategory === '3d') {
+                            setVoucherDiscountPercent(resolve3DDiscountForOrder(val));
+                          }
+                        }}
                         className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-sky-500"
                         placeholder="ဝယ်သူအမည်"
                       />
@@ -1860,6 +1947,9 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
                         onChange={(e) => {
                           const cat = e.target.value as any;
                           setVoucherCategory(cat);
+                          if (cat === '3d') {
+                            setVoucherDiscountPercent(resolve3DDiscountForOrder(voucherCustomerName));
+                          }
                           const { items, warnings } = handleParseTextToItems(rawBatchInputText, cat);
                           setVoucherParseWarnings(warnings || []);
                           if (items.length > 0) {
@@ -2153,12 +2243,32 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
                         {voucherItems.length} ကွက်
                       </span>
                     </div>
-                    <div className="text-right">
-                      <span className="text-slate-400 text-[10px] block font-semibold">ကျသင့်ငွေ (Net Payable):</span>
-                      <span className="font-mono font-black text-emerald-400 text-base sm:text-lg">
-                        {formatAmount(voucherItems.reduce((acc, it) => acc + (it.amount || 0), 0), 'Ks')}
-                      </span>
-                    </div>
+                    {(() => {
+                      const grossFooter = voucherItems.reduce((acc, it) => acc + (it.amount || 0), 0);
+                      if (voucherCategory === '3d') {
+                        const pct = resolve3DDiscountForOrder(voucherCustomerName);
+                        const disc = pct > 0 ? safeRound((grossFooter * pct) / 100) : 0;
+                        const net = Math.max(0, safeRound(grossFooter - disc));
+                        return (
+                          <div className="text-right">
+                            <span className="text-slate-400 text-[10px] block font-semibold">
+                              ကျသင့်ငွေ (Net Payable){pct > 0 ? ` • ကော် ${pct}% (-${formatAmount(disc, 'Ks')})` : ''}:
+                            </span>
+                            <span className="font-mono font-black text-emerald-400 text-base sm:text-lg">
+                              {formatAmount(net, 'Ks')}
+                            </span>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="text-right">
+                          <span className="text-slate-400 text-[10px] block font-semibold">ကျသင့်ငွေ (Net Payable):</span>
+                          <span className="font-mono font-black text-emerald-400 text-base sm:text-lg">
+                            {formatAmount(grossFooter, 'Ks')}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                 </div>

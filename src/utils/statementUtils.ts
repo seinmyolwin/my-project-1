@@ -1,5 +1,6 @@
 import { evaluateTwoDWinnings, normalizeTwoDMultiplier } from './twoDLotteryUtils';
 import { evaluateWinnings, calculate3DForwardMasterPayout } from './lotteryUtils';
+import { safeRound } from './moneyUtils';
 import { TwoDVoucher, TwoDDrawRound, Voucher, DrawRound, FootballSlip, ForwardSlip } from '../types';
 import {
   CommissionBusinessMode,
@@ -222,17 +223,39 @@ export function getResolvedVoucherCommission(params: {
   if (resolved.isExplicit) {
     return {
       rate: resolved.rate,
-      amount: resolved.rate > 0 ? Math.round((gross * resolved.rate) / 100) : 0,
+      amount: resolved.rate > 0
+        ? (params.mode === '3d' ? safeRound((gross * resolved.rate) / 100) : Math.round((gross * resolved.rate) / 100))
+        : 0,
       isExplicit: true,
       gross
     };
   }
 
   if (params.mode === '3d') {
+    if (typeof v.discountPercent === 'number' && v.discountPercent > 0) {
+      const amount =
+        typeof v.discountAmount === 'number' &&
+        v.discountAmount > 0 &&
+        typeof v.subtotal === 'number' &&
+        gross === v.subtotal
+          ? safeRound(v.discountAmount)
+          : safeRound((gross * v.discountPercent) / 100);
+      return { rate: v.discountPercent, amount, isExplicit: false, gross };
+    }
+    if (typeof v.discountAmount === 'number' && v.discountAmount > 0) {
+      const derivedRate =
+        gross > 0
+          ? Math.round((v.discountAmount / gross) * 1000) / 10
+          : (params.defaultDownlineRate || 0);
+      return { rate: derivedRate, amount: safeRound(v.discountAmount), isExplicit: false, gross };
+    }
+    if (v.snapshotSource === 'created' && v.discountPercent === 0) {
+      return { rate: 0, amount: 0, isExplicit: false, gross };
+    }
     const fallbackRate = params.defaultDownlineRate || 0;
     return {
       rate: fallbackRate,
-      amount: fallbackRate > 0 ? Math.round((gross * fallbackRate) / 100) : 0,
+      amount: fallbackRate > 0 ? safeRound((gross * fallbackRate) / 100) : 0,
       isExplicit: false,
       gross
     };
@@ -263,6 +286,35 @@ export function getResolvedVoucherCommission(params: {
   };
 }
 
+export function resolveThreeDVoucherTotals(params: {
+  voucher: Voucher | any;
+  roundId?: string;
+  defaultDownlineRate: number;
+  globalRates?: Record<string, number>;
+  globalRatesByMode?: ScopedCommissionRates;
+  roundRates?: Record<string, Record<string, number>>;
+}): { gross: number; discountPercent: number; discountAmount: number; netPayable: number; isExplicit: boolean } {
+  const effectiveRoundId = params.roundId || params.voucher?.roundId;
+  const roundKey = effectiveRoundId ? `3d-${effectiveRoundId}` : undefined;
+  const resolved = getResolvedVoucherCommission({
+    voucher: params.voucher,
+    mode: '3d',
+    roundKey,
+    defaultDownlineRate: params.defaultDownlineRate,
+    globalRates: params.globalRates,
+    globalRatesByMode: params.globalRatesByMode,
+    roundRates: params.roundRates
+  });
+  const netPayable = Math.max(0, safeRound(resolved.gross - resolved.amount));
+  return {
+    gross: resolved.gross,
+    discountPercent: resolved.rate,
+    discountAmount: resolved.amount,
+    netPayable,
+    isExplicit: resolved.isExplicit
+  };
+}
+
 export function getResolvedForwardCommission(params: {
   forwardSlip: any;
   mode: CommissionBusinessMode;
@@ -287,7 +339,9 @@ export function getResolvedForwardCommission(params: {
   if (resolved.isExplicit) {
     return {
       rate: resolved.rate,
-      amount: resolved.rate > 0 ? Math.round((amt * resolved.rate) / 100) : 0,
+      amount: resolved.rate > 0
+        ? (params.mode === '3d' ? safeRound((amt * resolved.rate) / 100) : Math.round((amt * resolved.rate) / 100))
+        : 0,
       isExplicit: true
     };
   }
@@ -296,14 +350,17 @@ export function getResolvedForwardCommission(params: {
     if (typeof f.commissionRate === 'number' && f.commissionRate > 0) {
       const amount =
         typeof f.commissionAmount === 'number' && f.commissionAmount > 0
-          ? f.commissionAmount
-          : Math.round((amt * f.commissionRate) / 100);
+          ? safeRound(f.commissionAmount)
+          : safeRound((amt * f.commissionRate) / 100);
       return { rate: f.commissionRate, amount, isExplicit: false };
+    }
+    if (f.snapshotSource === 'created' && f.commissionRate === 0) {
+      return { rate: 0, amount: 0, isExplicit: false };
     }
     const fallbackRate = params.defaultUplineRate || 0;
     return {
       rate: fallbackRate,
-      amount: fallbackRate > 0 ? Math.round((amt * fallbackRate) / 100) : 0,
+      amount: fallbackRate > 0 ? safeRound((amt * fallbackRate) / 100) : 0,
       isExplicit: false
     };
   }
@@ -592,6 +649,7 @@ export function generateStatementRecords(
   if (mode === 'all' || mode === '3d') {
     const processed3DRoundIds = new Set<string>();
     const allRoundIds3D = new Set(data.lottery3D.rounds.map((r) => r.id));
+    const consumedVoucherIds3D = new Set<string>();
 
     data.lottery3D.rounds.forEach((round) => {
       const roundDate = (round.drawDate || '').slice(0, 10);
@@ -600,9 +658,12 @@ export function generateStatementRecords(
         processed3DRoundIds.add(round.id);
 
         const raw3DRoundVouchers = data.lottery3D.vouchers.filter(
-          (v) => (v.roundId ? v.roundId === round.id : (!v.roundId && (v.createdAt || '').slice(0, 10) === roundDate)) &&
-                 v.status !== 'cancelled'
+          (v) =>
+            !consumedVoucherIds3D.has(v.id) &&
+            (v.roundId ? v.roundId === round.id : (!v.roundId && (v.createdAt || '').slice(0, 10) === roundDate)) &&
+            v.status !== 'cancelled'
         );
+        raw3DRoundVouchers.forEach((v) => consumedVoucherIds3D.add(v.id));
         const roundVouchers = raw3DRoundVouchers.filter(v => !v.deletedAt);
 
         // 3D Forward slips must strictly belong to this specific round only (no cross-round leakage)
@@ -643,8 +704,8 @@ export function generateStatementRecords(
             roundRates
           });
 
-          totalTurnover += resolvedVouch.gross;
-          totalAgentCommission += resolvedVouch.amount;
+          totalTurnover = safeRound(totalTurnover + resolvedVouch.gross);
+          totalAgentCommission = safeRound(totalAgentCommission + resolvedVouch.amount);
         });
 
         // 3D Forward slips to master bookie
@@ -652,7 +713,7 @@ export function generateStatementRecords(
         let forwardCommission = 0;
         roundForwards.forEach((f) => {
           const amt = f.totalAmount || 0;
-          totalForwarded += amt;
+          totalForwarded = safeRound(totalForwarded + amt);
           const resolvedFwd = getResolvedForwardCommission({
             forwardSlip: f,
             mode: '3d',
@@ -661,9 +722,9 @@ export function generateStatementRecords(
             uplineGlobalRatesByMode,
             uplineRoundRates
           });
-          forwardCommission += resolvedFwd.amount;
+          forwardCommission = safeRound(forwardCommission + resolvedFwd.amount);
         });
-        const netPaid = totalForwarded - forwardCommission;
+        const netPaid = safeRound(totalForwarded - forwardCommission);
 
         let totalPayout = 0;
         let masterPayout = 0;
@@ -675,24 +736,24 @@ export function generateStatementRecords(
           const evalResult = evaluateWinnings(roundVouchers, winningNum, straightMult, toddMult);
           winnersCount = evalResult.winningBetsCount + evalResult.toddWinningBetsCount;
 
-          totalPayout = evalResult.totalPayout;
-          masterPayout = calculate3DForwardMasterPayout(roundForwards, winningNum, straightMult, toddMult);
-          retainedPayout = Math.max(0, totalPayout - masterPayout);
+          totalPayout = safeRound(evalResult.totalPayout);
+          masterPayout = safeRound(calculate3DForwardMasterPayout(roundForwards, winningNum, straightMult, toddMult));
+          retainedPayout = Math.max(0, safeRound(totalPayout - masterPayout));
         } else {
           roundVouchers.forEach((v) => {
             v.items.forEach((it) => {
               if (it.isWon) {
                 const amt = (it.wonAmount || (it.amount * straightMult));
-                totalPayout += amt;
-                retainedPayout += amt;
+                totalPayout = safeRound(totalPayout + amt);
+                retainedPayout = safeRound(retainedPayout + amt);
                 winnersCount += 1;
               }
             });
           });
         }
 
-        const netSales = totalTurnover - totalForwarded - totalAgentCommission;
-        const netProfit = netSales + masterPayout + forwardCommission - totalPayout;
+        const netSales = safeRound(totalTurnover - totalForwarded - totalAgentCommission);
+        const netProfit = safeRound(netSales + masterPayout + forwardCommission - totalPayout);
 
         list.push({
           id: `3d-${round.id}`,
@@ -722,8 +783,9 @@ export function generateStatementRecords(
       }
     });
 
-    // Catch any orphaned 3D vouchers without round
+    // Catch any orphaned 3D vouchers without round (excluding any already matched above)
     const raw3DOrphaned = data.lottery3D.vouchers.filter(v => {
+      if (consumedVoucherIds3D.has(v.id)) return false;
       const vDate = (v.createdAt || '').slice(0, 10);
       return vDate >= startDate && vDate <= endDate && v.status !== 'cancelled' && (!v.roundId || !allRoundIds3D.has(v.roundId));
     });
@@ -762,18 +824,18 @@ export function generateStatementRecords(
             roundRates
           });
 
-          turnover += resolvedVouch.gross;
-          agentCommission += resolvedVouch.amount;
+          turnover = safeRound(turnover + resolvedVouch.gross);
+          agentCommission = safeRound(agentCommission + resolvedVouch.amount);
           v.items.forEach(it => {
             if (it.isWon) {
-              payout += (it.wonAmount || (it.amount * straightMult));
+              payout = safeRound(payout + (it.wonAmount || (it.amount * straightMult)));
               winnersCount += 1;
             }
           });
         });
 
-        const netSales = turnover - agentCommission;
-        const netProfit = netSales - payout;
+        const netSales = safeRound(turnover - agentCommission);
+        const netProfit = safeRound(netSales - payout);
 
         list.push({
           id: `3d-orphaned-${d}`,
@@ -1213,8 +1275,8 @@ export function calculateThreeDSingleRoundStatement(
       roundRates
     });
 
-    totalTurnover += resolvedVouch.gross;
-    totalAgentCommission += resolvedVouch.amount;
+    totalTurnover = safeRound(totalTurnover + resolvedVouch.gross);
+    totalAgentCommission = safeRound(totalAgentCommission + resolvedVouch.amount);
   });
 
   const activeForwards = forwardSlips.filter((f) => !(f as any).deletedAt);
@@ -1222,7 +1284,7 @@ export function calculateThreeDSingleRoundStatement(
   let forwardCommission = 0;
   activeForwards.forEach((f) => {
     const amt = f.totalAmount || 0;
-    totalForwarded += amt;
+    totalForwarded = safeRound(totalForwarded + amt);
     const resolvedFwd = getResolvedForwardCommission({
       forwardSlip: f,
       mode: '3d',
@@ -1231,9 +1293,9 @@ export function calculateThreeDSingleRoundStatement(
       uplineGlobalRates,
       uplineRoundRates
     });
-    forwardCommission += resolvedFwd.amount;
+    forwardCommission = safeRound(forwardCommission + resolvedFwd.amount);
   });
-  const netPaid = totalForwarded - forwardCommission;
+  const netPaid = safeRound(totalForwarded - forwardCommission);
 
   const winNum = winningNumber ? winningNumber.trim().padStart(3, '0') : (round?.winningNumber ? round.winningNumber.trim().padStart(3, '0') : undefined);
 
@@ -1246,24 +1308,24 @@ export function calculateThreeDSingleRoundStatement(
     const evalResult = evaluateWinnings(validVouchers, winNum, straightMult, toddMult);
     winnersCount = evalResult.winningBetsCount + evalResult.toddWinningBetsCount;
 
-    totalPayout = evalResult.totalPayout;
-    masterPayout = calculate3DForwardMasterPayout(activeForwards, winNum, straightMult, toddMult);
-    retainedPayout = Math.max(0, totalPayout - masterPayout);
+    totalPayout = safeRound(evalResult.totalPayout);
+    masterPayout = safeRound(calculate3DForwardMasterPayout(activeForwards, winNum, straightMult, toddMult));
+    retainedPayout = Math.max(0, safeRound(totalPayout - masterPayout));
   } else {
     validVouchers.forEach((v) => {
       v.items.forEach((it) => {
         if (it.isWon) {
           const amt = (it.wonAmount || (it.amount * straightMult));
-          totalPayout += amt;
-          retainedPayout += amt;
+          totalPayout = safeRound(totalPayout + amt);
+          retainedPayout = safeRound(retainedPayout + amt);
           winnersCount += 1;
         }
       });
     });
   }
 
-  const netSales = totalTurnover - totalForwarded - totalAgentCommission;
-  const netProfit = netSales + masterPayout + forwardCommission - totalPayout;
+  const netSales = safeRound(totalTurnover - totalForwarded - totalAgentCommission);
+  const netProfit = safeRound(netSales + masterPayout + forwardCommission - totalPayout);
   const isProfit = netProfit >= 0;
   const profitMargin = totalTurnover > 0 ? Math.round((Math.abs(netProfit) / totalTurnover) * 100) : 0;
 

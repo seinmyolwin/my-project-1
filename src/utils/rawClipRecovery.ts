@@ -9,6 +9,8 @@ import { parseQuickBetText } from './lotteryUtils';
 import { STORAGE_KEYS, loadStoredData, saveMultipleAtomic } from './storage';
 import { createRestorePoint, generateUUID } from './restorePoints';
 import { TwoDDrawRound, TwoDVoucher, TwoDVoucherItem, DrawRound, Voucher, VoucherItem } from '../types';
+import { resolveCustomerCommissionRate } from './commissionUtils';
+import { safeRound } from './moneyUtils';
 
 export interface RecoverableRawClipEntry {
   clip: RawBetClip;
@@ -314,6 +316,15 @@ export async function rebuildVouchersFromRawClips(options?: {
       }
 
       const subtotal = items.reduce((s, it) => s + it.amount, 0);
+      const customerName = (clip.customerName || '').trim() || 'အထွေထွေ';
+      const resolvedRate = resolveCustomerCommissionRate({
+        mode: '3d',
+        roundKey: `3d-${round.id}`,
+        customerName,
+        defaultRate: settings3D.defaultCustomerDiscount ?? 0
+      }).rate;
+      const discountAmount = resolvedRate > 0 ? safeRound((subtotal * resolvedRate) / 100) : 0;
+      const netPayable = Math.max(0, safeRound(subtotal - discountAmount));
       const voucherNo = vNo || `REC-3D-${String(vouchers3D.length + addedVouchers.length + 1).padStart(4, '0')}`;
       existingNos.add(voucherNo.toLowerCase());
 
@@ -321,17 +332,17 @@ export async function rebuildVouchersFromRawClips(options?: {
         id: generateUUID(),
         voucherNo,
         roundId: round.id,
-        customerName: (clip.customerName || '').trim() || 'အထွေထွေ',
+        customerName,
         items,
         subtotal,
-        discountPercent: 0,
-        discountAmount: 0,
-        netPayable: subtotal,
+        discountPercent: resolvedRate,
+        discountAmount,
+        netPayable,
         createdAt: new Date(clip.timestamp || Date.now()).toISOString(),
         notes: 'Raw Text Archive မှ ပြန်လည်တည်ဆောက်သည်',
         isPaid: true,
         status: 'active',
-        lowerCommissionRate: settings3D.defaultCustomerDiscount ?? 0,
+        lowerCommissionRate: resolvedRate,
         payoutMultiplier: round.multiplier ?? settings3D.defaultMultiplier ?? 600,
         snapshotSource: 'migrated'
       });
