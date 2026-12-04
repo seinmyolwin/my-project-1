@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from './storage';
+import { STORAGE_KEYS, saveRawBatchTransactional } from './storage';
 import { SECURITY_STORAGE_KEYS, obscurePin, verifyObscuredPin, revealObscuredPin } from './securityUtils';
 import { createRestorePoint } from './restorePoints';
 
@@ -259,69 +259,7 @@ export function downloadJSONFile(content: string, filename: string) {
  * Exports 100% of ALL system data in a secure, unreadable, encrypted format (.rhmg)
  */
 export async function exportSecureMasterBackup(ownerPin: string = ''): Promise<string> {
-  const fullData = {
-    app: 'ရွှေမင်္ဂလာ စာရင်းစီမံခန့်ခွဲမှုစနစ် (Master Suite)',
-    version: '3.0',
-    exportTimestamp: new Date().toISOString(),
-    format: 'SHWE_MINGALAR_ENCRYPTED_ARCHIVE',
-    payload: {
-      // 3D Lottery Data
-      '3d': {
-        rounds: getStorageItemSafe(STORAGE_KEYS.ROUNDS),
-        vouchers: getStorageItemSafe(STORAGE_KEYS.VOUCHERS),
-        limits: getStorageItemSafe(STORAGE_KEYS.LIMITS),
-        blocked: getStorageItemSafe(STORAGE_KEYS.BLOCKED),
-        forwardSlips: getStorageItemSafe(STORAGE_KEYS.FORWARD_SLIPS),
-        settings: getStorageItemSafe(STORAGE_KEYS.SETTINGS),
-        activeRoundId: getStorageItemSafe(STORAGE_KEYS.ACTIVE_ROUND_ID)
-      },
-      // 2D Lottery Data
-      '2d': {
-        rounds: getStorageItemSafe(STORAGE_KEYS.ROUNDS_2D),
-        vouchers: getStorageItemSafe(STORAGE_KEYS.VOUCHERS_2D),
-        limits: getStorageItemSafe(STORAGE_KEYS.LIMITS_2D),
-        blocked: getStorageItemSafe(STORAGE_KEYS.BLOCKED_2D),
-        forwardSlips: getStorageItemSafe(STORAGE_KEYS.FORWARD_SLIPS_2D),
-        settings: getStorageItemSafe(STORAGE_KEYS.SETTINGS_2D),
-        activeRoundId: getStorageItemSafe(STORAGE_KEYS.ACTIVE_ROUND_ID_2D)
-      },
-      // Football Data
-      'football': {
-        matches: getStorageItemSafe(STORAGE_KEYS.MATCHES_FOOTBALL),
-        slips: getStorageItemSafe(STORAGE_KEYS.SLIPS_FOOTBALL),
-        forwardSlips: getStorageItemSafe(STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL),
-        settings: getStorageItemSafe(STORAGE_KEYS.SETTINGS_FOOTBALL),
-        activeDate: getStorageItemSafe(STORAGE_KEYS.ACTIVE_DATE_FOOTBALL),
-        leagues: getStorageItemSafe(STORAGE_KEYS.LEAGUES_FOOTBALL)
-      },
-      // Security & System Modes
-      'security': {
-        ownerPin: obscurePin(getStorageItemSafe(SECURITY_STORAGE_KEYS.OWNER_PASSWORD) || getStorageItemSafe(SECURITY_STORAGE_KEYS.OWNER_PIN)),
-        enabledModes: getStorageItemSafe(SECURITY_STORAGE_KEYS.ENABLED_MODES),
-        setupCompleted: getStorageItemSafe(SECURITY_STORAGE_KEYS.SETUP_COMPLETED),
-        activeDealerMode: getStorageItemSafe(STORAGE_KEYS.DEALER_MODE)
-      },
-
-      // Telegram Integration Orders & Config
-      'telegram': {
-        config: getStorageItemSafe(TELEGRAM_STORAGE_KEYS.CONFIG),
-        orders: getStorageItemSafe(TELEGRAM_STORAGE_KEYS.ORDERS)
-      },
-
-      // Auxiliary Shared Data
-      'auxiliary': {
-        masterAgents: getStorageItemSafe('shwe_master_agents_list'),
-        customerCommissions: getStorageItemSafe('shwe_customer_commissions_v1'),
-        customerCommissionsV2: getStorageItemSafe('shwe_customer_commission_rates_v2'),
-        uplineCommissionsV2: getStorageItemSafe('shwe_upline_commission_rates_v2'),
-        deletedRounds2D: getStorageItemSafe('2d_ledger_deleted_rounds_v1'),
-        rawTextClips: getStorageItemSafe('shwe_mingalar_copied_raw_texts')
-      }
-    }
-  };
-
   const { encrypted: encryptedPayload, checksum } = await exportPayloadV2Full(ownerPin);
-  void fullData;
 
   // Armored encrypted file wrapper (v2)
   const armoredFile = [
@@ -340,10 +278,9 @@ export async function exportSecureMasterBackup(ownerPin: string = ''): Promise<s
   return armoredFile;
 }
 
-function setItemWithBackup(key: string, val: string | null) {
+function collectRawEntry(target: Record<string, string>, key: string, val: string | null | undefined) {
   if (val !== null && val !== undefined) {
-    localStorage.setItem(key, val);
-    localStorage.setItem(`${key}_backup`, val);
+    target[key] = val;
   }
 }
 
@@ -611,9 +548,9 @@ export async function restoreSecureMasterBackup(rawFileContent: string, ownerPin
       let count3D = 0;
       let count2D = 0;
       let countFB = 0;
-      let totalDuplicatesCleaned = 0;
+      const rawUpdates: Record<string, string> = {};
 
-      // Restore 3D (Clean duplicate vouchers!)
+      // Restore 3D
       const p3 = parsed.payload['3d'];
       if (p3) {
         if (p3.vouchers) {
@@ -627,13 +564,13 @@ export async function restoreSecureMasterBackup(rawFileContent: string, ownerPin
           }
         }
 
-        setItemWithBackup(STORAGE_KEYS.ROUNDS, p3.rounds);
-        setItemWithBackup(STORAGE_KEYS.VOUCHERS, p3.vouchers);
-        setItemWithBackup(STORAGE_KEYS.LIMITS, p3.limits);
-        setItemWithBackup(STORAGE_KEYS.BLOCKED, p3.blocked);
-        setItemWithBackup(STORAGE_KEYS.FORWARD_SLIPS, p3.forwardSlips);
-        setItemWithBackup(STORAGE_KEYS.SETTINGS, p3.settings);
-        setItemWithBackup(STORAGE_KEYS.ACTIVE_ROUND_ID, p3.activeRoundId);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.ROUNDS, p3.rounds);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.VOUCHERS, p3.vouchers);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.LIMITS, p3.limits);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.BLOCKED, p3.blocked);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.FORWARD_SLIPS, p3.forwardSlips);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.SETTINGS, p3.settings);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.ACTIVE_ROUND_ID, p3.activeRoundId);
       }
 
       // Restore 2D
@@ -650,13 +587,13 @@ export async function restoreSecureMasterBackup(rawFileContent: string, ownerPin
           }
         }
 
-        setItemWithBackup(STORAGE_KEYS.ROUNDS_2D, p2.rounds);
-        setItemWithBackup(STORAGE_KEYS.VOUCHERS_2D, p2.vouchers);
-        setItemWithBackup(STORAGE_KEYS.LIMITS_2D, p2.limits);
-        setItemWithBackup(STORAGE_KEYS.BLOCKED_2D, p2.blocked);
-        setItemWithBackup(STORAGE_KEYS.FORWARD_SLIPS_2D, p2.forwardSlips);
-        setItemWithBackup(STORAGE_KEYS.SETTINGS_2D, p2.settings);
-        setItemWithBackup(STORAGE_KEYS.ACTIVE_ROUND_ID_2D, p2.activeRoundId);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.ROUNDS_2D, p2.rounds);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.VOUCHERS_2D, p2.vouchers);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.LIMITS_2D, p2.limits);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.BLOCKED_2D, p2.blocked);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.FORWARD_SLIPS_2D, p2.forwardSlips);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.SETTINGS_2D, p2.settings);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.ACTIVE_ROUND_ID_2D, p2.activeRoundId);
       }
 
       // Restore Football
@@ -673,12 +610,12 @@ export async function restoreSecureMasterBackup(rawFileContent: string, ownerPin
           }
         }
 
-        setItemWithBackup(STORAGE_KEYS.MATCHES_FOOTBALL, pf.matches);
-        setItemWithBackup(STORAGE_KEYS.SLIPS_FOOTBALL, pf.slips);
-        setItemWithBackup(STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL, pf.forwardSlips);
-        setItemWithBackup(STORAGE_KEYS.SETTINGS_FOOTBALL, pf.settings);
-        setItemWithBackup(STORAGE_KEYS.ACTIVE_DATE_FOOTBALL, pf.activeDate);
-        setItemWithBackup(STORAGE_KEYS.LEAGUES_FOOTBALL, pf.leagues);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.MATCHES_FOOTBALL, pf.matches);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.SLIPS_FOOTBALL, pf.slips);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL, pf.forwardSlips);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.SETTINGS_FOOTBALL, pf.settings);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.ACTIVE_DATE_FOOTBALL, pf.activeDate);
+        collectRawEntry(rawUpdates, STORAGE_KEYS.LEAGUES_FOOTBALL, pf.leagues);
       }
 
       // Restore Security & Modes cleanly without corrupting password
@@ -686,42 +623,49 @@ export async function restoreSecureMasterBackup(rawFileContent: string, ownerPin
       if (psec) {
         const revealed = revealObscuredPin(psec.ownerPin);
         if (revealed && /^\d{6}$/.test(revealed)) {
-          setItemWithBackup(SECURITY_STORAGE_KEYS.OWNER_PASSWORD, revealed);
-          setItemWithBackup(SECURITY_STORAGE_KEYS.OWNER_PIN, revealed);
-          setItemWithBackup(SECURITY_STORAGE_KEYS.SETUP_COMPLETED, 'true');
+          collectRawEntry(rawUpdates, SECURITY_STORAGE_KEYS.OWNER_PASSWORD, revealed);
+          collectRawEntry(rawUpdates, SECURITY_STORAGE_KEYS.OWNER_PIN, revealed);
+          collectRawEntry(rawUpdates, SECURITY_STORAGE_KEYS.SETUP_COMPLETED, 'true');
         } else if (ownerPin && /^\d{6}$/.test(ownerPin.trim())) {
-          setItemWithBackup(SECURITY_STORAGE_KEYS.OWNER_PASSWORD, ownerPin.trim());
-          setItemWithBackup(SECURITY_STORAGE_KEYS.OWNER_PIN, ownerPin.trim());
-          setItemWithBackup(SECURITY_STORAGE_KEYS.SETUP_COMPLETED, 'true');
+          collectRawEntry(rawUpdates, SECURITY_STORAGE_KEYS.OWNER_PASSWORD, ownerPin.trim());
+          collectRawEntry(rawUpdates, SECURITY_STORAGE_KEYS.OWNER_PIN, ownerPin.trim());
+          collectRawEntry(rawUpdates, SECURITY_STORAGE_KEYS.SETUP_COMPLETED, 'true');
         }
         if (psec.enabledModes) {
-          setItemWithBackup(SECURITY_STORAGE_KEYS.ENABLED_MODES, psec.enabledModes);
+          collectRawEntry(rawUpdates, SECURITY_STORAGE_KEYS.ENABLED_MODES, psec.enabledModes);
         }
         if (psec.activeDealerMode) {
-          setItemWithBackup(STORAGE_KEYS.DEALER_MODE, psec.activeDealerMode);
+          collectRawEntry(rawUpdates, STORAGE_KEYS.DEALER_MODE, psec.activeDealerMode);
         }
       }
 
       // Restore Telegram
       const ptg = parsed.payload['telegram'];
       if (ptg) {
-        setItemWithBackup(TELEGRAM_STORAGE_KEYS.CONFIG, ptg.config);
-        setItemWithBackup(TELEGRAM_STORAGE_KEYS.ORDERS, ptg.orders);
+        collectRawEntry(rawUpdates, TELEGRAM_STORAGE_KEYS.CONFIG, ptg.config);
+        collectRawEntry(rawUpdates, TELEGRAM_STORAGE_KEYS.ORDERS, ptg.orders);
       }
 
       // Restore Auxiliary Data
       const paux = parsed.payload['auxiliary'];
       if (paux) {
-        setItemWithBackup('shwe_master_agents_list', paux.masterAgents);
-        setItemWithBackup('shwe_customer_commissions_v1', paux.customerCommissions);
+        collectRawEntry(rawUpdates, 'shwe_master_agents_list', paux.masterAgents);
+        collectRawEntry(rawUpdates, 'shwe_customer_commissions_v1', paux.customerCommissions);
         if (paux.customerCommissionsV2) {
-          setItemWithBackup('shwe_customer_commission_rates_v2', paux.customerCommissionsV2);
+          collectRawEntry(rawUpdates, 'shwe_customer_commission_rates_v2', paux.customerCommissionsV2);
         }
         if (paux.uplineCommissionsV2) {
-          setItemWithBackup('shwe_upline_commission_rates_v2', paux.uplineCommissionsV2);
+          collectRawEntry(rawUpdates, 'shwe_upline_commission_rates_v2', paux.uplineCommissionsV2);
         }
-        setItemWithBackup('2d_ledger_deleted_rounds_v1', paux.deletedRounds2D);
-        setItemWithBackup('shwe_mingalar_copied_raw_texts', paux.rawTextClips);
+        collectRawEntry(rawUpdates, '2d_ledger_deleted_rounds_v1', paux.deletedRounds2D);
+        collectRawEntry(rawUpdates, 'shwe_mingalar_copied_raw_texts', paux.rawTextClips);
+      }
+
+      if (!saveRawBatchTransactional(rawUpdates)) {
+        return {
+          success: false,
+          message: 'Storage ပြည့်နေသဖြင့် Backup ဒေတာများကို သိမ်းဆည်း၍ မရပါ (မူလဒေတာများကို မထိခိုက်စေဘဲ ပြန်လည်ထိန်းသိမ်းထားပါသည်)'
+        };
       }
 
       const totalVouchersRestored = count2D + count3D + countFB;
@@ -783,38 +727,39 @@ export async function restoreUnifiedMasterBackup(jsonString: string): Promise<bo
       console.error('[Restore] Failed to create before-import restore point:', rpErr);
     }
 
+    const rawUpdates: Record<string, string> = {};
     const m3 = parsed.modules['3d'];
     if (m3) {
-      if (m3.rounds) localStorage.setItem(STORAGE_KEYS.ROUNDS, m3.rounds);
-      if (m3.vouchers) localStorage.setItem(STORAGE_KEYS.VOUCHERS, m3.vouchers);
-      if (m3.limits) localStorage.setItem(STORAGE_KEYS.LIMITS, m3.limits);
-      if (m3.blocked) localStorage.setItem(STORAGE_KEYS.BLOCKED, m3.blocked);
-      if (m3.forwardSlips) localStorage.setItem(STORAGE_KEYS.FORWARD_SLIPS, m3.forwardSlips);
-      if (m3.settings) localStorage.setItem(STORAGE_KEYS.SETTINGS, m3.settings);
-      if (m3.activeRoundId) localStorage.setItem(STORAGE_KEYS.ACTIVE_ROUND_ID, m3.activeRoundId);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.ROUNDS, m3.rounds);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.VOUCHERS, m3.vouchers);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.LIMITS, m3.limits);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.BLOCKED, m3.blocked);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.FORWARD_SLIPS, m3.forwardSlips);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.SETTINGS, m3.settings);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.ACTIVE_ROUND_ID, m3.activeRoundId);
     }
 
     const m2 = parsed.modules['2d'];
     if (m2) {
-      if (m2.rounds) localStorage.setItem(STORAGE_KEYS.ROUNDS_2D, m2.rounds);
-      if (m2.vouchers) localStorage.setItem(STORAGE_KEYS.VOUCHERS_2D, m2.vouchers);
-      if (m2.limits) localStorage.setItem(STORAGE_KEYS.LIMITS_2D, m2.limits);
-      if (m2.blocked) localStorage.setItem(STORAGE_KEYS.BLOCKED_2D, m2.blocked);
-      if (m2.forwardSlips) localStorage.setItem(STORAGE_KEYS.FORWARD_SLIPS_2D, m2.forwardSlips);
-      if (m2.settings) localStorage.setItem(STORAGE_KEYS.SETTINGS_2D, m2.settings);
-      if (m2.activeRoundId) localStorage.setItem(STORAGE_KEYS.ACTIVE_ROUND_ID_2D, m2.activeRoundId);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.ROUNDS_2D, m2.rounds);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.VOUCHERS_2D, m2.vouchers);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.LIMITS_2D, m2.limits);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.BLOCKED_2D, m2.blocked);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.FORWARD_SLIPS_2D, m2.forwardSlips);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.SETTINGS_2D, m2.settings);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.ACTIVE_ROUND_ID_2D, m2.activeRoundId);
     }
 
     const mf = parsed.modules['football'];
     if (mf) {
-      if (mf.matches) localStorage.setItem(STORAGE_KEYS.MATCHES_FOOTBALL, mf.matches);
-      if (mf.slips) localStorage.setItem(STORAGE_KEYS.SLIPS_FOOTBALL, mf.slips);
-      if (mf.forwardSlips) localStorage.setItem(STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL, mf.forwardSlips);
-      if (mf.settings) localStorage.setItem(STORAGE_KEYS.SETTINGS_FOOTBALL, mf.settings);
-      if (mf.activeDate) localStorage.setItem(STORAGE_KEYS.ACTIVE_DATE_FOOTBALL, mf.activeDate);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.MATCHES_FOOTBALL, mf.matches);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.SLIPS_FOOTBALL, mf.slips);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL, mf.forwardSlips);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.SETTINGS_FOOTBALL, mf.settings);
+      collectRawEntry(rawUpdates, STORAGE_KEYS.ACTIVE_DATE_FOOTBALL, mf.activeDate);
     }
 
-    return true;
+    return saveRawBatchTransactional(rawUpdates);
   } catch (e) {
     console.error('Failed to restore master backup:', e);
     return false;

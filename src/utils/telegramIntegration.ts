@@ -67,6 +67,7 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramAccountConfig = {
 };
 
 import { getStoredOwnerPassword } from './securityUtils';
+import { loadStoredData, saveStoredData } from './storage';
 
 export function getShopId(): string {
   try {
@@ -444,21 +445,12 @@ export async function deleteTelegramWebhook(): Promise<{ ok: boolean; message: s
 }
 
 export function getTelegramOrders(): TelegramIncomingOrder[] {
-  try {
-    const raw = localStorage.getItem(TELEGRAM_ORDERS_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch {
-    // ignore
-  }
-  return [];
+  const loaded = loadStoredData<TelegramIncomingOrder[]>(TELEGRAM_ORDERS_KEY, []);
+  return Array.isArray(loaded) ? loaded : [];
 }
 
 export function saveTelegramOrders(orders: TelegramIncomingOrder[]): void {
-  try {
-    localStorage.setItem(TELEGRAM_ORDERS_KEY, JSON.stringify(orders));
-  } catch {
-    // ignore
-  }
+  saveStoredData(TELEGRAM_ORDERS_KEY, Array.isArray(orders) ? orders : []);
 }
 
 export async function fetchTelegramOrdersFromServer(): Promise<TelegramIncomingOrder[] | null> {
@@ -478,8 +470,22 @@ export async function fetchTelegramOrdersFromServer(): Promise<TelegramIncomingO
     if (res.ok) {
       const orders = await res.json();
       if (Array.isArray(orders)) {
-        saveTelegramOrders(orders);
-        return orders;
+        const localOrders = getTelegramOrders();
+        const localMap = new Map(localOrders.map(o => [o.id, o]));
+        const merged = orders.map((srv: TelegramIncomingOrder) => {
+          const loc = localMap.get(srv.id);
+          if (!loc) return srv;
+          const resolvedStatus = (loc.status !== 'pending_review' && srv.status === 'pending_review') ? loc.status : srv.status;
+          const preservedVoucherId = resolvedStatus === 'approved' ? (srv.voucherId ?? loc.voucherId) : undefined;
+          return {
+            ...srv,
+            status: resolvedStatus,
+            notes: resolvedStatus === loc.status ? (loc.notes || srv.notes) : srv.notes,
+            ...(preservedVoucherId ? { voucherId: preservedVoucherId } : {})
+          };
+        });
+        saveTelegramOrders(merged);
+        return merged;
       }
     }
   } catch {

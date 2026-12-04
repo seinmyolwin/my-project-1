@@ -37,7 +37,7 @@ import { EmergencyRestoreExplorer } from './EmergencyRestoreExplorer';
 import { V2RestoreConfirmModal } from './V2RestoreConfirmModal';
 import { getStoredOwnerPin, verifyOwnerPin } from '../utils/securityUtils';
 import { getLocalDateStr, getDaysAgoStr } from '../utils/statementUtils';
-import { STORAGE_KEYS, saveStoredData } from '../utils/storage';
+import { STORAGE_KEYS, saveBatchTransactional } from '../utils/storage';
 import { cleanDuplicate2DVouchers, cleanDuplicate3DVouchers, cleanDuplicateFootballSlips } from '../utils/deduplicationUtils';
 import { importVouchersFromExcel } from '../utils/excelImportUtils';
 import { createRestorePoint } from '../utils/restorePoints';
@@ -377,10 +377,16 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
           console.warn('Restore point creation failed before clean duplicates:', rpErr);
         }
 
-        // Save tombstones (res.updated contains tombstones with deletedAt, deletedReason)
-        saveStoredData(STORAGE_KEYS.VOUCHERS_2D, res2D.updated);
-        saveStoredData(STORAGE_KEYS.VOUCHERS, res3D.updated);
-        saveStoredData(STORAGE_KEYS.SLIPS_FOOTBALL, resFB.updated);
+        // Save tombstones atomically (res.updated contains tombstones with deletedAt, deletedReason)
+        const saved = saveBatchTransactional({
+          [STORAGE_KEYS.VOUCHERS_2D]: res2D.updated,
+          [STORAGE_KEYS.VOUCHERS]: res3D.updated,
+          [STORAGE_KEYS.SLIPS_FOOTBALL]: resFB.updated
+        });
+        if (!saved) {
+          showMsg('ထပ်နေသော ဘောင်ချာများ ဖုံးထားမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ', 'error');
+          return;
+        }
 
         showMsg(`ထပ်နေသော ဘောင်ချာ စုစုပေါင်း (${totalDuplicates}) စောင်ကို အောင်မြင်စွာ ဖုံးထားပြီးပါပြီ။`);
         setTimeout(() => window.location.reload(), 1500);
@@ -522,8 +528,8 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
       setIsConfirmingPrune(false);
       setPrunePin('');
       showMsg(`${startDate} မတိုင်မီ ရှင်းတမ်းပြီး ဘောင်ချာဟောင်း (${totalDeleted}) စောင်အား အောင်မြင်စွာ ရှင်းလင်းပြီးပါပြီ`);
-    } catch {
-      showMsg('ရှင်းလင်းရာတွင် ချို့ယွင်းချက်ရှိပါသည်', 'error');
+    } catch (err: any) {
+      showMsg(err?.message || 'ရှင်းလင်းရာတွင် ချို့ယွင်းချက်ရှိပါသည်', 'error');
     }
   };
 

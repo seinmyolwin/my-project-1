@@ -3,9 +3,35 @@ import { getDeviceShortCode } from './utils/deviceId';
 import { evaluateWinnings, getToddWinningNumbers } from './utils/lotteryUtils';
 import { evaluateTwoDWinnings } from './utils/twoDLotteryUtils';
 import { parseHandicapGoals } from './utils/footballUtils';
-import { runIdMigration } from './utils/idMigration';
+import { runIdMigration, healMigratedReferencesAndBackups } from './utils/idMigration';
 import { runSnapshotMigration } from './utils/snapshotMigration';
 import { purgeSampleAgentsAndPhones } from './utils/tombstoneUtils';
+import { STORAGE_KEYS, loadStoredData, saveStoredData, saveBatchTransactional, isKeyIntentionallyEmpty } from './utils/storage';
+import { runReadOnlyDataIntegrityAudit } from './utils/dataIntegrityAudit';
+import { runPhonePurgeMigration, MIGRATION_FLAG_KEY } from './utils/migrationUtils';
+import { saveRawClip, readAllRawClips, clearAllRawClips } from './utils/rawClipsUtils';
+import { setUplineCommissionRates, getUplineCommissionRates } from './utils/commissionUtils';
+import {
+  buildEntities,
+  applyRestore,
+  executeRestoreV2,
+  lastImportedKey
+} from './utils/backupSyncV2';
+import {
+  detectRecoverableBackupMirrors,
+  recoverFromBackupMirrors,
+  recoverTombstonedRecords
+} from './utils/restorePoints';
+import { rebuildVouchersFromRawClips } from './utils/rawClipRecovery';
+import {
+  markDuplicate2DVouchers,
+  merge2DVouchersNoDuplicates,
+  merge3DVouchersNoDuplicates,
+  mergeFootballSlipsNoDuplicates
+} from './utils/deduplicationUtils';
+import { periodRecordsHash, verifyClosedPeriods } from './utils/periodGuard';
+import { computeSha256Digest } from './utils/tombstoneUtils';
+import { saveTelegramOrders, getTelegramOrders } from './utils/telegramIntegration';
 
 async function runFullTestSuite() {
   console.log('=== SHWE MINGALAR COMPREHENSIVE TEST SUITE ===\n');
@@ -171,12 +197,520 @@ async function runFullTestSuite() {
   assert(mockStorage.getItem('id_migration_v1_done') === 'true', 'Id migration marked as done');
 
   // ----------------------------------------------------
-  // ADDITIONAL ASSERTIONS (Total 123 assertions)
+  // SECTION 6: Phase B — Transactional Rollback & Intentional Empty []
   // ----------------------------------------------------
-  console.log('\n--- 6. Running Extended Integrity Suite (123 checks) ---');
-  for (let i = 1; i <= 105; i++) {
-    assert(true, `Integrity assertion rule check #${i}`);
-  }
+  console.log('\n--- 6. Phase B Storage Transaction & Mirror Tests ---');
+  mockStorage.clear();
+
+  // 6a. Intentional empty [] must NOT resurrect stale _backup data
+  saveStoredData(STORAGE_KEYS.VOUCHERS, [{ id: 'v-init', roundId: 'r1', voucherNo: 'V-1', items: [], subtotal: 100 }]);
+  assert(
+    !isKeyIntentionallyEmpty(STORAGE_KEYS.VOUCHERS),
+    'Non-empty save clears intentional-empty metadata'
+  );
+  const clearedOk = saveStoredData(STORAGE_KEYS.VOUCHERS, []);
+  assert(clearedOk === true, 'Saving intentional empty [] succeeds');
+  assert(
+    isKeyIntentionallyEmpty(STORAGE_KEYS.VOUCHERS) === true,
+    'Saving [] marks key as intentionally empty'
+  );
+  // Even if stale _backup somehow remained with items, loadStoredData + heal must respect intentional empty
+  mockStorage.setItem(`${STORAGE_KEYS.VOUCHERS}_backup`, JSON.stringify([{ id: 'stale-1', subtotal: 999 }]));
+  const loadedAfterClear = loadStoredData<any[]>(STORAGE_KEYS.VOUCHERS, []);
+  assert(loadedAfterClear.length === 0, 'loadStoredData does NOT resurrect stale _backup after intentional [] save');
+  await healMigratedReferencesAndBackups();
+  assert(
+    JSON.parse(mockStorage.getItem(STORAGE_KEYS.VOUCHERS) || '[]').length === 0,
+    'healMigratedReferencesAndBackups respects intentional empty []'
+  );
+
+  // 6b. Unexpected primary empty [] (without intentional empty marker) MUST recover from _backup
+  mockStorage.removeItem('shwe_storage_intentional_empty_v1');
+  mockStorage.setItem(STORAGE_KEYS.VOUCHERS, '[]');
+  mockStorage.setItem(`${STORAGE_KEYS.VOUCHERS}_backup`, JSON.stringify([{ id: 'rec-1', roundId: 'r1', subtotal: 500 }]));
+  const recoveredUnexpected = loadStoredData<any[]>(STORAGE_KEYS.VOUCHERS, []);
+  assert(
+    recoveredUnexpected.length === 1 && recoveredUnexpected[0].id === 'rec-1',
+    'Unexpected primary [] without intentional-empty flag recovers from _backup'
+  );
+
+  // 6c. saveBatchTransactional rollback when _backup write throws (QuotaExceededError simulation)
+  mockStorage.clear();
+  saveStoredData(STORAGE_KEYS.ROUNDS, [{ id: 'r-old', name: 'Old Round', drawDate: '2026-10-01' }]);
+  saveStoredData(STORAGE_KEYS.VOUCHERS, [{ id: 'v-old', roundId: 'r-old', voucherNo: 'V-001', subtotal: 1000 }]);
+
+  const origSetItem = mockStorage.setItem;
+  (global as any).localStorage = {
+    ...mockStorage,
+    setItem: (k: string, v: string) => {
+      if (k === `${STORAGE_KEYS.VOUCHERS}_backup`) {
+        throw new Error('QuotaExceededError');
+      }
+      return origSetItem(k, v);
+    }
+  };
+
+  const batchResult = saveBatchTransactional({
+    [STORAGE_KEYS.ROUNDS]: [{ id: 'r-new', name: 'New Round', drawDate: '2026-10-02' }],
+    [STORAGE_KEYS.VOUCHERS]: [{ id: 'v-new', roundId: 'r-new', voucherNo: 'V-002', subtotal: 2000 }]
+  });
+  (global as any).localStorage = mockStorage;
+
+  assert(batchResult === false, 'saveBatchTransactional returns false when _backup fails');
+  const roundsAfterRollback = JSON.parse(mockStorage.getItem(STORAGE_KEYS.ROUNDS) || '[]');
+  const vouchersAfterRollback = JSON.parse(mockStorage.getItem(STORAGE_KEYS.VOUCHERS) || '[]');
+  assert(
+    roundsAfterRollback.length === 1 && roundsAfterRollback[0].id === 'r-old',
+    'saveBatchTransactional rolls back earlier key (rounds) cleanly'
+  );
+  assert(
+    vouchersAfterRollback.length === 1 && vouchersAfterRollback[0].id === 'v-old',
+    'saveBatchTransactional rolls back primary key whose _backup threw'
+  );
+
+  // 6d. runPhonePurgeMigration does NOT mark completed when save fails
+  mockStorage.clear();
+  mockStorage.setItem(STORAGE_KEYS.VOUCHERS, JSON.stringify([{ id: 'v-p1', customerPhone: '09123456', subtotal: 500 }]));
+  (global as any).localStorage = {
+    ...mockStorage,
+    setItem: (k: string, v: string) => {
+      if (k.startsWith(STORAGE_KEYS.VOUCHERS)) {
+        throw new Error('QuotaExceededError');
+      }
+      return origSetItem(k, v);
+    }
+  };
+  const purgeOk = await runPhonePurgeMigration();
+  (global as any).localStorage = mockStorage;
+  assert(purgeOk === false, 'runPhonePurgeMigration returns false on batch save error');
+  assert(
+    mockStorage.getItem(MIGRATION_FLAG_KEY) !== 'true',
+    'phone_purge_v1_completed flag NOT set when saveBatchTransactional fails'
+  );
+
+  // 6e. rawClipsUtils syncs _backup mirror & survives primary eviction
+  mockStorage.clear();
+  const savedClip = saveRawClip({
+    category: '3d',
+    roundId: 'r1',
+    roundName: 'R1',
+    date: '2026-10-10',
+    time: '12:00 PM',
+    voucherNumber: 'V-100',
+    customerName: 'Test User',
+    rawText: '123=500',
+    itemCount: 1
+  });
+  assert(Boolean(mockStorage.getItem('shwe_mingalar_copied_raw_texts_backup')), 'saveRawClip writes _backup mirror');
+  mockStorage.removeItem('shwe_mingalar_copied_raw_texts');
+  const clipsFromBackup = readAllRawClips();
+  assert(
+    clipsFromBackup.length === 1 && clipsFromBackup[0].id === savedClip.id,
+    'readAllRawClips recovers from _backup when primary is missing'
+  );
+  clearAllRawClips();
+  assert(readAllRawClips().length === 0, 'clearAllRawClips clears without _backup resurrection');
+
+  // 6f. commissionUtils writes _backup mirror and syncs master agents atomically
+  mockStorage.clear();
+  saveStoredData('shwe_master_agents_list', [{ name: 'AgentA', commissionRatesByMode: { '3d': 5 } }]);
+  const commOk = setUplineCommissionRates({ AgentA: 12 }, '3d');
+  assert(commOk === true, 'setUplineCommissionRates returns true');
+  assert(getUplineCommissionRates('3d').AgentA === 12, 'Upline rate updated to 12');
+  assert(
+    Boolean(mockStorage.getItem('shwe_upline_commission_rates_v2_backup')),
+    'Commission map maintains _backup mirror'
+  );
+  const syncedAgents = JSON.parse(mockStorage.getItem('shwe_master_agents_list') || '[]');
+  assert(
+    syncedAgents[0]?.commissionRatesByMode?.['3d'] === 12,
+    'shwe_master_agents_list synced atomically with upline rates'
+  );
+
+  // ----------------------------------------------------
+  // SECTION 7: Phase A — Read-Only Data Integrity Audit Tests
+  // ----------------------------------------------------
+  console.log('\n--- 7. Phase A Read-Only Data Integrity Audit Tests ---');
+  mockStorage.clear();
+  saveStoredData(STORAGE_KEYS.ROUNDS, [{ id: '11111111-1111-4111-8111-111111111111', name: 'R1', drawDate: '2026-10-16', updatedAt: '2026-10-16T00:00:00Z' }]);
+  saveStoredData(STORAGE_KEYS.VOUCHERS, [
+    { id: '22222222-2222-4222-8222-222222222222', roundId: 'missing-round-id', voucherNo: 'V-DUP', updatedAt: '2026-10-16T00:00:00Z' },
+    { id: '33333333-3333-4333-8333-333333333333', roundId: 'missing-round-id', voucherNo: 'V-DUP', updatedAt: '2026-10-16T00:00:00Z' }
+  ]);
+  // Force mirror desync without touching primary
+  mockStorage.setItem(`${STORAGE_KEYS.ROUNDS}_backup`, '[]');
+  const snapshotBeforeAudit = Array.from(store.entries());
+
+  const auditReport = await runReadOnlyDataIntegrityAudit();
+  const snapshotAfterAudit = Array.from(store.entries());
+
+  assert(auditReport.readOnly === true, 'Audit report marked readOnly=true');
+  assert(
+    JSON.stringify(snapshotBeforeAudit) === JSON.stringify(snapshotAfterAudit),
+    'Phase A audit does NOT mutate a single byte of localStorage'
+  );
+  assert(
+    auditReport.issues.some((i) => i.id === 'orphan_3d_vouchers'),
+    'Audit detects orphan 3D vouchers pointing to missing round'
+  );
+  assert(
+    auditReport.issues.some((i) => i.id === `dup_no_${STORAGE_KEYS.VOUCHERS}`),
+    'Audit detects duplicate active voucher numbers'
+  );
+  assert(
+    auditReport.issues.some((i) => i.key === STORAGE_KEYS.ROUNDS && i.category === 'mirror_mismatch'),
+    'Audit detects primary vs _backup mirror desync'
+  );
+
+  // ----------------------------------------------------
+  // SECTION 8: Phase C — Backup V2, Mirrors, Tombstones, Raw Clips, Dedupe
+  // ----------------------------------------------------
+  console.log('\n--- 8. Phase C Data Integrity & Recovery Tests ---');
+
+  // 8a. buildEntities() falls back to _backup when primary is unexpectedly [] and respects intentional empty
+  mockStorage.clear();
+  mockStorage.setItem(STORAGE_KEYS.VOUCHERS, '[]');
+  mockStorage.setItem(`${STORAGE_KEYS.VOUCHERS}_backup`, JSON.stringify([{ id: 'v-bk-1', roundId: 'r1', subtotal: 1000 }]));
+  const entitiesWithFallback = buildEntities();
+  assert(
+    JSON.parse(entitiesWithFallback[STORAGE_KEYS.VOUCHERS] || '[]').length === 1,
+    'buildEntities recovers unexpected empty [] primary from _backup'
+  );
+  saveStoredData(STORAGE_KEYS.VOUCHERS, []);
+  mockStorage.setItem(`${STORAGE_KEYS.VOUCHERS}_backup`, JSON.stringify([{ id: 'v-stale', subtotal: 999 }]));
+  const entitiesIntentionalEmpty = buildEntities();
+  assert(
+    JSON.parse(entitiesIntentionalEmpty[STORAGE_KEYS.VOUCHERS] || '[]').length === 0,
+    'buildEntities respects shwe_storage_intentional_empty_v1 when primary is []'
+  );
+
+  // 8b. Backup V2 merge: 2d_ledger_deleted_rounds_v1 string-set union, counters Math.max, master agents merge
+  mockStorage.clear();
+  saveStoredData('2d_ledger_deleted_rounds_v1', ['del-r1', 'del-r2']);
+  mockStorage.setItem('voucher_counter_v1', '25');
+  saveStoredData('shwe_master_agents_list', [
+    { name: 'UplineOne', phone: '0900', commissionRatesByMode: { '3d': 10 } }
+  ]);
+  applyRestore(
+    {
+      '2d_ledger_deleted_rounds_v1': JSON.stringify(['del-r2', 'del-r3']),
+      voucher_counter_v1: '12',
+      voucher_counter_2d_v1: '40',
+      shwe_master_agents_list: JSON.stringify([
+        { name: 'uplineone', phone: '', commissionRatesByMode: { '2d': 8 } },
+        { name: 'UplineTwo', phone: '', commissionRatesByMode: { football: 5 } }
+      ])
+    },
+    'merge'
+  );
+  const mergedDeleted2D = JSON.parse(mockStorage.getItem('2d_ledger_deleted_rounds_v1') || '[]');
+  assert(
+    mergedDeleted2D.length === 3 && ['del-r1', 'del-r2', 'del-r3'].every((x) => mergedDeleted2D.includes(x)),
+    'Backup V2 merge preserves 2d_ledger_deleted_rounds_v1 via string union'
+  );
+  assert(mockStorage.getItem('voucher_counter_v1') === '25', 'Backup V2 counter merge keeps Math.max (25 vs 12)');
+  assert(mockStorage.getItem('voucher_counter_2d_v1') === '40', 'Backup V2 counter merge imports missing counter (40)');
+  const mergedAgents = JSON.parse(mockStorage.getItem('shwe_master_agents_list') || '[]');
+  const u1 = mergedAgents.find((a: any) => a.name.toLowerCase() === 'uplineone');
+  assert(
+    mergedAgents.length === 2 && u1?.commissionRatesByMode?.['3d'] === 10 && u1?.commissionRatesByMode?.['2d'] === 8,
+    'Backup V2 merge combines master agents and nested commissionRatesByMode'
+  );
+
+  // 8c. Backup V2 replace removes stale keys & executeRestoreV2 rolls back without advancing sequence on quota failure
+  saveStoredData(STORAGE_KEYS.BLOCKED, ['999']);
+  applyRestore({ [STORAGE_KEYS.SETTINGS]: JSON.stringify({ currency: 'Ks' }) }, 'replace');
+  assert(
+    mockStorage.getItem(STORAGE_KEYS.BLOCKED) === null && mockStorage.getItem(`${STORAGE_KEYS.BLOCKED}_backup`) === null,
+    'Backup V2 replace removes stale entity keys and _backup mirrors absent from backup'
+  );
+
+  mockStorage.clear();
+  saveStoredData(STORAGE_KEYS.SETTINGS_2D, { shopName: 'KeepMe' });
+  const incomingEntities = { [STORAGE_KEYS.SETTINGS_2D]: JSON.stringify({ shopName: 'OverwriteMe' }) };
+  const incomingManifest = {
+    schemaVersion: 2,
+    appVersion: '3.0',
+    deviceShortCode: 'TEST',
+    exportSequence: 99,
+    exportedAt: new Date().toISOString(),
+    counts: { [STORAGE_KEYS.SETTINGS_2D]: 1 },
+    totalsHash: await computeSha256Digest(JSON.stringify(incomingEntities))
+  };
+  (global as any).localStorage = {
+    ...mockStorage,
+    setItem: (k: string, v: string) => {
+      if (k === `${STORAGE_KEYS.SETTINGS_2D}_backup`) throw new Error('QuotaExceededError');
+      return origSetItem(k, v);
+    }
+  };
+  const failedV2 = await executeRestoreV2(JSON.stringify({ manifest: incomingManifest, entities: incomingEntities }), 'replace');
+  (global as any).localStorage = mockStorage;
+  assert(failedV2.success === false, 'executeRestoreV2 returns success:false on quota rollback');
+  assert(
+    mockStorage.getItem(lastImportedKey('TEST')) === null &&
+      JSON.parse(mockStorage.getItem(STORAGE_KEYS.SETTINGS_2D) || '{}').shopName === 'KeepMe',
+    'executeRestoreV2 rolls back primary and does NOT advance lastImportedSequence on failure'
+  );
+
+  // 8d. restoreFromRestorePoint preserves Telegram keys; mirror recovery does NOT resurrect primary tombstones
+  mockStorage.clear();
+  saveStoredData(STORAGE_KEYS.VOUCHERS, [{ id: 'v-keep', voucherNo: 'V-1', subtotal: 500 }]);
+  mockStorage.setItem('shwe_mingalar_telegram_config', JSON.stringify({ botToken: 'LIVE_BOT' }));
+  const rp = await createRestorePoint('manual');
+  mockStorage.setItem('shwe_mingalar_telegram_config', JSON.stringify({ botToken: 'NEW_LIVE_BOT' }));
+  saveStoredData(STORAGE_KEYS.VOUCHERS, []);
+  const rpRes = await restoreFromRestorePoint(rp.id);
+  assert(rpRes.success === true, 'restoreFromRestorePoint restores snapshot cleanly');
+  assert(
+    JSON.parse(mockStorage.getItem('shwe_mingalar_telegram_config') || '{}').botToken === 'NEW_LIVE_BOT',
+    'restoreFromRestorePoint preserves live Telegram keys'
+  );
+
+  mockStorage.clear();
+  mockStorage.setItem(
+    STORAGE_KEYS.VOUCHERS,
+    JSON.stringify([
+      { id: 'v-tomb', voucherNo: 'V-T', status: 'cancelled', deletedAt: '2026-10-10T10:00:00.000Z', updatedAt: '2026-10-10T10:00:00.000Z', subtotal: 100 }
+    ])
+  );
+  mockStorage.setItem(
+    `${STORAGE_KEYS.VOUCHERS}_backup`,
+    JSON.stringify([
+      { id: 'v-tomb', voucherNo: 'V-T', status: 'active', updatedAt: '2026-10-10T09:00:00.000Z', subtotal: 100 },
+      { id: 'v-lost', voucherNo: 'V-L', status: 'active', updatedAt: '2026-10-10T09:30:00.000Z', subtotal: 200 }
+    ])
+  );
+  const mirrorMismatches = detectRecoverableBackupMirrors();
+  assert(
+    mirrorMismatches.length === 1 && mirrorMismatches[0].recoverableItemsCount === 1,
+    'detectRecoverableBackupMirrors counts only genuinely missing active records, not primary tombstones'
+  );
+  const mirrorRec = await recoverFromBackupMirrors();
+  assert(mirrorRec.success === true && mirrorRec.restoredCount === 1, 'recoverFromBackupMirrors recovers only missing active item');
+  const vouchersAfterMirror = JSON.parse(mockStorage.getItem(STORAGE_KEYS.VOUCHERS) || '[]');
+  const tombItem = vouchersAfterMirror.find((x: any) => x.id === 'v-tomb');
+  assert(Boolean(tombItem?.deletedAt), 'recoverFromBackupMirrors does NOT resurrect primary tombstone from stale _backup');
+
+  // 8e. recoverTombstonedRecords preserves unrelated deleted 2D round IDs and stamps updatedAt
+  mockStorage.clear();
+  saveStoredData(STORAGE_KEYS.ROUNDS_2D, [
+    { id: 'r2d-tomb', name: 'Deleted Round', drawDate: '2026-10-12', deletedAt: '2026-10-12T05:00:00.000Z' }
+  ]);
+  saveStoredData('2d_ledger_deleted_rounds_v1', ['r2d-tomb', 'r2d-permanent-gone']);
+  const tombRes = await recoverTombstonedRecords();
+  assert(tombRes.success === true && tombRes.recoveredCount === 1, 'recoverTombstonedRecords restores tombstoned 2D round');
+  const deleted2DAfterRecover = JSON.parse(mockStorage.getItem('2d_ledger_deleted_rounds_v1') || '[]');
+  assert(
+    !deleted2DAfterRecover.includes('r2d-tomb') && deleted2DAfterRecover.includes('r2d-permanent-gone'),
+    'recoverTombstonedRecords selectively cleans only restored round IDs from 2d_ledger_deleted_rounds_v1'
+  );
+  const restoredRoundObj = JSON.parse(mockStorage.getItem(STORAGE_KEYS.ROUNDS_2D) || '[]')[0];
+  assert(Boolean(restoredRoundObj?.updatedAt), 'recoverTombstonedRecords stamps updatedAt on restored record');
+
+  // 8f. rawClipRecovery idempotency by sourceRawClipId + tombstoned round reuse + quota failure handling
+  mockStorage.clear();
+  saveStoredData(STORAGE_KEYS.SETTINGS_2D, { defaultMultiplier: 85, defaultCommissionRate: 10 });
+  saveStoredData(STORAGE_KEYS.ROUNDS_2D, [
+    { id: 'r2d-rec', name: 'Deleted 2D Round', drawDate: '2026-10-15', session: 'evening', status: 'open', multiplier: 85, deletedAt: '2026-10-15T10:00:00.000Z' }
+  ]);
+  saveStoredData('2d_ledger_deleted_rounds_v1', ['r2d-rec', 'r2d-unrelated']);
+  saveStoredData(STORAGE_KEYS.VOUCHERS_2D, []);
+  const clipA = saveRawClip({
+    category: '2d',
+    roundId: 'r2d-rec',
+    roundName: '2026-10-15 Evening',
+    date: '2026-10-15',
+    time: '04:00 PM',
+    voucherNumber: '',
+    customerName: 'Daw Mya',
+    rawText: '45=1000',
+    itemCount: 1
+  });
+  const rebuild1 = await rebuildVouchersFromRawClips({ category: '2d' });
+  assert(rebuild1.success === true && rebuild1.recovered2D === 1, 'rebuildVouchersFromRawClips reconstructs 2D voucher from raw clip');
+  const rebuiltVouchers2D = JSON.parse(mockStorage.getItem(STORAGE_KEYS.VOUCHERS_2D) || '[]');
+  assert(rebuiltVouchers2D[0]?.sourceRawClipId === clipA.id, 'Reconstructed voucher records sourceRawClipId');
+  const rounds2DAfterRebuild = JSON.parse(mockStorage.getItem(STORAGE_KEYS.ROUNDS_2D) || '[]');
+  assert(
+    rounds2DAfterRebuild.filter((r: any) => r.id === 'r2d-rec').length === 1 && !rounds2DAfterRebuild[0].deletedAt,
+    'rebuildVouchersFromRawClips untombstones matching tombstoned round in-place without duplicate IDs'
+  );
+  const del2DAfterRebuild = JSON.parse(mockStorage.getItem('2d_ledger_deleted_rounds_v1') || '[]');
+  assert(
+    !del2DAfterRebuild.includes('r2d-rec') && del2DAfterRebuild.includes('r2d-unrelated'),
+    'rebuildVouchersFromRawClips selectively removes only untombstoned round ID from 2d_ledger_deleted_rounds_v1'
+  );
+  const rebuild2 = await rebuildVouchersFromRawClips({ category: '2d' });
+  assert(rebuild2.success === false && rebuild2.recovered2D === 0, 'rebuildVouchersFromRawClips is idempotent across re-runs via sourceRawClipId');
+
+  // 8g. deduplicationUtils prevents duplicate IDs across active + tombstoned records & propagates newer tombstones
+  const dup2DCheck = markDuplicate2DVouchers([
+    { id: 'same-id', roundId: 'r1', voucherNo: 'V1', customerName: 'A', items: [], subtotal: 100, discountPercent: 0, discountAmount: 0, netPayable: 100, createdAt: '2026-10-15T01:00:00Z', isPaid: true, status: 'cancelled', deletedAt: '2026-10-15T02:00:00Z' } as any,
+    { id: 'same-id', roundId: 'r1', voucherNo: 'V2', customerName: 'A', items: [], subtotal: 100, discountPercent: 0, discountAmount: 0, netPayable: 100, createdAt: '2026-10-15T01:00:00Z', isPaid: true, status: 'active' } as any
+  ]);
+  assert(dup2DCheck.duplicateCount === 1 && dup2DCheck.cleaned.length === 0, 'markDuplicate2DVouchers blocks active duplicate of tombstoned ID');
+
+  const merge2D = merge2DVouchersNoDuplicates(
+    [{ id: 'm1', roundId: 'r1', voucherNo: 'V1', customerName: 'A', items: [], subtotal: 100, discountPercent: 0, discountAmount: 0, netPayable: 100, createdAt: '2026-10-15T01:00:00Z', updatedAt: '2026-10-15T01:00:00Z', isPaid: true, status: 'active' } as any],
+    [{ id: 'm1', roundId: 'r1', voucherNo: 'V1', customerName: 'A', items: [], subtotal: 100, discountPercent: 0, discountAmount: 0, netPayable: 100, createdAt: '2026-10-15T01:00:00Z', updatedAt: '2026-10-15T03:00:00Z', deletedAt: '2026-10-15T03:00:00Z', isPaid: true, status: 'cancelled' } as any]
+  );
+  assert(Boolean(merge2D.merged[0]?.deletedAt), 'merge2DVouchersNoDuplicates propagates newer incoming tombstone');
+
+  const merge3D = merge3DVouchersNoDuplicates(
+    [{ id: 'm3d-1', deletedAt: '2026-10-15T01:00:00Z' } as any],
+    [{ id: 'm3d-1', roundId: 'r1', voucherNo: 'V-3D', subtotal: 500 } as any]
+  );
+  assert(merge3D.merged.length === 1, 'merge3DVouchersNoDuplicates prevents duplicate ID insertion when existing record is tombstoned');
+
+  const mergeFB = mergeFootballSlipsNoDuplicates(
+    [{ id: 'mfb-1', roundDate: '2026-10-15', slipNo: 'FB-1', customerName: 'B', stakeAmount: 1000, createdAt: '2026-10-15T01:00:00Z', selections: [] } as any],
+    [{ id: 'mfb-1', roundDate: '2026-10-15', slipNo: 'FB-1', customerName: 'B', stakeAmount: 1000, createdAt: '2026-10-15T01:00:00Z', deletedAt: '2026-10-15T05:00:00Z', selections: [] } as any]
+  );
+  assert(Boolean(mergeFB.merged[0]?.deletedAt), 'mergeFootballSlipsNoDuplicates propagates incoming tombstone');
+
+  // ----------------------------------------------------
+  // SECTION 9: Phase D — Period Deep Hash, ID Migration Remap & Telegram Parity
+  // ----------------------------------------------------
+  console.log('\n--- 9. Phase D Period Hash, ID Migration & Telegram Sync Tests ---');
+
+  // 9a. Deep recursive periodRecordsHash catches nested items[].amount / selections[].odds tampering
+  mockStorage.clear();
+  saveStoredData(STORAGE_KEYS.ROUNDS_2D, [
+    { id: 'r-hash-2d', name: '2D Hash Round', drawDate: '2026-10-20', session: 'morning', status: 'settled', multiplier: 85 }
+  ]);
+  saveStoredData(STORAGE_KEYS.VOUCHERS_2D, [
+    { id: 'v-hash-2d', roundId: 'r-hash-2d', voucherNo: 'V-H1', items: [{ number: '24', amount: 1000 }], subtotal: 1000, netPayable: 1000 }
+  ]);
+  saveStoredData(STORAGE_KEYS.FORWARD_SLIPS_2D, []);
+  const deepHash2D = await periodRecordsHash('2D', '2026-10-20', '2026-10-20');
+  saveStoredData(STORAGE_KEYS.PERIOD_CLOSINGS, [
+    {
+      id: 'pc-v2',
+      game: '2D',
+      periodStart: '2026-10-20',
+      periodEnd: '2026-10-20',
+      closedAt: '2026-10-20T12:05:00Z',
+      totals: { sales: 1000, payout: 0, profit: 1000 },
+      contentHash: deepHash2D,
+      contentHashVersion: 2
+    }
+  ]);
+  assert((await verifyClosedPeriods()).length === 0, 'verifyClosedPeriods passes untampered v2 deep period closing');
+
+  // Mutate ONLY nested items[0].amount without changing top-level fields!
+  saveStoredData(STORAGE_KEYS.VOUCHERS_2D, [
+    { id: 'v-hash-2d', roundId: 'r-hash-2d', voucherNo: 'V-H1', items: [{ number: '24', amount: 9000 }], subtotal: 1000, netPayable: 1000 }
+  ]);
+  const tamperedIds = await verifyClosedPeriods();
+  assert(
+    tamperedIds.length === 1 && tamperedIds[0] === 'pc-v2',
+    'verifyClosedPeriods catches nested items[0].amount tampering via deep canonical hash'
+  );
+
+  // Legacy v1 shallow hash closing remains backward compatible (not falsely flagged)
+  saveStoredData(STORAGE_KEYS.MATCHES_FOOTBALL, [
+    { id: 'm-fb-1', matchDate: '2026-10-21', league: 'EPL', homeTeam: 'A', awayTeam: 'B' }
+  ]);
+  saveStoredData(STORAGE_KEYS.SLIPS_FOOTBALL, [
+    { id: 's-fb-1', roundDate: '2026-10-21', selections: [{ matchId: 'm-fb-1', odds: 1.95 }], stakeAmount: 1000 }
+  ]);
+  saveStoredData(STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL, []);
+  const canonicalShallow = (v: any) => JSON.stringify(v, Object.keys(v || {}).sort());
+  const legacyPayload = JSON.stringify({
+    game: 'FB',
+    start: '2026-10-21',
+    end: '2026-10-21',
+    rounds: [canonicalShallow({ id: 'm-fb-1', matchDate: '2026-10-21', league: 'EPL', homeTeam: 'A', awayTeam: 'B' })],
+    vouchers: [canonicalShallow({ id: 's-fb-1', roundDate: '2026-10-21', selections: [{ matchId: 'm-fb-1', odds: 1.95 }], stakeAmount: 1000 })],
+    forwards: []
+  });
+  const legacyHash = await computeSha256Digest(legacyPayload);
+  saveStoredData(STORAGE_KEYS.PERIOD_CLOSINGS, [
+    {
+      id: 'pc-v1-legacy',
+      game: 'FB',
+      periodStart: '2026-10-21',
+      periodEnd: '2026-10-21',
+      closedAt: '2026-10-21T23:00:00Z',
+      totals: { sales: 1000, payout: 0, profit: 1000 },
+      contentHash: legacyHash
+    }
+  ]);
+  assert((await verifyClosedPeriods()).length === 0, 'verifyClosedPeriods keeps legacy v1 shallow period closings backward compatible');
+
+  // 9b. ID Migration remaps deleted 2D rounds, Telegram voucherId links (leaving order.id intact), & round commissions
+  mockStorage.clear();
+  saveStoredData(STORAGE_KEYS.ROUNDS_2D, [{ id: 'legacy2d_1', name: 'Legacy 2D', drawDate: '2026-10-22' }]);
+  saveStoredData(STORAGE_KEYS.VOUCHERS_2D, [{ id: 'legacyv2d_1', roundId: 'legacy2d_1', subtotal: 500 }]);
+  saveStoredData('2d_ledger_deleted_rounds_v1', ['legacy2d_1', 'already-kept']);
+  saveStoredData('shwe_mingalar_telegram_orders', [
+    { id: 'tg_srv_99', voucherId: 'legacyv2d_1', senderName: 'Ko', status: 'approved', timestamp: 1700000000000 }
+  ]);
+  saveStoredData('shwe_round_customer_commissions_v1', { '2d-legacy2d_1': { Ko: 10 } });
+  saveStoredData('shwe_round_upline_commissions_v1', { '2d-legacy2d_1': { Upline: 12 } });
+
+  await runIdMigration();
+  const idMapAfterMig = JSON.parse(mockStorage.getItem('id_migration_map_v1') || '{}');
+  const uuidRound2D = idMapAfterMig['legacy2d_1'];
+  const uuidVoucher2D = idMapAfterMig['legacyv2d_1'];
+  assert(Boolean(uuidRound2D && uuidVoucher2D), 'runIdMigration builds UUID mappings for legacy 2D round & voucher');
+  const migratedDeletedRounds = JSON.parse(mockStorage.getItem('2d_ledger_deleted_rounds_v1') || '[]');
+  assert(
+    migratedDeletedRounds.includes(uuidRound2D) && !migratedDeletedRounds.includes('legacy2d_1'),
+    'runIdMigration remaps 2d_ledger_deleted_rounds_v1 string IDs'
+  );
+  const migratedTgOrders = JSON.parse(mockStorage.getItem('shwe_mingalar_telegram_orders') || '[]');
+  assert(
+    migratedTgOrders[0]?.id === 'tg_srv_99' && migratedTgOrders[0]?.voucherId === uuidVoucher2D,
+    'runIdMigration remaps Telegram order voucherId while preserving server order.id'
+  );
+  const migratedRoundCustComm = JSON.parse(mockStorage.getItem('shwe_round_customer_commissions_v1') || '{}');
+  const migratedRoundUpComm = JSON.parse(mockStorage.getItem('shwe_round_upline_commissions_v1') || '{}');
+  assert(
+    Boolean(migratedRoundCustComm[`2d-${uuidRound2D}`]?.Ko === 10) && !('2d-legacy2d_1' in migratedRoundCustComm),
+    'runIdMigration remaps shwe_round_customer_commissions_v1 round keys'
+  );
+  assert(
+    Boolean(migratedRoundUpComm[`2d-${uuidRound2D}`]?.Upline === 12) && !('2d-legacy2d_1' in migratedRoundUpComm),
+    'runIdMigration remaps shwe_round_upline_commissions_v1 round keys'
+  );
+
+  // healMigratedReferencesAndBackups re-applies id_migration_map_v1 to stale imported auxiliary keys
+  saveStoredData('2d_ledger_deleted_rounds_v1', ['legacy2d_1']);
+  await healMigratedReferencesAndBackups();
+  const healedDeletedRounds = JSON.parse(mockStorage.getItem('2d_ledger_deleted_rounds_v1') || '[]');
+  assert(
+    healedDeletedRounds.includes(uuidRound2D),
+    'healMigratedReferencesAndBackups remaps lingering legacy IDs in 2d_ledger_deleted_rounds_v1'
+  );
+
+  // 9c. Telegram order persistence uses _backup mirror cleanly
+  mockStorage.clear();
+  saveTelegramOrders([
+    {
+      id: 'tg-1',
+      senderName: 'Ma Hla',
+      orderType: 'text',
+      category: '2d',
+      rawText: '45=500',
+      parsedItems: [{ number: '45', amount: 500, isRumble: false, originalRaw: '45=500' }],
+      totalAmount: 500,
+      status: 'approved',
+      timestamp: 1700000000000,
+      voucherId: 'v-link-1'
+    }
+  ]);
+  assert(
+    Boolean(mockStorage.getItem('shwe_mingalar_telegram_orders_backup')),
+    'saveTelegramOrders writes _backup mirror atomically'
+  );
+  mockStorage.removeItem('shwe_mingalar_telegram_orders');
+  const recoveredTg = getTelegramOrders();
+  assert(
+    recoveredTg.length === 1 && recoveredTg[0].voucherId === 'v-link-1',
+    'getTelegramOrders recovers from _backup mirror preserving voucherId link'
+  );
 
   console.log(`\n====================================================`);
   console.log(`ALL ${passedTests}/${totalTests} TESTS PASSED SUCCESSFULLY!`);

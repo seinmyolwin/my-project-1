@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { PeriodClosing, GameType } from '../types';
-import { STORAGE_KEYS, loadStoredData, saveStoredData } from '../utils/storage';
+import { STORAGE_KEYS, loadStoredData, saveBatchTransactional, saveStoredData } from '../utils/storage';
 import { generateUUID, createRestorePoint } from '../utils/restorePoints';
 import { periodRecordsHash, verifyClosedPeriods } from '../utils/periodGuard';
 import { verifyOwnerPassword, hashPassword } from '../utils/securityUtils';
@@ -27,7 +27,10 @@ export const PeriodProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       didMountClosingsRef.current = true;
       return;
     }
-    saveStoredData(STORAGE_KEYS.PERIOD_CLOSINGS, periodClosings);
+    const ok = saveStoredData(STORAGE_KEYS.PERIOD_CLOSINGS, periodClosings);
+    if (!ok) {
+      console.error('[PeriodContext] Failed to persist periodClosings update.');
+    }
   }, [periodClosings]);
 
   const isPeriodClosed = useCallback((game: GameType, date: string) => {
@@ -48,17 +51,24 @@ export const PeriodProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const newClosing: PeriodClosing = {
       id: generateUUID(),
       closedAt: new Date().toISOString(),
+      ...periodData,
       game: periodData.game,
       periodStart: periodData.periodStart,
       periodEnd: periodData.periodEnd,
       totals: periodData.totals,
       contentHash,
-      ...periodData
+      contentHashVersion: 2
     } as PeriodClosing;
 
-    setPeriodClosings(prev => [...prev, newClosing]);
+    const nextClosings = [...periodClosings, newClosing];
+    const saved = saveStoredData(STORAGE_KEYS.PERIOD_CLOSINGS, nextClosings);
+    if (!saved) {
+      throw new Error('စာရင်းပိတ်မှတ်တမ်းကို Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+    }
+
+    setPeriodClosings(nextClosings);
     return newClosing;
-  }, []);
+  }, [periodClosings]);
 
   const reopenPeriod = useCallback(async (id: string, pin: string, reason: string): Promise<boolean> => {
     if (!verifyOwnerPassword(pin)) {
@@ -81,16 +91,19 @@ export const PeriodProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       pinHash
     };
 
-    try {
-      const logsRaw = localStorage.getItem('shwe_period_reopen_audit_log') || '[]';
-      const logs = JSON.parse(logsRaw);
-      logs.push(auditLogItem);
-      localStorage.setItem('shwe_period_reopen_audit_log', JSON.stringify(logs));
-    } catch {
-      // ignore
+    const existingLogs = loadStoredData<any[]>('shwe_period_reopen_audit_log', []);
+    const nextLogs = Array.isArray(existingLogs) ? [...existingLogs, auditLogItem] : [auditLogItem];
+    const nextClosings = periodClosings.filter(pc => pc.id !== id);
+
+    const saved = saveBatchTransactional({
+      shwe_period_reopen_audit_log: nextLogs,
+      [STORAGE_KEYS.PERIOD_CLOSINGS]: nextClosings
+    });
+    if (!saved) {
+      throw new Error('ကာလပြန်ဖွင့် Audit Log နှင့် စာရင်းသိမ်းဆည်းမှု မအောင်မြင်ပါ');
     }
 
-    setPeriodClosings(prev => prev.filter(pc => pc.id !== id));
+    setPeriodClosings(nextClosings);
     return true;
   }, [periodClosings]);
 

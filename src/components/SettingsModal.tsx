@@ -359,6 +359,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [statementNotice, setStatementNotice] = useState<string | null>(null);
 
   const handleDeleteRecord = () => {
     if (!selectedRecord) return;
@@ -400,10 +401,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setIsConfirmingDelete(false);
       setDeletePassword('');
       setDeleteError(null);
-      alert('စာရင်းရှင်းတမ်းမှတ်တမ်းအား အပြီးတိုင် ဖျက်သိမ်းပြီးပါပြီ!');
-    } catch (err) {
+      setStatementNotice('စာရင်းရှင်းတမ်းမှတ်တမ်းအား အပြီးတိုင် ဖျက်သိမ်းပြီးပါပြီ!');
+    } catch (err: any) {
       console.error(err);
-      alert('ဖျက်သိမ်းစဉ် ချို့ယွင်းချက်ရှိပါသည်');
+      setDeleteError(err?.message || 'ဖျက်သိမ်းစဉ် ချို့ယွင်းချက်ရှိပါသည်');
     }
   };
 
@@ -4087,6 +4088,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </span>
                   </div>
                 </div>
+
+              {statementNotice && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 flex items-center justify-between gap-2">
+                  <span>✓ {statementNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setStatementNotice(null)}
+                    className="p-0.5 text-emerald-600 hover:text-emerald-900 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
 
               {/* Records List Table */}
               <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">

@@ -442,46 +442,66 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
       f.roundId === roundId ? ({ ...f, deletedAt: nowIso, deletedReason: reason } as any) : f
     );
 
-    let remainingRawClips: any[] = [];
+    const toSave: Record<string, any> = {
+      [STORAGE_KEYS.ROUNDS_2D]: updatedRoundsRaw,
+      '2d_ledger_deleted_rounds_v1': updatedDeletedRoundIds,
+      [STORAGE_KEYS.ACTIVE_ROUND_ID_2D]: nextActiveId,
+      [STORAGE_KEYS.VOUCHERS_2D]: updatedVouchers,
+      [STORAGE_KEYS.FORWARD_SLIPS_2D]: updatedForwardSlips
+    };
+
+    let rawClipsChanged = false;
     try {
-      const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
-      if (rawStored) {
-        const parsed = JSON.parse(rawStored);
-        if (Array.isArray(parsed)) {
-          remainingRawClips = parsed.map((c: any) => (c.roundId === roundId && !c.deletedAt) ? ({ ...c, deletedAt: nowIso, deletedReason: reason }) : c);
+      const parsed = loadStoredData<any[]>('shwe_mingalar_copied_raw_texts', []);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const remainingRawClips = parsed.map((c: any) => {
+          if (c && c.roundId === roundId && !c.deletedAt) {
+            rawClipsChanged = true;
+            return { ...c, deletedAt: nowIso, deletedReason: reason };
+          }
+          return c;
+        });
+        if (rawClipsChanged) {
+          toSave['shwe_mingalar_copied_raw_texts'] = remainingRawClips;
         }
       }
     } catch {
-      // ignore
+      // ignore malformed raw clips without overwriting storage
     }
 
-    let updatedTelegramOrders: any[] = [];
+    let telegramChanged = false;
     try {
       const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
       if (tgStored) {
         const parsed = JSON.parse(tgStored);
         if (Array.isArray(parsed)) {
-          updatedTelegramOrders = parsed.map((o: any) => {
+          const updatedTelegramOrders = parsed.map((o: any) => {
             if (o.voucherId && deletedVoucherIds.has(o.voucherId)) {
+              telegramChanged = true;
               return { ...o, status: 'pending_review', voucherId: undefined };
             }
             return o;
           });
+          if (telegramChanged) {
+            toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = updatedTelegramOrders;
+          }
         }
       }
     } catch {
-      // ignore
+      // ignore malformed telegram storage without overwriting
     }
 
-    saveMultipleAtomic({
-      [STORAGE_KEYS.ROUNDS_2D]: updatedRoundsRaw,
-      '2d_ledger_deleted_rounds_v1': updatedDeletedRoundIds,
-      [STORAGE_KEYS.ACTIVE_ROUND_ID_2D]: nextActiveId,
-      [STORAGE_KEYS.VOUCHERS_2D]: updatedVouchers,
-      [STORAGE_KEYS.FORWARD_SLIPS_2D]: updatedForwardSlips,
-      'shwe_mingalar_copied_raw_texts': remainingRawClips,
-      [TELEGRAM_STORAGE_KEYS.ORDERS]: updatedTelegramOrders
-    });
+    const saved = saveMultipleAtomic(toSave);
+    if (!saved) {
+      throw new Error('2D ပွဲစဉ်ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+    }
+
+    if (rawClipsChanged && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+    }
+    if (telegramChanged && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_telegram_orders_updated'));
+    }
 
     setRounds(updatedRoundsRaw);
     setDeletedRoundIds(updatedDeletedRoundIds);
@@ -536,7 +556,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     } catch {
       // ignore
     }
-    const maxExisting = vouchers.reduce((max, v) => {
+    const maxExisting = rawVouchers.reduce((max, v) => {
       const match = v.voucherNo?.match(/\d+$/);
       return match ? Math.max(max, parseInt(match[0], 10)) : max;
     }, 0);
@@ -559,7 +579,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
     setVouchers(prev => [newVoucher, ...prev]);
     return newVoucher;
-  }, [vouchers, rounds, settings]);
+  }, [vouchers, rawVouchers, rounds, settings]);
 
   const createVoucher = useCallback((
     items: TwoDVoucherItem[],
@@ -593,21 +613,19 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const existingVoucher = vouchers.find(v => v.id === id);
     if (existingVoucher) {
       assertDateOpen('2D', dateOfRound('2D', existingVoucher.roundId), 'ဘောင်ချာပြင်ဆင်ခြင်း');
-    }
-    setVouchers(prev => {
-      const target = prev.find(v => v.id === id);
-      if (target && data.customerName && data.customerName !== target.customerName) {
+      if (data.customerName && data.customerName !== existingVoucher.customerName) {
         try {
-          const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
-          if (rawStored) {
-            const parsed = JSON.parse(rawStored);
-            if (Array.isArray(parsed)) {
-              const updatedClips = parsed.map((c: any) =>
-                (c.voucherNumber === target.voucherNo || c.voucherNumber === id)
-                  ? { ...c, customerName: data.customerName }
-                  : c
-              );
-              localStorage.setItem('shwe_mingalar_copied_raw_texts', JSON.stringify(updatedClips));
+          const parsedClips = loadStoredData<any[]>('shwe_mingalar_copied_raw_texts', []);
+          if (Array.isArray(parsedClips) && parsedClips.length > 0) {
+            let clipsChanged = false;
+            const updatedClips = parsedClips.map((c: any) => {
+              if (c && (!c.category || c.category === '2d') && (c.voucherNumber === existingVoucher.voucherNo || c.voucherNumber === id)) {
+                clipsChanged = true;
+                return { ...c, customerName: data.customerName };
+              }
+              return c;
+            });
+            if (clipsChanged && saveStoredData('shwe_mingalar_copied_raw_texts', updatedClips) && typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
             }
           }
@@ -615,8 +633,8 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
           // ignore
         }
       }
-      return prev.map(v => (v.id === id ? { ...v, ...data } : v));
-    });
+    }
+    setVouchers(prev => prev.map(v => (v.id === id ? { ...v, ...data } : v)));
   }, [vouchers]);
 
   const deleteVoucher = useCallback((id: string, reason: string = 'user-deleted') => {
@@ -627,48 +645,61 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const nowIso = new Date().toISOString();
 
     const updatedVouchers = rawVouchers.map(v => v.id === id ? { ...v, status: 'cancelled', deletedAt: nowIso, deletedReason: reason } as any : v);
+    const toSave: Record<string, any> = {
+      [STORAGE_KEYS.VOUCHERS_2D]: updatedVouchers
+    };
 
-    let remainingRawClips: any[] = [];
+    let rawClipsChanged = false;
     try {
-      const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
-      if (rawStored) {
-        const parsed = JSON.parse(rawStored);
-        if (Array.isArray(parsed)) {
-          remainingRawClips = parsed.map((c: any) =>
-            ((!c.category || c.category === '2d') && (c.voucherNumber === target.voucherNo || c.voucherNumber === target.id || c.voucherNumber === id) && !c.deletedAt)
-              ? ({ ...c, deletedAt: nowIso, deletedReason: reason })
-              : c
-          );
+      const parsed = loadStoredData<any[]>('shwe_mingalar_copied_raw_texts', []);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const remainingRawClips = parsed.map((c: any) => {
+          if (c && (!c.category || c.category === '2d') && (c.voucherNumber === target.voucherNo || c.voucherNumber === target.id || c.voucherNumber === id) && !c.deletedAt) {
+            rawClipsChanged = true;
+            return { ...c, deletedAt: nowIso, deletedReason: reason };
+          }
+          return c;
+        });
+        if (rawClipsChanged) {
+          toSave['shwe_mingalar_copied_raw_texts'] = remainingRawClips;
         }
       }
     } catch {
-      // ignore
+      // ignore malformed raw clips without overwriting
     }
 
-    let updatedTelegramOrders: any[] = [];
+    let telegramChanged = false;
     try {
       const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
       if (tgStored) {
         const parsed = JSON.parse(tgStored);
         if (Array.isArray(parsed)) {
-          updatedTelegramOrders = parsed.map((o: any) => {
-            if (o.voucherId === id || (o.notes && o.notes.includes(target.voucherNo))) {
+          const updatedTelegramOrders = parsed.map((o: any) => {
+            if (o.voucherId === id || (o.notes && target.voucherNo && o.notes.includes(target.voucherNo))) {
+              telegramChanged = true;
               return { ...o, status: 'pending_review', voucherId: undefined };
             }
             return o;
           });
+          if (telegramChanged) {
+            toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = updatedTelegramOrders;
+          }
         }
       }
     } catch {
-      // ignore
+      // ignore malformed telegram orders without overwriting
     }
 
-    saveMultipleAtomic({
-      [STORAGE_KEYS.VOUCHERS_2D]: updatedVouchers,
-      'shwe_mingalar_copied_raw_texts': remainingRawClips,
-      [TELEGRAM_STORAGE_KEYS.ORDERS]: updatedTelegramOrders
-    });
-    window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+    const saved = saveMultipleAtomic(toSave);
+    if (!saved) {
+      throw new Error('2D ဘောင်ချာဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+    }
+    if (rawClipsChanged && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+    }
+    if (telegramChanged && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_telegram_orders_updated'));
+    }
 
     setVouchers(updatedVouchers);
   }, [vouchers, rawVouchers]);
@@ -689,6 +720,11 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     } catch {
       // ignore
     }
+    const maxExistingFwd = rawForwardSlips.reduce((max, f) => {
+      const match = f.slipNo?.match(/\d+$/);
+      return match ? Math.max(max, parseInt(match[0], 10)) : max;
+    }, 0);
+    counter = Math.max(counter, maxExistingFwd + 1);
     localStorage.setItem('forward_counter_2d_v1', String(counter));
     const pad = String(counter).padStart(6, '0');
 
@@ -713,7 +749,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
     setForwardSlips(prev => [newSlip, ...prev]);
     return newSlip;
-  }, [forwardSlips, settings.defaultCommissionRate, activeRoundId, rounds]);
+  }, [forwardSlips, rawForwardSlips, settings.defaultCommissionRate, activeRoundId, rounds]);
 
   const deleteForwardSlip = useCallback((id: string, reason: string = 'user-deleted') => {
     const existingFwd = rawForwardSlips.find(f => f.id === id);
@@ -722,9 +758,12 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
     const nowIso = new Date().toISOString();
     const updated = rawForwardSlips.map(f => f.id === id ? { ...f, deletedAt: nowIso, deletedReason: reason } as any : f);
-    saveMultipleAtomic({
+    const saved = saveMultipleAtomic({
       [STORAGE_KEYS.FORWARD_SLIPS_2D]: updated
     });
+    if (!saved) {
+      throw new Error('2D အထက်တင်စလစ် ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+    }
     setForwardSlips(updated);
   }, [rawForwardSlips]);
 

@@ -46,12 +46,14 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
   const [reopenTargetRound, setReopenTargetRound] = useState<TwoDDrawRound | null>(null);
   const [reopenPassword, setReopenPassword] = useState('');
   const [reopenError, setReopenError] = useState<string | null>(null);
+  const [roundActionError, setRoundActionError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
       setReopenTargetRound(null);
       setReopenPassword('');
       setReopenError(null);
+      setRoundActionError(null);
     }
   }, [isOpen]);
 
@@ -91,14 +93,20 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
       return;
     }
 
-    if (activeRound.status === 'open') {
-      if (window.confirm(isMyanmar
-        ? `[${activeRound.name}] ပွဲစဉ်ကို ပိတ်သိမ်းရန် သေချာပါသလား?\n\n(ပွဲစဉ်ပိတ်ထားစဉ်အတွင်း ဂဏန်းများနှင့် ထိုးကြေးများ ရိုက်ထည့်နိုင်သော်လည်း အရောင်းဘောင်ချာ မှတ်တမ်းမယူပါ/စာရင်းမသွင်းပါ)`
-        : 'Are you sure you want to close this round?')) {
-        updateRound(activeRound.id, { status: 'closed' });
+    try {
+      if (activeRound.status === 'open') {
+        if (window.confirm(isMyanmar
+          ? `[${activeRound.name}] ပွဲစဉ်ကို ပိတ်သိမ်းရန် သေချာပါသလား?\n\n(ပွဲစဉ်ပိတ်ထားစဉ်အတွင်း ဂဏန်းများနှင့် ထိုးကြေးများ ရိုက်ထည့်နိုင်သော်လည်း အရောင်းဘောင်ချာ မှတ်တမ်းမယူပါ/စာရင်းမသွင်းပါ)`
+          : 'Are you sure you want to close this round?')) {
+          updateRound(activeRound.id, { status: 'closed' });
+          setRoundActionError(null);
+        }
+      } else {
+        updateRound(activeRound.id, { status: 'open' });
+        setRoundActionError(null);
       }
-    } else {
-      updateRound(activeRound.id, { status: 'open' });
+    } catch (err: any) {
+      setRoundActionError(err?.message || '2D ပွဲစဉ်အခြေအနေ ပြောင်းလဲ၍ မရပါ');
     }
   };
 
@@ -163,6 +171,22 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
         </div>
 
         {/* SECTION 1: Active Round Status Card */}
+        {roundActionError && (
+          <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-800 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{roundActionError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRoundActionError(null)}
+              className="p-1 text-rose-500 hover:text-rose-800 cursor-pointer"
+              aria-label="Close error"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {activeRound && (
           <div className={`p-4 rounded-2xl border-2 shadow-xs transition-all ${
             activeRound.status === 'open'
@@ -526,7 +550,12 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
                             ? `[${r.name}] ပွဲစဉ်ကို ဖျက်ရန် သေချာပါသလား?\n(ဘောင်ချာ ${vCount} ခု၊ ဒိုင်လွှဲ ${fCount} ခု၊ မူရင်းစာသား ${rCount} ခု ပါ ဖျက်မည်)`
                             : `Are you sure you want to delete [${r.name}]?\n(Will delete ${vCount} vouchers, ${fCount} forward slips, ${rCount} raw texts)`;
                           if (window.confirm(confirmMsg)) {
-                            deleteRound(r.id);
+                            try {
+                              deleteRound(r.id);
+                              setRoundActionError(null);
+                            } catch (err: any) {
+                              setRoundActionError(err?.message || '2D ပွဲစဉ် ဖျက်သိမ်း၍ မရပါ');
+                            }
                           }
                         }}
                         className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer transition-colors"

@@ -101,6 +101,7 @@ export const TwoDVouchersView: React.FC<TwoDVouchersViewProps> = ({
 
   const [editingVoucherId, setEditingVoucherId] = useState<string | null>(null);
   const [editingCustomerName, setEditingCustomerName] = useState<string>('');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const handleStartEditCustomer = (v: TwoDVoucher, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -112,14 +113,19 @@ export const TwoDVouchersView: React.FC<TwoDVouchersViewProps> = ({
     if (e) e.stopPropagation();
     const trimmed = editingCustomerName.trim();
     if (!trimmed) {
-      alert('ထိုးသူအမည် ထည့်သွင်းပေးပါ');
+      setActionError('ထိုးသူအမည် ထည့်သွင်းပေးပါ');
       return;
     }
-    updateVoucher(v.id, { customerName: trimmed });
-    if (selectedVoucher && selectedVoucher.id === v.id) {
-      setSelectedVoucher({ ...selectedVoucher, customerName: trimmed });
+    try {
+      updateVoucher(v.id, { customerName: trimmed });
+      setActionError(null);
+      if (selectedVoucher && selectedVoucher.id === v.id) {
+        setSelectedVoucher({ ...selectedVoucher, customerName: trimmed });
+      }
+      setEditingVoucherId(null);
+    } catch (err: any) {
+      setActionError(err?.message || '2D ဘောင်ချာပြင်ဆင်၍ မရပါ');
     }
-    setEditingVoucherId(null);
   };
 
   const handleCancelEditCustomer = (e?: React.MouseEvent) => {
@@ -241,6 +247,22 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
 
   return (
     <div className="max-w-7xl mx-auto p-3 sm:p-6 space-y-6" {...voucherSwipeHandlers}>
+      {actionError && (
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl text-xs font-bold text-rose-800 flex items-center justify-between gap-2 shadow-2xs">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="p-1 text-rose-500 hover:text-rose-800 cursor-pointer"
+            aria-label="Close error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       {/* Header and Filter Bar */}
       <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -511,7 +533,12 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
                             type="button"
                             onClick={() => {
                               if (window.confirm(isMyanmar ? 'ဤဒိုင်ကြီးလွှဲစလစ်ကို ဖျက်ပစ်ရန် သေချာပါသလား?' : 'Delete this forward slip?')) {
-                                deleteForwardSlip(s.id);
+                                try {
+                                  deleteForwardSlip(s.id);
+                                  setActionError(null);
+                                } catch (err: any) {
+                                  setActionError(err?.message || '2D ဒိုင်လွှဲစလစ် ဖျက်သိမ်း၍ မရပါ');
+                                }
                               }
                             }}
                             title="Delete Slip"
@@ -762,7 +789,12 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
                             type="button"
                             onClick={() => {
                               if (window.confirm(isMyanmar ? 'ဤဘောင်ချာကို စာရင်းမှ လုံးဝဖျက်ပစ်ရန် သေချာပါသလား?' : 'Permanently delete this voucher from records?')) {
-                                deleteVoucher(v.id);
+                                try {
+                                  deleteVoucher(v.id);
+                                  setActionError(null);
+                                } catch (err: any) {
+                                  setActionError(err?.message || '2D ဘောင်ချာ ဖျက်သိမ်း၍ မရပါ');
+                                }
                               }
                             }}
                             title="Delete Voucher"

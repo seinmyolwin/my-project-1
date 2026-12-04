@@ -88,12 +88,17 @@ export function findMissingVouchersFromRawClips(filterCategory?: '2d' | '3d'): M
 
   const existing2DVoucherNos = new Set(existing2D.map((v) => (v.voucherNo || '').trim().toLowerCase()).filter(Boolean));
   const existing3DVoucherNos = new Set(existing3D.map((v) => (v.voucherNo || '').trim().toLowerCase()).filter(Boolean));
+  const existing2DSourceClipIds = new Set(existing2D.map((v) => v.sourceRawClipId).filter((id): id is string => Boolean(id)));
+  const existing3DSourceClipIds = new Set(existing3D.map((v) => v.sourceRawClipId).filter((id): id is string => Boolean(id)));
 
   const groupMap = new Map<string, RecoverableRawClipGroup>();
 
   for (const clip of allClips) {
     if (clip.category !== '2d' && clip.category !== '3d') continue;
     if (filterCategory && clip.category !== filterCategory) continue;
+
+    if (clip.category === '2d' && existing2DSourceClipIds.has(clip.id)) continue;
+    if (clip.category === '3d' && existing3DSourceClipIds.has(clip.id)) continue;
 
     const vNoNorm = (clip.voucherNumber || '').trim().toLowerCase();
     if (clip.category === '2d' && vNoNorm && existing2DVoucherNos.has(vNoNorm)) continue;
@@ -193,6 +198,19 @@ export async function rebuildVouchersFromRawClips(options?: {
   }
 
   const updates: Record<string, any> = {};
+  const nowIso = new Date().toISOString();
+
+  const nextRecSeq = (existingList: Array<{ voucherNo?: string }>, prefix: string, extraOffset: number) => {
+    let maxSeq = 0;
+    for (const item of existingList) {
+      const vno = String(item?.voucherNo || '');
+      if (vno.startsWith(prefix)) {
+        const n = parseInt(vno.slice(prefix.length), 10);
+        if (!isNaN(n) && n > maxSeq) maxSeq = n;
+      }
+    }
+    return `${prefix}${String(maxSeq + extraOffset + 1).padStart(4, '0')}`;
+  };
 
   // 2D reconstruction
   const entries2D = parseableEntries.filter((e) => e.clip.category === '2d');
@@ -202,12 +220,18 @@ export async function rebuildVouchersFromRawClips(options?: {
     const settings2D = loadStoredData<any>(STORAGE_KEYS.SETTINGS_2D, {});
     const rounds2D = [...loadStoredData<TwoDDrawRound[]>(STORAGE_KEYS.ROUNDS_2D, [])];
     const vouchers2D = [...loadStoredData<TwoDVoucher[]>(STORAGE_KEYS.VOUCHERS_2D, [])];
+    const deleted2DRounds = loadStoredData<string[]>('2d_ledger_deleted_rounds_v1', []);
+    const restored2DRoundIds = new Set<string>();
     const existingNos = new Set(
       vouchers2D.filter((v) => !v.deletedAt && v.status !== 'cancelled').map((v) => (v.voucherNo || '').trim().toLowerCase())
+    );
+    const existingClipIds = new Set(
+      vouchers2D.filter((v) => !v.deletedAt && v.status !== 'cancelled' && v.sourceRawClipId).map((v) => v.sourceRawClipId!)
     );
 
     const addedVouchers: TwoDVoucher[] = [];
     for (const { clip } of entries2D) {
+      if (existingClipIds.has(clip.id)) continue;
       const vNo = (clip.voucherNumber || '').trim();
       if (vNo && existingNos.has(vNo.toLowerCase())) continue;
 
@@ -217,7 +241,7 @@ export async function rebuildVouchersFromRawClips(options?: {
       const session = infer2DSession(clip);
       const clipDate = clip.date || new Date(clip.timestamp || Date.now()).toISOString().slice(0, 10);
 
-      // Resolve or create round in rounds2D
+      // Resolve active round, or untombstone matching tombstoned round in-place (avoid duplicate ID!)
       let round =
         rounds2D.find((r) => !(r as any).deletedAt && r.id === clip.roundId) ||
         rounds2D.find((r) => !(r as any).deletedAt && r.drawDate === clipDate && r.session === session);
@@ -227,22 +251,39 @@ export async function rebuildVouchersFromRawClips(options?: {
           clip.roundId && clip.roundId !== 'manual-2d' && !clip.roundId.startsWith('manual')
             ? clip.roundId
             : `round-2d-${clipDate}-${session === 'morning' ? 'morn' : 'eve'}`;
-        round = {
-          id: canonicalId,
-          name: clip.roundName || `${clipDate} (${session === 'morning' ? 'မနက် 12:01 PM' : 'ညနေ 04:30 PM'})`,
-          drawDate: clipDate,
-          session,
-          closingTime: session === 'morning' ? '12:00' : '16:25',
-          status: 'closed',
-          multiplier: settings2D.defaultMultiplier ?? 80,
-          commissionRate: settings2D.defaultCommissionRate ?? 0
-        };
-        rounds2D.unshift(round);
+
+        const tombIdx = rounds2D.findIndex(
+          (r) => Boolean((r as any).deletedAt) && (r.id === clip.roundId || r.id === canonicalId)
+        );
+        if (tombIdx >= 0) {
+          const cloned: any = { ...rounds2D[tombIdx] };
+          delete cloned.deletedAt;
+          delete cloned.deletedReason;
+          delete cloned.deletedBy;
+          cloned.updatedAt = nowIso;
+          rounds2D[tombIdx] = cloned;
+          round = cloned;
+          restored2DRoundIds.add(cloned.id);
+        } else {
+          round = {
+            id: canonicalId,
+            name: clip.roundName || `${clipDate} (${session === 'morning' ? 'မနက် 12:01 PM' : 'ညနေ 04:30 PM'})`,
+            drawDate: clipDate,
+            session,
+            closingTime: session === 'morning' ? '12:00' : '16:25',
+            status: 'closed',
+            multiplier: settings2D.defaultMultiplier ?? 80,
+            commissionRate: settings2D.defaultCommissionRate ?? 0
+          };
+          rounds2D.unshift(round);
+          restored2DRoundIds.add(canonicalId);
+        }
       }
 
       const subtotal = items.reduce((s, it) => s + it.amount, 0);
-      const voucherNo = vNo || `REC-2D-${String(vouchers2D.length + addedVouchers.length + 1).padStart(4, '0')}`;
+      const voucherNo = vNo || nextRecSeq(vouchers2D, 'REC-2D-', addedVouchers.length);
       existingNos.add(voucherNo.toLowerCase());
+      existingClipIds.add(clip.id);
 
       addedVouchers.push({
         id: generateUUID(),
@@ -255,6 +296,8 @@ export async function rebuildVouchersFromRawClips(options?: {
         discountAmount: 0,
         netPayable: subtotal,
         createdAt: new Date(clip.timestamp || Date.now()).toISOString(),
+        updatedAt: nowIso,
+        sourceRawClipId: clip.id,
         notes: 'Raw Text Archive မှ ပြန်လည်တည်ဆောက်သည်',
         isPaid: true,
         status: 'active',
@@ -269,6 +312,12 @@ export async function rebuildVouchersFromRawClips(options?: {
     if (addedVouchers.length > 0) {
       updates[STORAGE_KEYS.ROUNDS_2D] = rounds2D;
       updates[STORAGE_KEYS.VOUCHERS_2D] = [...addedVouchers, ...vouchers2D];
+      if (restored2DRoundIds.size > 0 && Array.isArray(deleted2DRounds) && deleted2DRounds.length > 0) {
+        const filteredDeleted = deleted2DRounds.filter((rid) => !restored2DRoundIds.has(rid));
+        if (filteredDeleted.length !== deleted2DRounds.length) {
+          updates['2d_ledger_deleted_rounds_v1'] = filteredDeleted;
+        }
+      }
     }
   }
 
@@ -283,9 +332,13 @@ export async function rebuildVouchersFromRawClips(options?: {
     const existingNos = new Set(
       vouchers3D.filter((v) => !v.deletedAt && v.status !== 'cancelled').map((v) => (v.voucherNo || '').trim().toLowerCase())
     );
+    const existingClipIds = new Set(
+      vouchers3D.filter((v) => !v.deletedAt && v.status !== 'cancelled' && v.sourceRawClipId).map((v) => v.sourceRawClipId!)
+    );
 
     const addedVouchers: Voucher[] = [];
     for (const { clip } of entries3D) {
+      if (existingClipIds.has(clip.id)) continue;
       const vNo = (clip.voucherNumber || '').trim();
       if (vNo && existingNos.has(vNo.toLowerCase())) continue;
 
@@ -302,17 +355,31 @@ export async function rebuildVouchersFromRawClips(options?: {
           clip.roundId && clip.roundId !== 'manual-3d' && !clip.roundId.startsWith('manual')
             ? clip.roundId
             : `round-3d-${clipDate}`;
-        round = {
-          id: canonicalId,
-          name: clip.roundName || `${clipDate} (3D ပွဲစဉ်)`,
-          drawDate: clipDate,
-          closingTime: '15:00',
-          status: 'closed',
-          multiplier: settings3D.defaultMultiplier ?? 600,
-          toddMultiplier: settings3D.defaultToddMultiplier ?? 100,
-          commissionRate: settings3D.defaultCommissionRate ?? 0
-        };
-        rounds3D.unshift(round);
+
+        const tombIdx = rounds3D.findIndex(
+          (r) => Boolean((r as any).deletedAt) && (r.id === clip.roundId || r.id === canonicalId)
+        );
+        if (tombIdx >= 0) {
+          const cloned: any = { ...rounds3D[tombIdx] };
+          delete cloned.deletedAt;
+          delete cloned.deletedReason;
+          delete cloned.deletedBy;
+          cloned.updatedAt = nowIso;
+          rounds3D[tombIdx] = cloned;
+          round = cloned;
+        } else {
+          round = {
+            id: canonicalId,
+            name: clip.roundName || `${clipDate} (3D ပွဲစဉ်)`,
+            drawDate: clipDate,
+            closingTime: '15:00',
+            status: 'closed',
+            multiplier: settings3D.defaultMultiplier ?? 600,
+            toddMultiplier: settings3D.defaultToddMultiplier ?? 100,
+            commissionRate: settings3D.defaultCommissionRate ?? 0
+          };
+          rounds3D.unshift(round);
+        }
       }
 
       const subtotal = items.reduce((s, it) => s + it.amount, 0);
@@ -325,8 +392,9 @@ export async function rebuildVouchersFromRawClips(options?: {
       }).rate;
       const discountAmount = resolvedRate > 0 ? safeRound((subtotal * resolvedRate) / 100) : 0;
       const netPayable = Math.max(0, safeRound(subtotal - discountAmount));
-      const voucherNo = vNo || `REC-3D-${String(vouchers3D.length + addedVouchers.length + 1).padStart(4, '0')}`;
+      const voucherNo = vNo || nextRecSeq(vouchers3D, 'REC-3D-', addedVouchers.length);
       existingNos.add(voucherNo.toLowerCase());
+      existingClipIds.add(clip.id);
 
       addedVouchers.push({
         id: generateUUID(),
@@ -339,6 +407,8 @@ export async function rebuildVouchersFromRawClips(options?: {
         discountAmount,
         netPayable,
         createdAt: new Date(clip.timestamp || Date.now()).toISOString(),
+        updatedAt: nowIso,
+        sourceRawClipId: clip.id,
         notes: 'Raw Text Archive မှ ပြန်လည်တည်ဆောက်သည်',
         isPaid: true,
         status: 'active',
@@ -357,7 +427,17 @@ export async function rebuildVouchersFromRawClips(options?: {
   }
 
   if (Object.keys(updates).length > 0) {
-    saveMultipleAtomic(updates);
+    const saved = saveMultipleAtomic(updates);
+    if (!saved) {
+      return {
+        success: false,
+        recovered2D: 0,
+        recovered3D: 0,
+        skippedUnparseable,
+        totalAmount: 0,
+        message: 'Storage ပြည့်နေသဖြင့် Raw Text Archive မှ ပြန်လည်တည်ဆောက်မှု မသိမ်းဆည်းနိုင်ပါ'
+      };
+    }
   }
 
   const totalRecovered = recovered2D + recovered3D;

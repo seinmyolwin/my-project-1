@@ -70,7 +70,11 @@ export async function runPhonePurgeMigration(): Promise<boolean> {
 
     // 5. Atomic save
     if (Object.keys(updates).length > 0) {
-      saveBatchTransactional(updates);
+      const saved = saveBatchTransactional(updates);
+      if (!saved) {
+        console.error('[Migration] phone_purge_v1 batch save failed — migration flag NOT set.');
+        return false;
+      }
       console.log('[Migration] phone_purge_v1 batch save applied to keys:', Object.keys(updates));
     }
 

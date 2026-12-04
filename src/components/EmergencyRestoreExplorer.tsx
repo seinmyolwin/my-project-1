@@ -35,6 +35,10 @@ import {
   rebuildVouchersFromRawClips,
   type MissingRawClipScanResult
 } from '../utils/rawClipRecovery';
+import {
+  runReadOnlyDataIntegrityAudit,
+  type ReadOnlyDataIntegrityAuditReport
+} from '../utils/dataIntegrityAudit';
 import { downloadFile } from '../utils/backupUtils';
 
 interface EmergencyRestoreExplorerProps {
@@ -73,6 +77,8 @@ export const EmergencyRestoreExplorer: React.FC<EmergencyRestoreExplorerProps> =
   const [items, setItems] = useState<UnifiedSnapshotItem[]>([]);
   const [mirrors, setMirrors] = useState<BackupMirrorMismatch[]>([]);
   const [liveDiag, setLiveDiag] = useState<LiveStorageDiagnostics | null>(null);
+  const [auditReport, setAuditReport] = useState<ReadOnlyDataIntegrityAuditReport | null>(null);
+  const [auditExpanded, setAuditExpanded] = useState(false);
   const [rawClipScan, setRawClipScan] = useState<MissingRawClipScanResult | null>(null);
   const [confirmingTombstone, setConfirmingTombstone] = useState(false);
   const [confirmingRawGroupKey, setConfirmingRawGroupKey] = useState<string | null>(null);
@@ -88,12 +94,13 @@ export const EmergencyRestoreExplorer: React.FC<EmergencyRestoreExplorerProps> =
     setConfirmingTombstone(false);
     setConfirmingRawGroupKey(null);
     try {
-      const [points, localSnaps, mirrorMismatches, diag, rawScan] = await Promise.all([
+      const [points, localSnaps, mirrorMismatches, diag, rawScan, roAudit] = await Promise.all([
         listRestorePoints(),
         Promise.resolve(listLocalEmergencySnapshots()),
         Promise.resolve(detectRecoverableBackupMirrors()),
         Promise.resolve(inspectLiveStorageState()),
-        Promise.resolve(findMissingVouchersFromRawClips())
+        Promise.resolve(findMissingVouchersFromRawClips()),
+        runReadOnlyDataIntegrityAudit()
       ]);
 
       const unified: UnifiedSnapshotItem[] = [];
@@ -131,6 +138,7 @@ export const EmergencyRestoreExplorer: React.FC<EmergencyRestoreExplorerProps> =
       setMirrors(mirrorMismatches);
       setLiveDiag(diag);
       setRawClipScan(rawScan);
+      setAuditReport(roAudit);
     } catch (err: any) {
       setStatusMsg({
         type: 'error',
@@ -255,6 +263,16 @@ export const EmergencyRestoreExplorer: React.FC<EmergencyRestoreExplorerProps> =
         keys: item.keys
       }, null, 2),
       filename,
+      'application/json;charset=utf-8'
+    );
+  };
+
+  const handleDownloadAuditReport = () => {
+    if (!auditReport) return;
+    const safeDate = auditReport.auditedAt.slice(0, 19).replace(/[:T]/g, '-');
+    downloadFile(
+      JSON.stringify(auditReport, null, 2),
+      `data_integrity_audit_${safeDate}.json`,
       'application/json;charset=utf-8'
     );
   };
@@ -450,6 +468,110 @@ export const EmergencyRestoreExplorer: React.FC<EmergencyRestoreExplorerProps> =
                       </span>
                     ))}
                   </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Phase A: Strictly Read-Only Data Integrity Audit Report */}
+          {auditReport && (
+            <div
+              className={`p-3 rounded-xl border space-y-2 ${
+                auditReport.summary.critical > 0
+                  ? 'bg-rose-50/70 border-rose-300'
+                  : auditReport.summary.high > 0 || auditReport.summary.medium > 0
+                    ? 'bg-amber-50/70 border-amber-300'
+                    : 'bg-emerald-50/60 border-emerald-300'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-black text-slate-900">
+                  <ShieldCheck className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>
+                    Phase A: ဒေတာမှန်ကန်မှု စစ်ဆေးချက် (Read-Only Integrity Audit)
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleDownloadAuditReport}
+                    className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold text-[10px] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>Audit JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuditExpanded((prev) => !prev)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-[10px] cursor-pointer"
+                  >
+                    {auditExpanded ? 'အသေးစိတ် ပိတ်မည်' : `အသေးစိတ် ကြည့်မည် (${auditReport.issues.length})`}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                  Checks: {auditReport.summary.totalChecks}
+                </span>
+                <span className={`px-2 py-0.5 rounded border ${auditReport.summary.critical > 0 ? 'bg-rose-600 text-white border-rose-700' : 'bg-white text-slate-600 border-slate-200'}`}>
+                  Critical: {auditReport.summary.critical}
+                </span>
+                <span className={`px-2 py-0.5 rounded border ${auditReport.summary.high > 0 ? 'bg-amber-600 text-white border-amber-700' : 'bg-white text-slate-600 border-slate-200'}`}>
+                  High: {auditReport.summary.high}
+                </span>
+                <span className={`px-2 py-0.5 rounded border ${auditReport.summary.medium > 0 ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-white text-slate-600 border-slate-200'}`}>
+                  Medium: {auditReport.summary.medium}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                  Info: {auditReport.summary.info}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                  Mirror Desync: {auditReport.summary.mirrorDesyncs}
+                </span>
+              </div>
+
+              {auditReport.summary.clean && auditReport.issues.length === 0 && (
+                <div className="text-[11px] font-bold text-emerald-800">
+                  စစ်ဆေးချက်အားလုံး သန့်ရှင်းမှန်ကန်ပါသည် (Zero read-only integrity issues found; no storage modified).
+                </div>
+              )}
+
+              {auditExpanded && (
+                <div className="space-y-1.5 pt-1 border-t border-slate-200/80 max-h-60 overflow-y-auto">
+                  {auditReport.issues.length === 0 ? (
+                    <div className="text-[11px] text-slate-600 py-1">ပြဿနာ တစ်စုံတစ်ရာ မတွေ့ရှိပါ။</div>
+                  ) : (
+                    auditReport.issues.map((iss) => (
+                      <div
+                        key={iss.id}
+                        className="p-2 rounded-lg bg-white border border-slate-200 text-[11px] space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-black text-slate-900">{iss.title}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                              iss.severity === 'critical'
+                                ? 'bg-rose-100 text-rose-800'
+                                : iss.severity === 'high'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : iss.severity === 'medium'
+                                    ? 'bg-yellow-100 text-yellow-800'
+                                    : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {iss.severity} ({iss.totalAffected})
+                          </span>
+                        </div>
+                        <div className="text-slate-600">{iss.description}</div>
+                        {iss.affectedIds.length > 0 && (
+                          <div className="text-[10px] font-mono text-slate-500 truncate">
+                            {iss.affectedIds.join(', ')}
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
             </div>

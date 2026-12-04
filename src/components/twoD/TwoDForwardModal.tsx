@@ -36,7 +36,7 @@ import {
   getTwoDKhwayRumble,
   getTwoDKhwayPuuRumble
 } from '../../utils/twoDLotteryUtils';
-import { DEFAULT_2D_ACTION_BUTTONS, cleanMasterAgentName } from '../../utils/storage';
+import { DEFAULT_2D_ACTION_BUTTONS, cleanMasterAgentName, loadStoredData, saveStoredData } from '../../utils/storage';
 import { playTapSound, playWarningSound, playAddSound, playSuccessSound, playDeleteSound } from '../../utils/audioUtils';
 import { printVoucherSlip } from '../../utils/printUtils';
 import { generateUUID } from '../../utils/restorePoints';
@@ -76,13 +76,8 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
 
   // Saved Master Agents List (Empty by default as requested)
   const [savedAgents, setSavedAgents] = useState<Array<{ name: string; phone?: string; commissionRate?: number }>>(() => {
-    try {
-      const stored = localStorage.getItem('shwe_master_agents_list');
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // fallback
-    }
-    return [];
+    const loaded = loadStoredData<unknown>('shwe_master_agents_list', []);
+    return Array.isArray(loaded) ? loaded : [];
   });
 
   const [masterAgentName, setMasterAgentName] = useState(cleanMasterAgentName(settings.defaultMasterAgentName) || '');
@@ -245,26 +240,20 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
     setUplineCommissionRates({ ...existingUpline, [name]: rate }, '2d');
 
     // Save in savedAgents list
-    setSavedAgents(prev => {
-      const existing = prev.find(a => a.name === name);
-      const filtered = prev.filter(a => a.name !== name);
-      const existingByMode = (existing as any)?.commissionRatesByMode || {};
-      const updated = [
-        {
-          name,
-          phone,
-          commissionRate: rate,
-          commissionRatesByMode: { ...existingByMode, '2d': rate }
-        },
-        ...filtered
-      ];
-      try {
-        localStorage.setItem('shwe_master_agents_list', JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
-    });
+    const existing = savedAgents.find(a => a.name === name);
+    const filtered = savedAgents.filter(a => a.name !== name);
+    const existingByMode = (existing as any)?.commissionRatesByMode || {};
+    const updated = [
+      {
+        name,
+        phone,
+        commissionRate: rate,
+        commissionRatesByMode: { ...existingByMode, '2d': rate }
+      },
+      ...filtered
+    ];
+    saveStoredData('shwe_master_agents_list', updated);
+    setSavedAgents(updated);
 
     setSavedDefaultSuccess(true);
     setTimeout(() => setSavedDefaultSuccess(false), 3000);

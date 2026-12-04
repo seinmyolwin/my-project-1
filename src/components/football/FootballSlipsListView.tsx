@@ -52,6 +52,7 @@ export const FootballSlipsListView: React.FC<FootballSlipsListViewProps> = ({
   const [filterOutcome, setFilterOutcome] = useState<'all' | 'won' | 'lost' | 'pending'>('all');
   const [selectedSlip, setSelectedSlip] = useState<FootballSlip | null>(null);
   const [rawClips, setRawClips] = useState<RawBetClip[]>(() => getRawClips());
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     const syncClips = () => setRawClips(getRawClips());
@@ -265,6 +266,23 @@ export const FootballSlipsListView: React.FC<FootballSlipsListViewProps> = ({
         </div>
       </div>
 
+      {actionError && (
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl text-xs font-bold text-rose-800 flex items-center justify-between gap-2 shadow-2xs">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="p-1 text-rose-500 hover:text-rose-800 cursor-pointer"
+            aria-label="Close error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {focusedSlip && searchTerm.trim().toLowerCase() === focusedSlip.voucherNo.trim().toLowerCase() && (
         <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 font-bold text-emerald-900">
@@ -413,7 +431,12 @@ export const FootballSlipsListView: React.FC<FootballSlipsListViewProps> = ({
                           type="button"
                           onClick={() => {
                             if (window.confirm(isMyanmar ? 'ဤဘောင်ချာကို စာရင်းမှ လုံးဝဖျက်ပစ်ရန် သေချာပါသလား?' : 'Permanently delete this ticket from records?')) {
-                              deleteSlip(s.id);
+                              try {
+                                deleteSlip(s.id);
+                                setActionError(null);
+                              } catch (err: any) {
+                                setActionError(err?.message || 'ဘောလုံးဘောင်ချာ ဖျက်သိမ်း၍ မရပါ');
+                              }
                             }
                           }}
                           className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"

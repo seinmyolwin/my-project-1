@@ -768,9 +768,15 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
               map.set(p.id, p);
             } else {
               const existing = map.get(p.id)!;
-              if (p.status !== 'pending_review' && existing.status === 'pending_review') {
-                map.set(p.id, { ...existing, status: p.status, notes: p.notes || existing.notes });
-              }
+              const nextStatus = (p.status !== 'pending_review' && existing.status === 'pending_review') ? p.status : existing.status;
+              const nextNotes = (p.status !== 'pending_review' && existing.status === 'pending_review') ? (p.notes || existing.notes) : existing.notes;
+              const nextVoucherId = nextStatus === 'approved' ? (existing.voucherId ?? p.voucherId) : undefined;
+              map.set(p.id, {
+                ...existing,
+                status: nextStatus,
+                notes: nextNotes,
+                ...(nextVoucherId ? { voucherId: nextVoucherId } : { voucherId: undefined })
+              });
             }
           });
           const merged = Array.from(map.values()).map(ensureOrderParsed).sort((a, b) => b.timestamp - a.timestamp);
@@ -798,9 +804,15 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
               map.set(p.id, p);
             } else {
               const existing = map.get(p.id)!;
-              if (p.status !== 'pending_review' && existing.status === 'pending_review') {
-                map.set(p.id, { ...existing, status: p.status, notes: p.notes || existing.notes });
-              }
+              const nextStatus = (p.status !== 'pending_review' && existing.status === 'pending_review') ? p.status : existing.status;
+              const nextNotes = (p.status !== 'pending_review' && existing.status === 'pending_review') ? (p.notes || existing.notes) : existing.notes;
+              const nextVoucherId = nextStatus === 'approved' ? (existing.voucherId ?? p.voucherId) : undefined;
+              map.set(p.id, {
+                ...existing,
+                status: nextStatus,
+                notes: nextNotes,
+                ...(nextVoucherId ? { voucherId: nextVoucherId } : { voucherId: undefined })
+              });
             }
           });
           const merged = Array.from(map.values()).map(ensureOrderParsed).sort((a, b) => b.timestamp - a.timestamp);

@@ -3,15 +3,13 @@
  * belongs to its date range. Mutations call assertDateOpen() first; verifyClosedPeriods()
  * recomputes each closing's content hash to detect tampering.
  */
-import { STORAGE_KEYS } from './storage';
+import { STORAGE_KEYS, loadStoredData } from './storage';
 import { computeSha256Digest } from './tombstoneUtils';
 import { GameType } from '../types';
 
 const readList = (key: string): any[] => {
-  try {
-    const v = JSON.parse(localStorage.getItem(key) || '[]');
-    return Array.isArray(v) ? v : [];
-  } catch { return []; }
+  const res = loadStoredData<any[]>(key, []);
+  return Array.isArray(res) ? res : [];
 };
 
 const roundsOf = (game: GameType): any[] =>
@@ -37,11 +35,28 @@ export function assertDateOpen(game: GameType, date: string | undefined, action:
   }
 }
 
-const canonical = (v: any): string => JSON.stringify(v, Object.keys(v || {}).sort());
+const canonicalizeValue = (val: any): any => {
+  if (val === null || val === undefined || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map(canonicalizeValue);
+  const sorted: Record<string, any> = {};
+  for (const k of Object.keys(val).sort()) {
+    if (val[k] !== undefined) {
+      sorted[k] = canonicalizeValue(val[k]);
+    }
+  }
+  return sorted;
+};
+
+const canonicalDeep = (v: any): string => JSON.stringify(canonicalizeValue(v));
+const canonicalLegacyShallow = (v: any): string => JSON.stringify(v, Object.keys(v || {}).sort());
 const sortById = (a: any[]) => [...a].sort((x, y) => String(x.id).localeCompare(String(y.id)));
 
-/** SHA-256 over every record of `game` whose date is inside [start, end]. */
-export async function periodRecordsHash(game: GameType, start: string, end: string): Promise<string> {
+async function computePeriodHashWithCanonicalizer(
+  game: GameType,
+  start: string,
+  end: string,
+  canonicalFn: (v: any) => string
+): Promise<string> {
   const inRange = (d?: string) => !!d && d >= start && d <= end;
   const rounds = roundsOf(game).filter((r: any) => inRange(r.drawDate || r.roundDate || r.matchDate));
   const roundIds = new Set(rounds.map((r: any) => r.id));
@@ -53,19 +68,34 @@ export async function periodRecordsHash(game: GameType, start: string, end: stri
     game === 'FB' ? inRange(f.roundDate) : roundIds.has(f.roundId));
   const payload = JSON.stringify({
     game, start, end,
-    rounds: sortById(rounds).map(canonical),
-    vouchers: sortById(vouchers).map(canonical),
-    forwards: sortById(forwards).map(canonical),
+    rounds: sortById(rounds).map(canonicalFn),
+    vouchers: sortById(vouchers).map(canonicalFn),
+    forwards: sortById(forwards).map(canonicalFn),
   });
   return computeSha256Digest(payload);
+}
+
+/** SHA-256 over every record of `game` whose date is inside [start, end] (deep recursive canonical serialization). */
+export async function periodRecordsHash(game: GameType, start: string, end: string): Promise<string> {
+  return computePeriodHashWithCanonicalizer(game, start, end, canonicalDeep);
 }
 
 /** Returns ids of closings whose stored contentHash no longer matches the records. */
 export async function verifyClosedPeriods(): Promise<string[]> {
   const bad: string[] = [];
   for (const c of closingsList()) {
-    const h = await periodRecordsHash(c.game, c.periodStart, c.periodEnd);
-    if (c.contentHash && c.contentHash !== h) bad.push(c.id);
+    if (!c.contentHash) continue;
+    const deepHash = await periodRecordsHash(c.game, c.periodStart, c.periodEnd);
+    if (c.contentHash === deepHash) continue;
+    if (c.contentHashVersion === 2) {
+      bad.push(c.id);
+      continue;
+    }
+    const legacyHash = await computePeriodHashWithCanonicalizer(c.game, c.periodStart, c.periodEnd, canonicalLegacyShallow);
+    if (c.contentHash !== legacyHash) {
+      bad.push(c.id);
+    }
   }
   return bad;
 }
+

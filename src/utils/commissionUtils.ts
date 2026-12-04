@@ -1,3 +1,5 @@
+import { loadStoredData, saveBatchTransactional, saveStoredData } from './storage';
+
 export type CommissionBusinessMode = '2d' | '3d' | 'football';
 export type ScopedCommissionRates = Record<CommissionBusinessMode, Record<string, number>>;
 
@@ -25,30 +27,17 @@ export function inferModeFromRoundKey(roundKey?: string): CommissionBusinessMode
 function readRawStorage(key: string): string | null {
   try {
     if (typeof localStorage === 'undefined') return null;
-    return localStorage.getItem(key);
+    return localStorage.getItem(key) ?? localStorage.getItem(`${key}_backup`);
   } catch {
     return null;
   }
 }
 
-function writeRawStorage(key: string, value: string): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(key, value);
-  } catch {
-    // ignore storage errors
-  }
-}
-
 function readJsonMap(key: string): Record<string, any> {
-  try {
-    const saved = readRawStorage(key);
-    if (!saved) return {};
-    const parsed = JSON.parse(saved);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
+  const loaded = loadStoredData<unknown>(key, {});
+  return loaded && typeof loaded === 'object' && !Array.isArray(loaded)
+    ? (loaded as Record<string, any>)
+    : {};
 }
 
 function cleanFlatRateMap(raw: unknown): Record<string, number> {
@@ -110,7 +99,7 @@ export const getCustomerCommissionRatesByMode = (): ScopedCommissionRates => {
       '3d': { ...mergedLegacy },
       'football': { ...mergedLegacy }
     };
-    writeRawStorage(SCOPED_CUSTOMER_RATES_KEY, JSON.stringify(migrated));
+    saveStoredData(SCOPED_CUSTOMER_RATES_KEY, migrated);
     return migrated;
   }
 
@@ -125,12 +114,13 @@ export const getCustomerCommissionRates = (mode: CommissionBusinessMode): Record
 export const setCustomerCommissionRates = (
   rates: Record<string, number>,
   mode: CommissionBusinessMode
-) => {
+): boolean => {
   const cleaned = cleanFlatRateMap(rates);
   const byMode = getCustomerCommissionRatesByMode();
   byMode[mode] = cleaned;
-  writeRawStorage(SCOPED_CUSTOMER_RATES_KEY, JSON.stringify(byMode));
-  dispatchCommissionUpdated();
+  const ok = saveStoredData(SCOPED_CUSTOMER_RATES_KEY, byMode);
+  if (ok) dispatchCommissionUpdated();
+  return ok;
 };
 
 export const getCustomerCommission = (
@@ -159,11 +149,12 @@ export const getRoundCustomerCommissions = (roundKey: string): Record<string, nu
   return all[roundKey] || {};
 };
 
-export const setRoundCustomerCommissions = (roundKey: string, rates: Record<string, number>) => {
+export const setRoundCustomerCommissions = (roundKey: string, rates: Record<string, number>): boolean => {
   const all = getAllRoundCustomerCommissions();
   all[roundKey] = cleanFlatRateMap(rates);
-  writeRawStorage(ROUND_RATES_KEY, JSON.stringify(all));
-  dispatchCommissionUpdated();
+  const ok = saveStoredData(ROUND_RATES_KEY, all);
+  if (ok) dispatchCommissionUpdated();
+  return ok;
 };
 
 export interface ModeCommissionBulkEntry {
@@ -174,7 +165,7 @@ export interface ModeCommissionBulkEntry {
 
 export const setBulkRoundAndGlobalCustomerCommissionsByMode = (
   entries: ModeCommissionBulkEntry[]
-) => {
+): boolean => {
   const byMode = getCustomerCommissionRatesByMode();
   const allRounds = getAllRoundCustomerCommissions();
 
@@ -192,9 +183,12 @@ export const setBulkRoundAndGlobalCustomerCommissionsByMode = (
     }
   });
 
-  writeRawStorage(SCOPED_CUSTOMER_RATES_KEY, JSON.stringify(byMode));
-  writeRawStorage(ROUND_RATES_KEY, JSON.stringify(allRounds));
-  dispatchCommissionUpdated();
+  const ok = saveBatchTransactional({
+    [SCOPED_CUSTOMER_RATES_KEY]: byMode,
+    [ROUND_RATES_KEY]: allRounds
+  });
+  if (ok) dispatchCommissionUpdated();
+  return ok;
 };
 
 export const setBulkRoundAndGlobalCustomerCommissions = (
@@ -244,15 +238,14 @@ export const resolveCustomerCommissionRate = (params: {
 // UPLINE (အထက်ဒိုင် / လွှဲတင်ဒိုင်) BUSINESS-SCOPED COMMISSIONS
 // ====================================================
 
-function syncSavedMasterAgentsRates(
-  cleanedRates: Record<string, number>,
-  mode: CommissionBusinessMode
-) {
+function buildSyncedMasterAgentsList(
+  ratesByMode: ScopedCommissionRates,
+  modes: Iterable<CommissionBusinessMode>
+): any[] | null {
   try {
-    const raw = readRawStorage(MASTER_AGENTS_LIST_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return;
+    const parsed = loadStoredData<unknown>(MASTER_AGENTS_KEY_READ_SAFE, null);
+    if (!Array.isArray(parsed)) return null;
+    const modeList = Array.from(modes);
     let changed = false;
     const updated = parsed.map((agent: any) => {
       const name = String(agent?.name || '').trim();
@@ -262,17 +255,20 @@ function syncSavedMasterAgentsRates(
           ? agent.commissionRatesByMode
           : {})
       };
-      if (cleanedRates[name] !== undefined) {
-        if (existingByMode[mode] !== cleanedRates[name]) {
-          existingByMode[mode] = cleanedRates[name];
-          changed = true;
-          return {
-            ...agent,
-            commissionRatesByMode: existingByMode
-          };
+      let agentChanged = false;
+      for (const mode of modeList) {
+        const cleanedRates = ratesByMode[mode] || {};
+        if (cleanedRates[name] !== undefined) {
+          if (existingByMode[mode] !== cleanedRates[name]) {
+            existingByMode[mode] = cleanedRates[name];
+            agentChanged = true;
+          }
+        } else if (existingByMode[mode] !== undefined) {
+          delete existingByMode[mode];
+          agentChanged = true;
         }
-      } else if (existingByMode[mode] !== undefined) {
-        delete existingByMode[mode];
+      }
+      if (agentChanged) {
         changed = true;
         return {
           ...agent,
@@ -281,13 +277,13 @@ function syncSavedMasterAgentsRates(
       }
       return agent;
     });
-    if (changed) {
-      writeRawStorage(MASTER_AGENTS_LIST_KEY, JSON.stringify(updated));
-    }
+    return changed ? updated : null;
   } catch {
-    // ignore
+    return null;
   }
 }
+
+const MASTER_AGENTS_KEY_READ_SAFE = MASTER_AGENTS_LIST_KEY;
 
 export const getUplineCommissionRatesByMode = (): ScopedCommissionRates => {
   const rawV2 = readRawStorage(SCOPED_UPLINE_RATES_KEY);
@@ -314,7 +310,7 @@ export const getUplineCommissionRatesByMode = (): ScopedCommissionRates => {
       '3d': { ...legacyUpline },
       'football': { ...legacyUpline }
     };
-    writeRawStorage(SCOPED_UPLINE_RATES_KEY, JSON.stringify(migrated));
+    saveStoredData(SCOPED_UPLINE_RATES_KEY, migrated);
     return migrated;
   }
 
@@ -329,13 +325,22 @@ export const getUplineCommissionRates = (mode: CommissionBusinessMode): Record<s
 export const setUplineCommissionRates = (
   rates: Record<string, number>,
   mode: CommissionBusinessMode
-) => {
+): boolean => {
   const cleaned = cleanFlatRateMap(rates);
   const byMode = getUplineCommissionRatesByMode();
   byMode[mode] = cleaned;
-  writeRawStorage(SCOPED_UPLINE_RATES_KEY, JSON.stringify(byMode));
-  syncSavedMasterAgentsRates(cleaned, mode);
-  dispatchCommissionUpdated();
+
+  const updates: Record<string, unknown> = {
+    [SCOPED_UPLINE_RATES_KEY]: byMode
+  };
+  const updatedAgents = buildSyncedMasterAgentsList(byMode, [mode]);
+  if (updatedAgents !== null) {
+    updates[MASTER_AGENTS_LIST_KEY] = updatedAgents;
+  }
+
+  const ok = saveBatchTransactional(updates);
+  if (ok) dispatchCommissionUpdated();
+  return ok;
 };
 
 export const getUplineCommission = (
@@ -364,16 +369,17 @@ export const getRoundUplineCommissions = (roundKey: string): Record<string, numb
   return all[roundKey] || {};
 };
 
-export const setRoundUplineCommissions = (roundKey: string, rates: Record<string, number>) => {
+export const setRoundUplineCommissions = (roundKey: string, rates: Record<string, number>): boolean => {
   const all = getAllRoundUplineCommissions();
   all[roundKey] = cleanFlatRateMap(rates);
-  writeRawStorage(ROUND_UPLINE_RATES_KEY, JSON.stringify(all));
-  dispatchCommissionUpdated();
+  const ok = saveStoredData(ROUND_UPLINE_RATES_KEY, all);
+  if (ok) dispatchCommissionUpdated();
+  return ok;
 };
 
 export const setBulkRoundAndGlobalUplineCommissionsByMode = (
   entries: ModeCommissionBulkEntry[]
-) => {
+): boolean => {
   const byMode = getUplineCommissionRatesByMode();
   const allRounds = getAllRoundUplineCommissions();
   const touchedModes = new Set<CommissionBusinessMode>();
@@ -393,10 +399,18 @@ export const setBulkRoundAndGlobalUplineCommissionsByMode = (
     }
   });
 
-  writeRawStorage(SCOPED_UPLINE_RATES_KEY, JSON.stringify(byMode));
-  touchedModes.forEach((m) => syncSavedMasterAgentsRates(byMode[m], m));
-  writeRawStorage(ROUND_UPLINE_RATES_KEY, JSON.stringify(allRounds));
-  dispatchCommissionUpdated();
+  const updates: Record<string, unknown> = {
+    [SCOPED_UPLINE_RATES_KEY]: byMode,
+    [ROUND_UPLINE_RATES_KEY]: allRounds
+  };
+  const updatedAgents = buildSyncedMasterAgentsList(byMode, touchedModes);
+  if (updatedAgents !== null) {
+    updates[MASTER_AGENTS_LIST_KEY] = updatedAgents;
+  }
+
+  const ok = saveBatchTransactional(updates);
+  if (ok) dispatchCommissionUpdated();
+  return ok;
 };
 
 export const setBulkRoundAndGlobalUplineCommissions = (

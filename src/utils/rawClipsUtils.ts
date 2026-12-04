@@ -1,4 +1,5 @@
 import { generateUUID } from './restorePoints';
+import { loadStoredData, saveStoredData } from './storage';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -152,18 +153,10 @@ export async function compressImageForArchive(
 
 const STORAGE_KEY = 'shwe_mingalar_copied_raw_texts';
 
-/** All stored clips including tombstones (used by every write path). */
+/** All stored clips including tombstones (used by every write path, with _backup recovery). */
 export function readAllRawClips(): any[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch (err) {
-    console.error('Failed to read raw clips:', err);
-  }
-  return [];
+  const loaded = loadStoredData<any[]>(STORAGE_KEY, []);
+  return Array.isArray(loaded) ? loaded : [];
 }
 
 /** Visible clips for the UI: tombstoned clips are hidden, customer phone never returned. */
@@ -180,16 +173,15 @@ export function getRawClips(): RawBetClip[] {
 }
 
 /** Tombstones every stored clip matching `pred` (nothing is physically removed). */
-function tombstoneRawClips(pred: (c: any) => boolean, reason: string): void {
+function tombstoneRawClips(pred: (c: any) => boolean, reason: string): boolean {
   const nowIso = new Date().toISOString();
   const updated = readAllRawClips().map((c: any) =>
     c && !c.deletedAt && pred(c) ? { ...c, deletedAt: nowIso, deletedReason: reason } : c);
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  const ok = saveStoredData(STORAGE_KEY, updated);
+  if (ok && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
-  } catch (err) {
-    console.error('Failed to tombstone raw clips:', err);
   }
+  return ok;
 }
 
 export function saveRawClip(clipData: Omit<RawBetClip, 'id' | 'timestamp'>): RawBetClip {
@@ -202,37 +194,35 @@ export function saveRawClip(clipData: Omit<RawBetClip, 'id' | 'timestamp'>): Raw
   };
 
   let updated = [newClip, ...clips];
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated', { detail: { newClip } }));
-  } catch (err) {
-    console.error('Failed to save raw clip (retrying after trimming oldest archived photos):', err);
-    try {
-      // Drop image payloads from oldest historical clips first to fit localStorage quota
-      for (let i = updated.length - 1; i >= 1; i--) {
-        if (updated[i].imageDataUrl || updated[i].imageUrls) {
-          const { imageDataUrl, imageUrls, ...withoutImg } = updated[i];
-          updated[i] = {
-            ...withoutImg,
-            rawText: withoutImg.rawText || '[ဓာတ်ပုံမှတ်တမ်း - Storage ပြည့်သဖြင့် ရှင်းထားပါသည်]'
-          };
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-            window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated', { detail: { newClip } }));
-            return newClip;
-          } catch {
-            // continue trimming older photos
-          }
+  if (saveStoredData(STORAGE_KEY, updated)) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated', { detail: { newClip } }));
+    }
+    return newClip;
+  }
+
+  console.warn('Failed to save raw clip (retrying after trimming oldest archived photos)');
+  // Drop image payloads from oldest historical clips first to fit localStorage quota
+  for (let i = updated.length - 1; i >= 1; i--) {
+    if (updated[i].imageDataUrl || updated[i].imageUrls) {
+      const { imageDataUrl, imageUrls, ...withoutImg } = updated[i];
+      updated[i] = {
+        ...withoutImg,
+        rawText: withoutImg.rawText || '[ဓာတ်ပုံမှတ်တမ်း - Storage ပြည့်သဖြင့် ရှင်းထားပါသည်]'
+      };
+      if (saveStoredData(STORAGE_KEY, updated)) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated', { detail: { newClip } }));
         }
+        return newClip;
       }
-    } catch (retryErr) {
-      console.error('Failed to save raw clip even after pruning:', retryErr);
     }
   }
+  console.error('Failed to save raw clip even after pruning archived photos');
   return newClip;
 }
 
-export function updateRawClipCustomerName(voucherNumberOrId: string, newCustomerName: string, category?: '3d' | '2d' | 'football'): void {
+export function updateRawClipCustomerName(voucherNumberOrId: string, newCustomerName: string, category?: '3d' | '2d' | 'football'): boolean {
   try {
     const raw = readAllRawClips();
     const updated = raw.map((c: any) => {
@@ -241,10 +231,14 @@ export function updateRawClipCustomerName(voucherNumberOrId: string, newCustomer
       }
       return c;
     });
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+    const ok = saveStoredData(STORAGE_KEY, updated);
+    if (ok && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+    }
+    return ok;
   } catch (err) {
     console.error('Failed to update raw clip customer name:', err);
+    return false;
   }
 }
 
@@ -298,13 +292,12 @@ export function clearRawClipsByCategory(category: '3d' | '2d' | 'football'): voi
   tombstoneRawClips(c => c.category === category, 'category-cleared');
 }
 
-export function clearAllRawClips(): void {
-  try {
-    localStorage.removeItem(STORAGE_KEY);
+export function clearAllRawClips(): boolean {
+  const ok = saveStoredData(STORAGE_KEY, []);
+  if (ok && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
-  } catch (err) {
-    console.error('Failed to clear raw clips:', err);
   }
+  return ok;
 }
 
 export function findRawClipForVoucher(

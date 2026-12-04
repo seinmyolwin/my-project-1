@@ -66,6 +66,7 @@ export const ManageLeaguesModal: React.FC<ManageLeaguesModalProps> = ({
   // Editing Team state
   const [editingTeamName, setEditingTeamName] = useState<string | null>(null);
   const [editingTeamNewVal, setEditingTeamNewVal] = useState('');
+  const [leagueError, setLeagueError] = useState<string | null>(null);
 
   // Active selected league object
   const currentLeague = useMemo(() => {
@@ -107,14 +108,19 @@ export const ManageLeaguesModal: React.FC<ManageLeaguesModalProps> = ({
 
   const handleDeleteLeague = (id: string, name: string) => {
     if (leagues.length <= 1) {
-      alert(isMyanmar ? 'အနည်းဆုံး လိဂ် ၁ ခု ရှိရပါမည်' : 'At least one league must remain');
+      setLeagueError(isMyanmar ? 'အနည်းဆုံး လိဂ် ၁ ခု ရှိရပါမည်' : 'At least one league must remain');
       return;
     }
     if (window.confirm(isMyanmar ? `"${name}" လိဂ်နှင့် ပါဝင်သော အသင်းများအားလုံးကို ဖျက်ရန် သေချာပါသလား?` : `Delete league "${name}"?`)) {
-      deleteLeague(id);
-      if (selectedLeagueId === id) {
-        const next = leagues.find(l => l.id !== id);
-        if (next) setSelectedLeagueId(next.id);
+      try {
+        deleteLeague(id);
+        setLeagueError(null);
+        if (selectedLeagueId === id) {
+          const next = leagues.find(l => l.id !== id);
+          if (next) setSelectedLeagueId(next.id);
+        }
+      } catch (err: any) {
+        setLeagueError(err?.message || (isMyanmar ? 'လိဂ် ဖျက်သိမ်း၍ မရပါ' : 'Failed to delete league'));
       }
     }
   };
@@ -135,13 +141,23 @@ export const ManageLeaguesModal: React.FC<ManageLeaguesModalProps> = ({
   const handleDeleteTeam = (team: string) => {
     if (!currentLeague) return;
     if (window.confirm(isMyanmar ? `"${team}" အသင်းကို ဖျက်ရန် သေချာပါသလား?` : `Remove team "${team}"?`)) {
-      deleteTeamFromLeague(currentLeague.id, team);
+      try {
+        deleteTeamFromLeague(currentLeague.id, team);
+        setLeagueError(null);
+      } catch (err: any) {
+        setLeagueError(err?.message || (isMyanmar ? 'အသင်း ဖျက်သိမ်း၍ မရပါ' : 'Failed to delete team'));
+      }
     }
   };
 
   const handleResetDefaults = () => {
     if (window.confirm(isMyanmar ? 'မူလလိဂ်များနှင့် အသင်းများကို ပြန်လည်သတ်မှတ်မည် သေချာပါသလား? လက်ရှိပြင်ထားသည်များ ပျက်သွားပါမည်။' : 'Reset all leagues and teams to default presets?')) {
-      resetLeaguesToDefault();
+      try {
+        resetLeaguesToDefault();
+        setLeagueError(null);
+      } catch (err: any) {
+        setLeagueError(err?.message || (isMyanmar ? 'မူလလိဂ်များ ပြန်ထား၍ မရပါ' : 'Failed to reset leagues'));
+      }
     }
   };
 
@@ -179,6 +195,23 @@ export const ManageLeaguesModal: React.FC<ManageLeaguesModalProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {leagueError && (
+          <div className="mx-6 mt-3 p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-800 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{leagueError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLeagueError(null)}
+              className="p-1 text-rose-500 hover:text-rose-800 cursor-pointer"
+              aria-label="Close error"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Modal Body: Two-column master-detail layout */}
         <div className="grid grid-cols-1 md:grid-cols-12 flex-1 overflow-hidden min-h-[420px]">

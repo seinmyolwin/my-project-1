@@ -168,8 +168,9 @@ export function markDuplicate2DVouchers(vouchers: TwoDVoucher[]): DedupeResult<T
   for (const v of vouchers) {
     if (!v) continue;
 
-    // Already tombstoned records remain as tombstoned
+    // Already tombstoned records remain as tombstoned, but record their ID so duplicate copies with same ID are caught
     if (v.deletedAt) {
+      if (v.id) seenIds.add(`id::${v.id}`);
       updated.push(v);
       continue;
     }
@@ -230,6 +231,7 @@ export function markDuplicate3DVouchers(vouchers: Voucher[]): DedupeResult<Vouch
     if (!v) continue;
 
     if (v.deletedAt) {
+      if (v.id) seenIds.add(`id::${v.id}`);
       updated.push(v);
       continue;
     }
@@ -290,6 +292,7 @@ export function markDuplicateFootballSlips(slips: FootballSlip[]): DedupeResult<
     if (!s) continue;
 
     if (s.deletedAt) {
+      if (s.id) seenIds.add(`id::${s.id}`);
       updated.push(s);
       continue;
     }
@@ -330,27 +333,36 @@ export function cleanDuplicateFootballSlips(slips: FootballSlip[]): DedupeResult
   return markDuplicateFootballSlips(slips);
 }
 
+const recordTs = (r: any): number =>
+  Date.parse(r?.updatedAt || r?.deletedAt || r?.createdAt || '') || 0;
+
 /**
  * Merges incoming 2D vouchers into existing vouchers without inserting duplicates.
- * Preserves existing vouchers intact without running auto-clean.
+ * Preserves existing vouchers intact without running auto-clean, prevents duplicate IDs across tombstones,
+ * and propagates incoming tombstones when not older than existing record.
  */
 export function merge2DVouchersNoDuplicates(
   existingVouchers: TwoDVoucher[],
   incomingVouchers: TwoDVoucher[]
 ): { merged: TwoDVoucher[]; addedCount: number; duplicateCount: number } {
-  const baseCleaned = existingVouchers || [];
+  const baseCleaned = [...(existingVouchers || [])];
 
   const seenIds = new Set<string>();
+  const existingIdxById = new Map<string, number>();
   const seenVoucherNos = new Set<string>();
   const seenContents = new Set<string>();
 
-  for (const v of baseCleaned) {
-    if (!v || v.deletedAt) continue;
+  baseCleaned.forEach((v, idx) => {
+    if (!v) return;
     const { idKey, voucherNoKey, contentKey } = get2DVoucherSignatures(v);
-    if (idKey) seenIds.add(idKey);
+    if (idKey) {
+      seenIds.add(idKey);
+      if (!existingIdxById.has(idKey)) existingIdxById.set(idKey, idx);
+    }
+    if (v.deletedAt) return;
     if (voucherNoKey) seenVoucherNos.add(voucherNoKey);
     if (contentKey) seenContents.add(contentKey);
-  }
+  });
 
   const toAdd: TwoDVoucher[] = [];
   let duplicateCount = 0;
@@ -359,12 +371,25 @@ export function merge2DVouchersNoDuplicates(
     if (!v) continue;
     const { idKey, voucherNoKey, contentKey } = get2DVoucherSignatures(v);
 
-    let isDuplicate = false;
     if (idKey && seenIds.has(idKey)) {
+      const existingIdx = existingIdxById.get(idKey);
+      if (existingIdx !== undefined && v.deletedAt && !baseCleaned[existingIdx].deletedAt && recordTs(v) >= recordTs(baseCleaned[existingIdx])) {
+        baseCleaned[existingIdx] = {
+          ...baseCleaned[existingIdx],
+          deletedAt: v.deletedAt,
+          deletedReason: v.deletedReason,
+          deletedBy: v.deletedBy,
+          updatedAt: v.updatedAt || baseCleaned[existingIdx].updatedAt
+        };
+      }
+      duplicateCount++;
+      continue;
+    }
+
+    let isDuplicate = false;
+    if (!v.deletedAt && voucherNoKey && seenVoucherNos.has(voucherNoKey)) {
       isDuplicate = true;
-    } else if (voucherNoKey && seenVoucherNos.has(voucherNoKey)) {
-      isDuplicate = true;
-    } else if (contentKey && seenContents.has(contentKey)) {
+    } else if (!v.deletedAt && contentKey && seenContents.has(contentKey)) {
       isDuplicate = true;
     }
 
@@ -372,8 +397,10 @@ export function merge2DVouchersNoDuplicates(
       duplicateCount++;
     } else {
       if (idKey) seenIds.add(idKey);
-      if (voucherNoKey) seenVoucherNos.add(voucherNoKey);
-      if (contentKey) seenContents.add(contentKey);
+      if (!v.deletedAt) {
+        if (voucherNoKey) seenVoucherNos.add(voucherNoKey);
+        if (contentKey) seenContents.add(contentKey);
+      }
       toAdd.push(v);
     }
   }
@@ -387,25 +414,31 @@ export function merge2DVouchersNoDuplicates(
 
 /**
  * Merges incoming 3D vouchers into existing vouchers without inserting duplicates.
- * Preserves existing vouchers intact without running auto-clean.
+ * Preserves existing vouchers intact without running auto-clean, prevents duplicate IDs across tombstones,
+ * and propagates incoming tombstones when not older than existing record.
  */
 export function merge3DVouchersNoDuplicates(
   existingVouchers: Voucher[],
   incomingVouchers: Voucher[]
 ): { merged: Voucher[]; addedCount: number; duplicateCount: number } {
-  const baseCleaned = existingVouchers || [];
+  const baseCleaned = [...(existingVouchers || [])];
 
   const seenIds = new Set<string>();
+  const existingIdxById = new Map<string, number>();
   const seenVoucherNos = new Set<string>();
   const seenContents = new Set<string>();
 
-  for (const v of baseCleaned) {
-    if (!v || v.deletedAt) continue;
+  baseCleaned.forEach((v, idx) => {
+    if (!v) return;
     const { idKey, voucherNoKey, contentKey } = get3DVoucherSignatures(v);
-    if (idKey) seenIds.add(idKey);
+    if (idKey) {
+      seenIds.add(idKey);
+      if (!existingIdxById.has(idKey)) existingIdxById.set(idKey, idx);
+    }
+    if (v.deletedAt) return;
     if (voucherNoKey) seenVoucherNos.add(voucherNoKey);
     if (contentKey) seenContents.add(contentKey);
-  }
+  });
 
   const toAdd: Voucher[] = [];
   let duplicateCount = 0;
@@ -414,12 +447,25 @@ export function merge3DVouchersNoDuplicates(
     if (!v) continue;
     const { idKey, voucherNoKey, contentKey } = get3DVoucherSignatures(v);
 
-    let isDuplicate = false;
     if (idKey && seenIds.has(idKey)) {
+      const existingIdx = existingIdxById.get(idKey);
+      if (existingIdx !== undefined && v.deletedAt && !baseCleaned[existingIdx].deletedAt && recordTs(v) >= recordTs(baseCleaned[existingIdx])) {
+        baseCleaned[existingIdx] = {
+          ...baseCleaned[existingIdx],
+          deletedAt: v.deletedAt,
+          deletedReason: v.deletedReason,
+          deletedBy: v.deletedBy,
+          updatedAt: v.updatedAt || baseCleaned[existingIdx].updatedAt
+        };
+      }
+      duplicateCount++;
+      continue;
+    }
+
+    let isDuplicate = false;
+    if (!v.deletedAt && voucherNoKey && seenVoucherNos.has(voucherNoKey)) {
       isDuplicate = true;
-    } else if (voucherNoKey && seenVoucherNos.has(voucherNoKey)) {
-      isDuplicate = true;
-    } else if (contentKey && seenContents.has(contentKey)) {
+    } else if (!v.deletedAt && contentKey && seenContents.has(contentKey)) {
       isDuplicate = true;
     }
 
@@ -427,8 +473,10 @@ export function merge3DVouchersNoDuplicates(
       duplicateCount++;
     } else {
       if (idKey) seenIds.add(idKey);
-      if (voucherNoKey) seenVoucherNos.add(voucherNoKey);
-      if (contentKey) seenContents.add(contentKey);
+      if (!v.deletedAt) {
+        if (voucherNoKey) seenVoucherNos.add(voucherNoKey);
+        if (contentKey) seenContents.add(contentKey);
+      }
       toAdd.push(v);
     }
   }
@@ -442,25 +490,31 @@ export function merge3DVouchersNoDuplicates(
 
 /**
  * Merges incoming Football slips into existing slips without inserting duplicates.
- * Preserves existing slips intact without running auto-clean.
+ * Preserves existing slips intact without running auto-clean, prevents duplicate IDs across tombstones,
+ * and propagates incoming tombstones when not older than existing record.
  */
 export function mergeFootballSlipsNoDuplicates(
   existingSlips: FootballSlip[],
   incomingSlips: FootballSlip[]
 ): { merged: FootballSlip[]; addedCount: number; duplicateCount: number } {
-  const baseCleaned = existingSlips || [];
+  const baseCleaned = [...(existingSlips || [])];
 
   const seenIds = new Set<string>();
+  const existingIdxById = new Map<string, number>();
   const seenVoucherNos = new Set<string>();
   const seenContents = new Set<string>();
 
-  for (const s of baseCleaned) {
-    if (!s || s.deletedAt) continue;
+  baseCleaned.forEach((s, idx) => {
+    if (!s) return;
     const { idKey, voucherNoKey, contentKey } = getFootballSlipSignatures(s);
-    if (idKey) seenIds.add(idKey);
+    if (idKey) {
+      seenIds.add(idKey);
+      if (!existingIdxById.has(idKey)) existingIdxById.set(idKey, idx);
+    }
+    if (s.deletedAt) return;
     if (voucherNoKey) seenVoucherNos.add(voucherNoKey);
     if (contentKey) seenContents.add(contentKey);
-  }
+  });
 
   const toAdd: FootballSlip[] = [];
   let duplicateCount = 0;
@@ -469,12 +523,24 @@ export function mergeFootballSlipsNoDuplicates(
     if (!s) continue;
     const { idKey, voucherNoKey, contentKey } = getFootballSlipSignatures(s);
 
-    let isDuplicate = false;
     if (idKey && seenIds.has(idKey)) {
+      const existingIdx = existingIdxById.get(idKey);
+      if (existingIdx !== undefined && s.deletedAt && !baseCleaned[existingIdx].deletedAt && recordTs(s) >= recordTs(baseCleaned[existingIdx])) {
+        baseCleaned[existingIdx] = {
+          ...baseCleaned[existingIdx],
+          deletedAt: s.deletedAt,
+          deletedReason: s.deletedReason,
+          deletedBy: s.deletedBy
+        };
+      }
+      duplicateCount++;
+      continue;
+    }
+
+    let isDuplicate = false;
+    if (!s.deletedAt && voucherNoKey && seenVoucherNos.has(voucherNoKey)) {
       isDuplicate = true;
-    } else if (voucherNoKey && seenVoucherNos.has(voucherNoKey)) {
-      isDuplicate = true;
-    } else if (contentKey && seenContents.has(contentKey)) {
+    } else if (!s.deletedAt && contentKey && seenContents.has(contentKey)) {
       isDuplicate = true;
     }
 
@@ -482,8 +548,10 @@ export function mergeFootballSlipsNoDuplicates(
       duplicateCount++;
     } else {
       if (idKey) seenIds.add(idKey);
-      if (voucherNoKey) seenVoucherNos.add(voucherNoKey);
-      if (contentKey) seenContents.add(contentKey);
+      if (!s.deletedAt) {
+        if (voucherNoKey) seenVoucherNos.add(voucherNoKey);
+        if (contentKey) seenContents.add(contentKey);
+      }
       toAdd.push(s);
     }
   }

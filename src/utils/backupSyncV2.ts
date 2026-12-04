@@ -8,35 +8,79 @@ import { computeSha256Digest } from './tombstoneUtils';
 import { createRestorePoint } from './restorePoints';
 import { getDeviceShortCode } from './deviceId';
 
+import { isKeyIntentionallyEmpty, saveRawBatchTransactional } from './storage';
+
 export const EXPORT_SEQUENCE_KEY = 'export_sequence_v1';
 export const lastImportedKey = (shortCode: string) => `last_imported_sequence_${shortCode}`;
 
-/** Every key that carries business data. Telegram config and security keys are intentionally excluded. */
+const INTENTIONAL_EMPTY_META_KEY = 'shwe_storage_intentional_empty_v1';
+const DELETED_2D_ROUNDS_KEY = '2d_ledger_deleted_rounds_v1';
+const MASTER_AGENTS_KEY = 'shwe_master_agents_list';
+
+/** Every key that carries business, audit, counter, or empty-marker state. Telegram config and security keys are excluded. */
 export const V2_ENTITY_KEYS: string[] = [
   '3d_ledger_rounds_v1', '3d_ledger_vouchers_v1', '3d_ledger_limits_v1', '3d_ledger_blocked_v1',
   '3d_ledger_forward_slips_v1', '3d_ledger_settings_v1', '3d_ledger_active_round_id_v1',
   '2d_ledger_rounds_v1', '2d_ledger_vouchers_v1', '2d_ledger_limits_v1', '2d_ledger_blocked_v1',
   '2d_ledger_forward_slips_v1', '2d_ledger_settings_v1', '2d_ledger_active_round_id_v1',
-  '2d_ledger_deleted_rounds_v1',
+  DELETED_2D_ROUNDS_KEY,
   'football_ledger_matches_v1', 'football_ledger_slips_v1', 'football_ledger_forward_slips_v1',
   'football_ledger_settings_v1', 'football_ledger_active_date_v1', 'football_ledger_leagues_v1',
   'period_closings_v1',
-  'shwe_master_agents_list', 'shwe_customer_commissions_v1',
+  'shwe_period_reopen_audit_log',
+  'master_bookie_dealer_mode_v1',
+  'voucher_counter_v1', 'voucher_counter_2d_v1', 'voucher_counter_fb_v1',
+  'forward_counter_v1', 'forward_counter_2d_v1', 'forward_counter_fb_v1',
+  MASTER_AGENTS_KEY, 'shwe_customer_commissions_v1',
   'shwe_customer_commission_rates', 'shwe_customer_commission_rates_v2', 'shwe_round_customer_commissions_v1',
   'shwe_upline_commission_rates', 'shwe_upline_commission_rates_v2', 'shwe_round_upline_commissions_v1',
   'shwe_mingalar_copied_raw_texts', 'bookie_custom_command_rules_v2',
   'id_migration_map_v1',
+  INTENTIONAL_EMPTY_META_KEY,
 ];
 
 /** Arrays whose records carry `id` and optional `updatedAt`/`deletedAt`. */
 const RECORD_ARRAY_KEYS = new Set<string>([
   '3d_ledger_rounds_v1', '3d_ledger_vouchers_v1', '3d_ledger_forward_slips_v1',
-  '2d_ledger_rounds_v1', '2d_ledger_vouchers_v1', '2d_ledger_forward_slips_v1', '2d_ledger_deleted_rounds_v1',
+  '2d_ledger_rounds_v1', '2d_ledger_vouchers_v1', '2d_ledger_forward_slips_v1',
   'football_ledger_matches_v1', 'football_ledger_slips_v1', 'football_ledger_forward_slips_v1',
-  'football_ledger_leagues_v1', 'period_closings_v1', 'shwe_mingalar_copied_raw_texts',
+  'football_ledger_leagues_v1', 'period_closings_v1', 'shwe_period_reopen_audit_log',
+  'shwe_mingalar_copied_raw_texts',
 ]);
 
-const LEDGER_KEYS = V2_ENTITY_KEYS.filter(k => !k.startsWith('shwe_') && !k.startsWith('bookie_') && k !== 'id_migration_map_v1');
+/** String arrays without object `id`s (merged by unique string set union). */
+const STRING_ARRAY_KEYS = new Set<string>([DELETED_2D_ROUNDS_KEY]);
+
+const COUNTER_KEYS = new Set<string>([
+  'voucher_counter_v1', 'voucher_counter_2d_v1', 'voucher_counter_fb_v1',
+  'forward_counter_v1', 'forward_counter_2d_v1', 'forward_counter_fb_v1',
+]);
+
+const FLAT_RATE_MAP_KEYS = new Set<string>([
+  'shwe_customer_commissions_v1', 'shwe_customer_commission_rates', 'shwe_upline_commission_rates',
+]);
+
+const SCOPED_RATE_MAP_KEYS = new Set<string>([
+  'shwe_customer_commission_rates_v2', 'shwe_upline_commission_rates_v2',
+]);
+
+const ROUND_RATE_MAP_KEYS = new Set<string>([
+  'shwe_round_customer_commissions_v1', 'shwe_round_upline_commissions_v1',
+]);
+
+const NON_LEDGER_CHECK_KEYS = new Set<string>([
+  'shwe_period_reopen_audit_log',
+  'master_bookie_dealer_mode_v1',
+  'voucher_counter_v1', 'voucher_counter_2d_v1', 'voucher_counter_fb_v1',
+  'forward_counter_v1', 'forward_counter_2d_v1', 'forward_counter_fb_v1',
+  'bookie_custom_command_rules_v2',
+  'id_migration_map_v1',
+  INTENTIONAL_EMPTY_META_KEY,
+]);
+
+const LEDGER_KEYS = V2_ENTITY_KEYS.filter(
+  k => !k.startsWith('shwe_') && !NON_LEDGER_CHECK_KEYS.has(k)
+);
 
 /** Remove customer phone numbers and bot tokens from a stored raw value. */
 export function scrubRaw(raw: string): string {
@@ -61,10 +105,29 @@ const readRaw = (k: string): string | null => {
   try { return localStorage.getItem(k); } catch { return null; }
 };
 
+/** Reads primary key with `_backup` fallback while respecting `shwe_storage_intentional_empty_v1`. */
+const readWithBackupFallback = (k: string): string | null => {
+  const primary = readRaw(k);
+  if (primary !== null) {
+    if (primary.trim() === '[]' && !isKeyIntentionallyEmpty(k)) {
+      const backup = readRaw(`${k}_backup`);
+      if (backup) {
+        try {
+          const parsedBackup = JSON.parse(backup);
+          if (Array.isArray(parsedBackup) && parsedBackup.length > 0) return backup;
+        } catch { /* ignore */ }
+      }
+    }
+    return primary;
+  }
+  if (isKeyIntentionallyEmpty(k)) return null;
+  return readRaw(`${k}_backup`);
+};
+
 export function buildEntities(): Record<string, string> {
   const entities: Record<string, string> = {};
   for (const k of V2_ENTITY_KEYS) {
-    const raw = readRaw(k);
+    const raw = readWithBackupFallback(k);
     if (raw !== null) entities[k] = scrubRaw(raw);
   }
   return entities;
@@ -133,6 +196,91 @@ const parseArr = (raw: string | null | undefined): Rec[] => {
   if (!raw) return [];
   try { const v = JSON.parse(raw); return Array.isArray(v) ? v : []; } catch { return []; }
 };
+
+const parseStringArr = (raw: string | null | undefined): string[] => {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0) : [];
+  } catch {
+    return [];
+  }
+};
+
+const parseObjectSafe = (raw: string | null | undefined): Record<string, any> => {
+  if (!raw) return {};
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+};
+
+const mergeStringSet = (local: string[], incoming: string[]) => {
+  const seen = new Set(local);
+  let added = 0;
+  let same = 0;
+  for (const s of incoming) {
+    if (seen.has(s)) same++;
+    else { seen.add(s); added++; }
+  }
+  return { merged: Array.from(seen), added, same };
+};
+
+const mergeMasterAgents = (localRaw: string | null, incomingRaw: string) => {
+  const local = parseArr(localRaw) as any[];
+  const incoming = parseArr(incomingRaw) as any[];
+  const byName = new Map<string, any>();
+  const keyOf = (a: any) => String(a?.name || '').trim().toLowerCase() || String(a?.id || '');
+
+  for (const a of local) {
+    if (!a) continue;
+    const k = keyOf(a);
+    if (k) byName.set(k, a);
+  }
+  for (const b of incoming) {
+    if (!b) continue;
+    const k = keyOf(b);
+    if (!k) continue;
+    const l = byName.get(k);
+    if (!l) {
+      byName.set(k, b);
+    } else {
+      const mergedRates = {
+        ...(b.commissionRatesByMode && typeof b.commissionRatesByMode === 'object' ? b.commissionRatesByMode : {}),
+        ...(l.commissionRatesByMode && typeof l.commissionRatesByMode === 'object' ? l.commissionRatesByMode : {}),
+      };
+      byName.set(k, {
+        ...b,
+        ...l,
+        ...(Object.keys(mergedRates).length > 0 ? { commissionRatesByMode: mergedRates } : {}),
+      });
+    }
+  }
+  return JSON.stringify(Array.from(byName.values()));
+};
+
+const mergeFlatMap = (localRaw: string | null, incomingRaw: string) => {
+  const local = parseObjectSafe(localRaw);
+  const incoming = parseObjectSafe(incomingRaw);
+  return JSON.stringify({ ...incoming, ...local });
+};
+
+const mergeNestedMap = (localRaw: string | null, incomingRaw: string) => {
+  const local = parseObjectSafe(localRaw);
+  const incoming = parseObjectSafe(incomingRaw);
+  const merged: Record<string, any> = { ...incoming };
+  for (const k of Object.keys(local)) {
+    if (local[k] && typeof local[k] === 'object' && !Array.isArray(local[k]) && merged[k] && typeof merged[k] === 'object') {
+      merged[k] = { ...merged[k], ...local[k] };
+    } else {
+      merged[k] = local[k];
+    }
+  }
+  return JSON.stringify(merged);
+};
+
 const ts = (r: Rec) => Date.parse(r.updatedAt || '') || 0;
 const isClosedRecord = (r: Rec) => r.status === 'settled' || r.status === 'closed';
 
@@ -164,14 +312,18 @@ export interface RestorePreview { added: number; same: number; updated: number; 
 export function previewRestore(entities: Record<string, string>): RestorePreview {
   const p: RestorePreview = { added: 0, same: 0, updated: 0, protectedCount: 0, tombstones: 0, ledgerNotEmpty: false };
   for (const k of LEDGER_KEYS) {
-    const local = readRaw(k);
+    const local = readWithBackupFallback(k);
     if (local && local !== '[]' && local !== '{}' && local !== 'null') p.ledgerNotEmpty = true;
   }
   for (const k of Object.keys(entities)) {
-    if (!RECORD_ARRAY_KEYS.has(k)) continue;
-    const { stats } = mergeRecords(parseArr(readRaw(k)), parseArr(entities[k]));
-    p.added += stats.added; p.same += stats.same; p.updated += stats.updated;
-    p.protectedCount += stats.protected; p.tombstones += stats.tombstoned;
+    if (RECORD_ARRAY_KEYS.has(k)) {
+      const { stats } = mergeRecords(parseArr(readWithBackupFallback(k)), parseArr(entities[k]));
+      p.added += stats.added; p.same += stats.same; p.updated += stats.updated;
+      p.protectedCount += stats.protected; p.tombstones += stats.tombstoned;
+    } else if (STRING_ARRAY_KEYS.has(k)) {
+      const { added, same } = mergeStringSet(parseStringArr(readWithBackupFallback(k)), parseStringArr(entities[k]));
+      p.added += added; p.same += same;
+    }
   }
   return p;
 }
@@ -181,22 +333,74 @@ export type RestoreMode = 'fresh' | 'merge' | 'replace';
 import { summarizeKeysMap, type SnapshotDataSummary } from './restorePoints';
 
 export function applyRestore(entities: Record<string, string>, mode: RestoreMode): number {
-  let written = 0;
+  const rawUpdates: Record<string, string> = {};
+
   for (const k of Object.keys(entities)) {
-    let valToWrite: string | null = null;
-    if (RECORD_ARRAY_KEYS.has(k) && mode === 'merge') {
-      const { merged } = mergeRecords(parseArr(readRaw(k)), parseArr(entities[k]));
-      valToWrite = JSON.stringify(merged);
-    } else if (mode === 'merge' && readRaw(k) !== null) {
-      continue; // settings/limits/blocked/active ids: keep local values in merge mode
+    const incomingVal = entities[k];
+    if (typeof incomingVal !== 'string') continue;
+
+    if (mode !== 'merge') {
+      rawUpdates[k] = incomingVal;
+      continue;
+    }
+
+    const localRaw = readWithBackupFallback(k);
+    if (RECORD_ARRAY_KEYS.has(k)) {
+      const { merged } = mergeRecords(parseArr(localRaw), parseArr(incomingVal));
+      rawUpdates[k] = JSON.stringify(merged);
+    } else if (STRING_ARRAY_KEYS.has(k)) {
+      const { merged } = mergeStringSet(parseStringArr(localRaw), parseStringArr(incomingVal));
+      rawUpdates[k] = JSON.stringify(merged);
+    } else if (COUNTER_KEYS.has(k)) {
+      const localNum = Number(localRaw || '0') || 0;
+      const incomingNum = Number(incomingVal || '0') || 0;
+      rawUpdates[k] = String(Math.max(localNum, incomingNum));
+    } else if (k === MASTER_AGENTS_KEY) {
+      rawUpdates[k] = localRaw !== null ? mergeMasterAgents(localRaw, incomingVal) : incomingVal;
+    } else if (FLAT_RATE_MAP_KEYS.has(k)) {
+      rawUpdates[k] = localRaw !== null ? mergeFlatMap(localRaw, incomingVal) : incomingVal;
+    } else if (SCOPED_RATE_MAP_KEYS.has(k) || ROUND_RATE_MAP_KEYS.has(k)) {
+      rawUpdates[k] = localRaw !== null ? mergeNestedMap(localRaw, incomingVal) : incomingVal;
+    } else if (k === INTENTIONAL_EMPTY_META_KEY) {
+      // Handled after all merged arrays are computed
+      continue;
+    } else if (localRaw !== null) {
+      continue; // settings/limits/blocked/active ids/rules: keep local values in merge mode
     } else {
-      valToWrite = entities[k];
+      rawUpdates[k] = incomingVal;
     }
-    if (valToWrite !== null) {
-      localStorage.setItem(k, valToWrite);
-      localStorage.setItem(`${k}_backup`, valToWrite);
-      written++;
+  }
+
+  // Reconcile shwe_storage_intentional_empty_v1 cleanly in merge mode
+  if (mode === 'merge' && INTENTIONAL_EMPTY_META_KEY in entities) {
+    const localMeta = parseObjectSafe(readRaw(INTENTIONAL_EMPTY_META_KEY));
+    const incomingMeta = parseObjectSafe(entities[INTENTIONAL_EMPTY_META_KEY]);
+    const combinedMeta: Record<string, any> = { ...incomingMeta, ...localMeta };
+    for (const targetKey of Object.keys(combinedMeta)) {
+      const effectiveRaw = rawUpdates[targetKey] ?? readRaw(targetKey);
+      if (effectiveRaw !== null) {
+        try {
+          const parsed = JSON.parse(effectiveRaw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            delete combinedMeta[targetKey];
+          }
+        } catch {
+          // leave non-JSON untouched
+        }
+      }
     }
+    rawUpdates[INTENTIONAL_EMPTY_META_KEY] = JSON.stringify(combinedMeta);
+  }
+
+  const keysToRemove =
+    mode === 'replace'
+      ? V2_ENTITY_KEYS.filter((k) => !(k in entities))
+      : [];
+
+  const written = Object.keys(rawUpdates).length;
+  const ok = saveRawBatchTransactional(rawUpdates, { keysToRemove });
+  if (!ok) {
+    throw new Error('Backup V2 ဒေတာများကို Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ (Storage ပြည့်နေနိုင်သည်)');
   }
   return written;
 }
@@ -237,17 +441,29 @@ export async function executeRestoreV2(
   json: string,
   mode: RestoreMode
 ): Promise<{ success: boolean; message: string }> {
-  const { manifest, entities } = parseV2Plaintext(json);
-  const hashNow = await computeSha256Digest(JSON.stringify(entities));
-  if (manifest.totalsHash && hashNow !== manifest.totalsHash) {
-    return { success: false, message: 'Backup ဒေတာ hash မကိုက်ညီပါ (ဖိုင် ပြင်ထားနိုင်သည်)' };
+  try {
+    const { manifest, entities } = parseV2Plaintext(json);
+    const hashNow = await computeSha256Digest(JSON.stringify(entities));
+    if (manifest.totalsHash && hashNow !== manifest.totalsHash) {
+      return { success: false, message: 'Backup ဒေတာ hash မကိုက်ညီပါ (ဖိုင် ပြင်ထားနိုင်သည်)' };
+    }
+    const shortCode = String(manifest.deviceShortCode || 'UNKNOWN');
+    const last = Number(readRaw(lastImportedKey(shortCode)) || '0');
+    try {
+      await createRestorePoint('before-import', { source: 'backup-v2', mode });
+    } catch (rpErr) {
+      console.warn('[BackupV2] Could not create before-import restore point:', rpErr);
+    }
+    const written = applyRestore(entities, mode);
+    try {
+      localStorage.setItem(lastImportedKey(shortCode), String(Math.max(last, Number(manifest.exportSequence) || 0)));
+    } catch {
+      // sequence tracking non-fatal if main entity restore already succeeded
+    }
+    return { success: true, message: `Backup v2 (${mode}) ပြန်သွင်းပြီးပါပြီ — ${written} ခု` };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Backup v2 ပြန်သွင်းရာတွင် အမှားဖြစ်ပေါ်နေပါသည်' };
   }
-  const shortCode = String(manifest.deviceShortCode || 'UNKNOWN');
-  const last = Number(readRaw(lastImportedKey(shortCode)) || '0');
-  await createRestorePoint('before-import', { source: 'backup-v2', mode });
-  const written = applyRestore(entities, mode);
-  localStorage.setItem(lastImportedKey(shortCode), String(Math.max(last, Number(manifest.exportSequence) || 0)));
-  return { success: true, message: `Backup v2 (${mode}) ပြန်သွင်းပြီးပါပြီ — ${written} ခု` };
 }
 
 /** Full restore flow with owner confirmations. Returns a human message. */

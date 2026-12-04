@@ -43,6 +43,8 @@ export interface Voucher {
   lowerCommissionRate?: number;
   payoutMultiplier?: number;
   snapshotSource?: 'created' | 'migrated';
+  updatedAt?: string;
+  sourceRawClipId?: string;
   deletedAt?: string | null;
   deletedReason?: string;
   deletedBy?: string;
@@ -261,6 +263,8 @@ export interface TwoDVoucher {
   lowerCommissionRate?: number;
   payoutMultiplier?: number;
   snapshotSource?: 'created' | 'migrated';
+  updatedAt?: string;
+  sourceRawClipId?: string;
   deletedAt?: string | null;
   deletedReason?: string;
   deletedBy?: string;
@@ -565,6 +569,7 @@ export interface PeriodClosing {
     totalPayable?: number;
   };
   contentHash: string;
+  contentHashVersion?: number;
   reportSnapshot?: PeriodCloseReportSnapshot;
 }
 

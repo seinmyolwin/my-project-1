@@ -992,12 +992,54 @@ if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.p
   navigator.storage.persist().catch(() => {});
 }
 
+const INTENTIONAL_EMPTY_META_KEY = 'shwe_storage_intentional_empty_v1';
+
+function readIntentionalEmptyMeta(): Record<string, string> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function isKeyIntentionallyEmpty(key: string): boolean {
+  if (!key || key.endsWith('_backup') || key === INTENTIONAL_EMPTY_META_KEY) return false;
+  const meta = readIntentionalEmptyMeta();
+  return Boolean(meta[key]);
+}
+
+function buildNextIntentionalEmptyMetaString(entries: Array<[string, unknown]>): string | null {
+  const meta = readIntentionalEmptyMeta();
+  let changed = false;
+
+  for (const [key, value] of entries) {
+    if (!key || key.endsWith('_backup') || key === INTENTIONAL_EMPTY_META_KEY) continue;
+    const isEmptyArray = Array.isArray(value) && value.length === 0;
+    if (isEmptyArray) {
+      meta[key] = new Date().toISOString();
+      changed = true;
+    } else if (key in meta) {
+      delete meta[key];
+      changed = true;
+    }
+  }
+
+  return changed ? JSON.stringify(meta) : null;
+}
+
 export function loadStoredData<T>(key: string, defaultValue: T): T {
   try {
     const raw = localStorage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(defaultValue) && Array.isArray(parsed) && parsed.length === 0) {
+        if (isKeyIntentionallyEmpty(key)) {
+          return parsed as unknown as T;
+        }
         const backupRaw = localStorage.getItem(`${key}_backup`);
         if (backupRaw) {
           try {
@@ -1012,6 +1054,9 @@ export function loadStoredData<T>(key: string, defaultValue: T): T {
         }
       }
       return parsed;
+    }
+    if (isKeyIntentionallyEmpty(key)) {
+      return defaultValue;
     }
     // Secondary fallback to safety backup copy if primary was null
     const backupRaw = localStorage.getItem(`${key}_backup`);
@@ -1034,13 +1079,22 @@ export function loadStoredData<T>(key: string, defaultValue: T): T {
 }
 
 export function saveStoredData<T>(key: string, data: T): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  const writeBackup = !key.endsWith('_backup') && key !== INTENTIONAL_EMPTY_META_KEY;
   const previousPrimary = localStorage.getItem(key);
-  const previousBackup = localStorage.getItem(`${key}_backup`);
+  const previousBackup = writeBackup ? localStorage.getItem(`${key}_backup`) : null;
+  const previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
 
   try {
     const str = JSON.stringify(data);
     localStorage.setItem(key, str);
-    localStorage.setItem(`${key}_backup`, str);
+    if (writeBackup) {
+      localStorage.setItem(`${key}_backup`, str);
+    }
+    const nextMetaStr = buildNextIntentionalEmptyMetaString([[key, data]]);
+    if (nextMetaStr !== null) {
+      localStorage.setItem(INTENTIONAL_EMPTY_META_KEY, nextMetaStr);
+    }
     return true;
   } catch (err) {
     console.error(`Failed to save ${key} to storage. Rolling back to previous state:`, err);
@@ -1050,13 +1104,28 @@ export function saveStoredData<T>(key: string, data: T): boolean {
       } else {
         localStorage.removeItem(key);
       }
-      if (previousBackup !== null) {
-        localStorage.setItem(`${key}_backup`, previousBackup);
-      } else {
-        localStorage.removeItem(`${key}_backup`);
-      }
     } catch (rollbackErr) {
-      console.error(`Rollback failed for ${key}:`, rollbackErr);
+      console.error(`Primary rollback failed for ${key}:`, rollbackErr);
+    }
+    if (writeBackup) {
+      try {
+        if (previousBackup !== null) {
+          localStorage.setItem(`${key}_backup`, previousBackup);
+        } else {
+          localStorage.removeItem(`${key}_backup`);
+        }
+      } catch (rollbackErr) {
+        console.error(`Backup rollback failed for ${key}:`, rollbackErr);
+      }
+    }
+    try {
+      if (previousMetaRaw !== null) {
+        localStorage.setItem(INTENTIONAL_EMPTY_META_KEY, previousMetaRaw);
+      } else {
+        localStorage.removeItem(INTENTIONAL_EMPTY_META_KEY);
+      }
+    } catch {
+      // ignore meta rollback error
     }
     return false;
   }
@@ -1064,42 +1133,69 @@ export function saveStoredData<T>(key: string, data: T): boolean {
 
 /**
  * Atomically saves multiple key-value pairs to localStorage.
- * If any single key write fails (e.g. storage limit, browser error),
- * ALL keys are immediately rolled back to their exact previous state (ACID transaction).
+ * If any single key write (primary, _backup, or metadata) fails,
+ * ALL attempted keys are immediately rolled back to their exact previous state.
  */
 export function saveBatchTransactional(updates: Record<string, any>): boolean {
-  const snapshots: Record<string, { primary: string | null; backup: string | null }> = {};
+  if (typeof localStorage === 'undefined') return false;
+  const entries = Object.entries(updates);
+  if (entries.length === 0) return true;
 
-  // 1. Take snapshot of all target keys
-  for (const key of Object.keys(updates)) {
+  const snapshots: Record<string, { primary: string | null; backup: string | null; writeBackup: boolean }> = {};
+
+  // 1. Take snapshot of all target keys + intentional-empty metadata
+  for (const [key] of entries) {
+    const writeBackup = !key.endsWith('_backup') && key !== INTENTIONAL_EMPTY_META_KEY;
     snapshots[key] = {
       primary: localStorage.getItem(key),
-      backup: localStorage.getItem(`${key}_backup`)
+      backup: writeBackup ? localStorage.getItem(`${key}_backup`) : null,
+      writeBackup
     };
   }
+  const previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
 
-  // 2. Attempt atomic updates
-  const writtenKeys: string[] = [];
+  // 2. Attempt atomic updates; record key BEFORE writing so partial primary+failed-backup is always rolled back
+  const attemptedKeys: string[] = [];
   try {
-    for (const [key, value] of Object.entries(updates)) {
+    for (const [key, value] of entries) {
       const str = JSON.stringify(value);
+      attemptedKeys.push(key);
       localStorage.setItem(key, str);
-      localStorage.setItem(`${key}_backup`, str);
-      writtenKeys.push(key);
+      if (snapshots[key].writeBackup) {
+        localStorage.setItem(`${key}_backup`, str);
+      }
+    }
+    const nextMetaStr = buildNextIntentionalEmptyMetaString(entries);
+    if (nextMetaStr !== null) {
+      localStorage.setItem(INTENTIONAL_EMPTY_META_KEY, nextMetaStr);
     }
     return true;
   } catch (err) {
     console.error('Atomic batch save failed! Reverting all modified storage keys...', err);
-    // 3. Rollback all modified keys to exact previous snapshot
-    for (const key of writtenKeys) {
+    // 3. Rollback every attempted key independently so one error never blocks other rollbacks
+    for (const key of attemptedKeys) {
       const snap = snapshots[key];
-      if (snap) {
+      if (!snap) continue;
+      try {
         if (snap.primary !== null) localStorage.setItem(key, snap.primary);
         else localStorage.removeItem(key);
-
-        if (snap.backup !== null) localStorage.setItem(`${key}_backup`, snap.backup);
-        else localStorage.removeItem(`${key}_backup`);
+      } catch (rollbackErr) {
+        console.error(`Batch primary rollback failed for ${key}:`, rollbackErr);
       }
+      if (snap.writeBackup) {
+        try {
+          if (snap.backup !== null) localStorage.setItem(`${key}_backup`, snap.backup);
+          else localStorage.removeItem(`${key}_backup`);
+        } catch (rollbackErr) {
+          console.error(`Batch backup rollback failed for ${key}:`, rollbackErr);
+        }
+      }
+    }
+    try {
+      if (previousMetaRaw !== null) localStorage.setItem(INTENTIONAL_EMPTY_META_KEY, previousMetaRaw);
+      else localStorage.removeItem(INTENTIONAL_EMPTY_META_KEY);
+    } catch {
+      // ignore meta rollback error
     }
     return false;
   }
@@ -1107,5 +1203,124 @@ export function saveBatchTransactional(updates: Record<string, any>): boolean {
 
 export const saveMultipleAtomic = saveBatchTransactional;
 
+/**
+ * Atomically writes raw pre-serialized storage strings (e.g. during V2 backup restore or snapshot rollback),
+ * optionally removing stale keys, syncing `_backup` mirrors, keeping intentional-empty metadata accurate,
+ * verifying read-back, and rolling back every touched key on any write failure.
+ */
+export function saveRawBatchTransactional(
+  rawUpdates: Record<string, string>,
+  options?: { keysToRemove?: string[]; skipVerify?: boolean }
+): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  const entries = Object.entries(rawUpdates);
+  const keysToRemove = Array.from(new Set(options?.keysToRemove || [])).filter(
+    (k) => k && !(k in rawUpdates) && !k.endsWith('_backup') && k !== INTENTIONAL_EMPTY_META_KEY
+  );
+  if (entries.length === 0 && keysToRemove.length === 0) return true;
+
+  const allTrackedKeys = Array.from(new Set([...entries.map(([k]) => k), ...keysToRemove]));
+  const snapshots: Record<string, { primary: string | null; backup: string | null; writeBackup: boolean }> = {};
+
+  for (const key of allTrackedKeys) {
+    const writeBackup = !key.endsWith('_backup') && key !== INTENTIONAL_EMPTY_META_KEY;
+    snapshots[key] = {
+      primary: localStorage.getItem(key),
+      backup: writeBackup ? localStorage.getItem(`${key}_backup`) : null,
+      writeBackup
+    };
+  }
+  const previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
+
+  const attemptedKeys: string[] = [];
+  try {
+    // Write non-_backup keys first so explicit _backup overrides (if any) take effect cleanly
+    const orderedEntries = [
+      ...entries.filter(([k]) => !k.endsWith('_backup') && k !== INTENTIONAL_EMPTY_META_KEY),
+      ...entries.filter(([k]) => k.endsWith('_backup')),
+      ...entries.filter(([k]) => k === INTENTIONAL_EMPTY_META_KEY)
+    ];
+
+    for (const [key, rawStr] of orderedEntries) {
+      attemptedKeys.push(key);
+      localStorage.setItem(key, rawStr);
+      if (snapshots[key].writeBackup && !(`${key}_backup` in rawUpdates)) {
+        localStorage.setItem(`${key}_backup`, rawStr);
+      }
+    }
+
+    for (const rmKey of keysToRemove) {
+      attemptedKeys.push(rmKey);
+      localStorage.removeItem(rmKey);
+      if (snapshots[rmKey].writeBackup) {
+        localStorage.removeItem(`${rmKey}_backup`);
+      }
+    }
+
+    // Reconcile INTENTIONAL_EMPTY_META_KEY unless caller explicitly restored it as-is
+    if (!(INTENTIONAL_EMPTY_META_KEY in rawUpdates)) {
+      const metaEntries: Array<[string, unknown]> = [];
+      for (const [key, rawStr] of entries) {
+        if (!key || key.endsWith('_backup') || key === INTENTIONAL_EMPTY_META_KEY) continue;
+        try {
+          metaEntries.push([key, JSON.parse(rawStr)]);
+        } catch {
+          metaEntries.push([key, rawStr]);
+        }
+      }
+      for (const rmKey of keysToRemove) {
+        metaEntries.push([rmKey, null]);
+      }
+      const nextMetaStr = buildNextIntentionalEmptyMetaString(metaEntries);
+      if (nextMetaStr !== null) {
+        localStorage.setItem(INTENTIONAL_EMPTY_META_KEY, nextMetaStr);
+      }
+    }
+
+    if (!options?.skipVerify) {
+      for (const [key, rawStr] of orderedEntries) {
+        if (localStorage.getItem(key) !== rawStr) {
+          throw new Error(`Read-back verification failed for key "${key}"`);
+        }
+      }
+      for (const rmKey of keysToRemove) {
+        if (localStorage.getItem(rmKey) !== null) {
+          throw new Error(`Removal verification failed for key "${rmKey}"`);
+        }
+      }
+    }
+
+    return true;
+  } catch (err) {
+    console.error('Atomic raw batch save failed! Reverting all modified storage keys...', err);
+    for (const key of Array.from(new Set(attemptedKeys))) {
+      const snap = snapshots[key];
+      if (!snap) continue;
+      try {
+        if (snap.primary !== null) localStorage.setItem(key, snap.primary);
+        else localStorage.removeItem(key);
+      } catch (rollbackErr) {
+        console.error(`Raw batch primary rollback failed for ${key}:`, rollbackErr);
+      }
+      if (snap.writeBackup) {
+        try {
+          if (snap.backup !== null) localStorage.setItem(`${key}_backup`, snap.backup);
+          else localStorage.removeItem(`${key}_backup`);
+        } catch (rollbackErr) {
+          console.error(`Raw batch backup rollback failed for ${key}:`, rollbackErr);
+        }
+      }
+    }
+    try {
+      if (previousMetaRaw !== null) localStorage.setItem(INTENTIONAL_EMPTY_META_KEY, previousMetaRaw);
+      else localStorage.removeItem(INTENTIONAL_EMPTY_META_KEY);
+    } catch {
+      // ignore meta rollback error
+    }
+    return false;
+  }
+}
+
 export { STORAGE_KEYS };
+
 

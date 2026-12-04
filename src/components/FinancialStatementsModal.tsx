@@ -95,6 +95,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [isPeriodSettlementOpen, setIsPeriodSettlementOpen] = useState(false);
   const [isPeriodCloseModalOpen, setIsPeriodCloseModalOpen] = useState(false);
 
@@ -140,38 +141,42 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
     const vId = voucher.id;
     const vNo = voucher.voucherNo || voucher.slipNo;
 
-    if (type === 'delete') {
-      if (selectedRecord?.mode === '2d') {
-        lottery2D.deleteVoucher(vId);
-      } else if (selectedRecord?.mode === '3d') {
-        lottery3D.deleteVoucher(vId);
-      } else if (selectedRecord?.mode === 'football') {
-        football.deleteSlip(vId);
+    try {
+      if (type === 'delete') {
+        if (selectedRecord?.mode === '2d') {
+          lottery2D.deleteVoucher(vId);
+        } else if (selectedRecord?.mode === '3d') {
+          lottery3D.deleteVoucher(vId);
+        } else if (selectedRecord?.mode === 'football') {
+          football.deleteSlip(vId);
+        }
+
+        if (vNo) {
+          deleteRawClipsByVoucherNumber(vNo, selectedRecord?.mode);
+        }
+        deleteRawClip(vId);
+      } else if (type === 'edit') {
+        const newName = editCustomerName.trim() || 'အထွေထွေ';
+        if (selectedRecord?.mode === '2d') {
+          lottery2D.updateVoucher(vId, { customerName: newName });
+        } else if (selectedRecord?.mode === '3d') {
+          lottery3D.updateVoucher(vId, { customerName: newName });
+        } else if (selectedRecord?.mode === 'football') {
+          football.updateSlip(vId, { customerName: newName });
+        }
+
+        if (vNo) {
+          updateRawClipCustomerName(vNo, newName, selectedRecord?.mode);
+        }
+        updateRawClipCustomerName(vId, newName, selectedRecord?.mode);
       }
 
-      if (vNo) {
-        deleteRawClipsByVoucherNumber(vNo, selectedRecord?.mode);
-      }
-      deleteRawClip(vId);
-    } else if (type === 'edit') {
-      const newName = editCustomerName.trim() || 'အထွေထွေ';
-      if (selectedRecord?.mode === '2d') {
-        lottery2D.updateVoucher(vId, { customerName: newName });
-      } else if (selectedRecord?.mode === '3d') {
-        lottery3D.updateVoucher(vId, { customerName: newName });
-      } else if (selectedRecord?.mode === 'football') {
-        football.updateSlip(vId, { customerName: newName });
-      }
-
-      if (vNo) {
-        updateRawClipCustomerName(vNo, newName, selectedRecord?.mode);
-      }
-      updateRawClipCustomerName(vId, newName, selectedRecord?.mode);
+      setVoucherActionModal(null);
+      setVoucherActionPassword('');
+      setVoucherActionError(null);
+    } catch (err: any) {
+      setVoucherActionError(err?.message || 'လုပ်ဆောင်ချက် မအောင်မြင်ပါ');
     }
-
-    setVoucherActionModal(null);
-    setVoucherActionPassword('');
-    setVoucherActionError(null);
   };
 
   // Tab switch between rounds table and consolidated vouchers list
@@ -517,10 +522,10 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
       setIsConfirmingDelete(false);
       setDeletePassword('');
       setDeleteError(null);
-      alert('စာရင်းရှင်းတမ်းမှတ်တမ်းအား အပြီးတိုင် ဖျက်သိမ်းပြီးပါပြီ!');
-    } catch (err) {
+      setActionNotice('စာရင်းရှင်းတမ်းမှတ်တမ်းအား အပြီးတိုင် ဖျက်သိမ်းပြီးပါပြီ!');
+    } catch (err: any) {
       console.error(err);
-      alert('ဖျက်သိမ်းစဉ် ချို့ယွင်းချက်ရှိပါသည်');
+      setDeleteError(err?.message || 'ဖျက်သိမ်းစဉ် ချို့ယွင်းချက်ရှိပါသည်');
     }
   };
 
@@ -627,6 +632,18 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
         {/* Filter Controls Bar */}
         <div className="bg-slate-100 p-2.5 sm:p-3 border-b border-slate-200 space-y-2 shrink-0 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
+            {actionNotice && (
+              <div className="mb-2 p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 flex items-center justify-between gap-2">
+                <span>✓ {actionNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setActionNotice(null)}
+                  className="p-0.5 text-emerald-600 hover:text-emerald-900 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             {isLineSpecific ? (
               /* Dedicated Line Badge for 2D, 3D, or Football */
               <div className="flex items-center gap-2">

@@ -96,6 +96,9 @@ export const V2RestoreConfirmModal: React.FC<V2RestoreConfirmModalProps> = ({
             <span>တူပြီးသား: {preview.same}</span>
             <span className="text-indigo-700">ပြင်မည်: {preview.updated}</span>
             <span>ပိတ်ပြီးသား: {preview.protectedCount}</span>
+            {preview.tombstones > 0 && (
+              <span className="text-rose-700">ဖျက်ထားသောမှတ်တမ်း: {preview.tombstones}</span>
+            )}
           </div>
         </div>
 

@@ -20,7 +20,7 @@ import {
 import { useLottery } from '../context/LotteryContext';
 import { ForwardSlip, ForwardSlipItem, NumberAggregate, ThreeDQuickActionButtonsConfig } from '../types';
 import { formatAmount, convertMyanmarToEnglishDigits, LOTTERY_PATTERNS, getPermutations } from '../utils/lotteryUtils';
-import { DEFAULT_3D_ACTION_BUTTONS, cleanMasterAgentName } from '../utils/storage';
+import { DEFAULT_3D_ACTION_BUTTONS, cleanMasterAgentName, loadStoredData, saveStoredData } from '../utils/storage';
 import { playTapSound, playWarningSound, playAddSound, playSuccessSound, playDeleteSound } from '../utils/audioUtils';
 import { printVoucherSlip } from '../utils/printUtils';
 import { generateUUID } from '../utils/restorePoints';
@@ -73,13 +73,8 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
 
   // Saved Master Agents List
   const [savedAgents, setSavedAgents] = useState<Array<{ name: string; phone?: string; commissionRate?: number }>>(() => {
-    try {
-      const stored = localStorage.getItem('shwe_master_agents_list');
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // fallback
-    }
-    return [];
+    const loaded = loadStoredData<unknown>('shwe_master_agents_list', []);
+    return Array.isArray(loaded) ? loaded : [];
   });
 
   // Form State
@@ -236,26 +231,20 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
     setUplineCommissionRates({ ...existingUpline, [name]: rate }, '3d');
 
     // Save in savedAgents list
-    setSavedAgents(prev => {
-      const existing = prev.find(a => a.name === name);
-      const filtered = prev.filter(a => a.name !== name);
-      const existingByMode = (existing as any)?.commissionRatesByMode || {};
-      const updated = [
-        {
-          name,
-          phone,
-          commissionRate: rate,
-          commissionRatesByMode: { ...existingByMode, '3d': rate }
-        },
-        ...filtered
-      ];
-      try {
-        localStorage.setItem('shwe_master_agents_list', JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
-    });
+    const existing = savedAgents.find(a => a.name === name);
+    const filtered = savedAgents.filter(a => a.name !== name);
+    const existingByMode = (existing as any)?.commissionRatesByMode || {};
+    const updated = [
+      {
+        name,
+        phone,
+        commissionRate: rate,
+        commissionRatesByMode: { ...existingByMode, '3d': rate }
+      },
+      ...filtered
+    ];
+    saveStoredData('shwe_master_agents_list', updated);
+    setSavedAgents(updated);
 
     setSavedDefaultSuccess(true);
     setTimeout(() => setSavedDefaultSuccess(false), 3000);

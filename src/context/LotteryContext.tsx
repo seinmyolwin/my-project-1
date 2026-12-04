@@ -68,8 +68,8 @@ function normalizeLoaded3DVouchers(loaded: unknown): Voucher[] {
 
 function prune3DRoundCommissionKeys(targetRoundId?: string) {
   try {
-    let changed = false;
     const keys = ['shwe_round_customer_commissions_v1', 'shwe_round_upline_commissions_v1'];
+    const updates: Record<string, any> = {};
     keys.forEach((storageKey) => {
       const raw = localStorage.getItem(storageKey);
       if (!raw) return;
@@ -91,11 +91,10 @@ function prune3DRoundCommissionKeys(targetRoundId?: string) {
         });
       }
       if (keyModified) {
-        localStorage.setItem(storageKey, JSON.stringify(parsed));
-        changed = true;
+        updates[storageKey] = parsed;
       }
     });
-    if (changed && typeof window !== 'undefined') {
+    if (Object.keys(updates).length > 0 && saveMultipleAtomic(updates) && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(COMMISSION_UPDATED_EVENT));
     }
   } catch {
@@ -443,7 +442,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (tgStored) {
         const parsed = JSON.parse(tgStored);
         if (Array.isArray(parsed)) {
-          toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = parsed.map((o: any) => {
+          const updatedOrders = parsed.map((o: any) => {
             const matchedById = o.voucherId && deletedVoucherIds.has(o.voucherId);
             const matchedByNote =
               (!o.category || o.category === '3d') &&
@@ -455,6 +454,9 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
             return o;
           });
+          if (resetOrderIds.length > 0) {
+            toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = updatedOrders;
+          }
         }
       }
     } catch {
@@ -467,7 +469,10 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const nextActiveId = todayOpen ? todayOpen.id : (remainingRounds[0]?.id || '');
     toSave[STORAGE_KEYS.ACTIVE_ROUND_ID] = nextActiveId;
 
-    saveMultipleAtomic(toSave);
+    const saved = saveMultipleAtomic(toSave);
+    if (!saved) {
+      throw new Error('ပွဲစဉ်ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ (မူလဒေတာများကို ပြန်လည်ထိန်းသိမ်းထားပါသည်)');
+    }
     prune3DRoundCommissionKeys(roundId);
     if (rawClipsChanged && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
@@ -523,6 +528,11 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch {
       // ignore
     }
+    const maxExisting = rawVouchers.reduce((max, v) => {
+      const match = v.voucherNo?.match(/\d+$/);
+      return match ? Math.max(max, parseInt(match[0], 10)) : max;
+    }, 0);
+    counter = Math.max(counter, maxExisting + 1);
     localStorage.setItem('voucher_counter_v1', String(counter));
     const pad = String(counter).padStart(6, '0');
 
@@ -560,7 +570,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setVouchers(prev => [newVoucher, ...prev]);
     return newVoucher;
-  }, [rounds, settings]);
+  }, [rawVouchers, rounds, settings]);
 
   const createVoucher = useCallback((
     items: VoucherItem[],
@@ -604,21 +614,19 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const existingVoucher = rawVouchers.find(v => v.id === id && !v.deletedAt);
     if (existingVoucher) {
       assertDateOpen('3D', dateOfRound('3D', existingVoucher.roundId), 'ဘောင်ချာပြင်ဆင်ခြင်း');
-    }
-    setVouchers(prev => {
-      const target = prev.find(v => v.id === id);
-      if (target && data.customerName && data.customerName !== target.customerName) {
+      if (data.customerName && data.customerName !== existingVoucher.customerName) {
         try {
-          const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
-          if (rawStored) {
-            const parsed = JSON.parse(rawStored);
-            if (Array.isArray(parsed)) {
-              const updatedClips = parsed.map((c: any) =>
-                ((!c.category || c.category === '3d') && (c.voucherNumber === target.voucherNo || c.voucherNumber === id || c.id === id))
-                  ? { ...c, customerName: data.customerName }
-                  : c
-              );
-              localStorage.setItem('shwe_mingalar_copied_raw_texts', JSON.stringify(updatedClips));
+          const parsedClips = loadStoredData<any[]>('shwe_mingalar_copied_raw_texts', []);
+          if (Array.isArray(parsedClips) && parsedClips.length > 0) {
+            let clipsChanged = false;
+            const updatedClips = parsedClips.map((c: any) => {
+              if (c && (!c.category || c.category === '3d') && (c.voucherNumber === existingVoucher.voucherNo || c.voucherNumber === id || c.id === id)) {
+                clipsChanged = true;
+                return { ...c, customerName: data.customerName };
+              }
+              return c;
+            });
+            if (clipsChanged && saveStoredData('shwe_mingalar_copied_raw_texts', updatedClips) && typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
             }
           }
@@ -626,6 +634,8 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           // ignore
         }
       }
+    }
+    setVouchers(prev => {
       return prev.map(v => {
         if (v.id !== id) return v;
         const merged = { ...v, ...data };
@@ -670,27 +680,34 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     assertDateOpen('3D', dateOfRound('3D', target.roundId), 'ဘောင်ချာဖျက်ခြင်း');
 
     const nowIso = new Date().toISOString();
+    const updatedVouchers = rawVouchers.map(v =>
+      v.id === id ? { ...v, status: 'cancelled' as const, deletedAt: nowIso, deletedReason: reason } : v
+    );
+    const toSave: Record<string, any> = {
+      [STORAGE_KEYS.VOUCHERS]: updatedVouchers
+    };
 
-    // Tombstone associated raw bet text clip from Raw Texts Archive
+    // Tombstone associated raw bet text clip from Raw Texts Archive atomically
+    let rawClipsChanged = false;
     try {
-      const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
-      if (rawStored) {
-        const parsed = JSON.parse(rawStored);
-        if (Array.isArray(parsed)) {
-          const updatedRawClips = parsed.map((c: any) =>
-            ((!c.category || c.category === '3d') && (c.voucherNumber === target.voucherNo || c.voucherNumber === id || c.id === id) && !c.deletedAt)
-              ? { ...c, deletedAt: nowIso, deletedReason: reason }
-              : c
-          );
-          localStorage.setItem('shwe_mingalar_copied_raw_texts', JSON.stringify(updatedRawClips));
-          window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+      const parsedClips = loadStoredData<any[]>('shwe_mingalar_copied_raw_texts', []);
+      if (Array.isArray(parsedClips) && parsedClips.length > 0) {
+        const updatedRawClips = parsedClips.map((c: any) => {
+          if (c && (!c.category || c.category === '3d') && (c.voucherNumber === target.voucherNo || c.voucherNumber === id || c.id === id) && !c.deletedAt) {
+            rawClipsChanged = true;
+            return { ...c, deletedAt: nowIso, deletedReason: reason };
+          }
+          return c;
+        });
+        if (rawClipsChanged) {
+          toSave['shwe_mingalar_copied_raw_texts'] = updatedRawClips;
         }
       }
     } catch {
       // ignore
     }
 
-    // Reset linked Telegram orders back to pending_review so they can be re-processed if needed
+    // Reset linked Telegram orders back to pending_review atomically
     const resetOrderIds: string[] = [];
     try {
       const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
@@ -704,12 +721,8 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
             return o;
           });
-          localStorage.setItem(TELEGRAM_STORAGE_KEYS.ORDERS, JSON.stringify(updatedOrders));
-          if (resetOrderIds.length > 0 && typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('shwe_telegram_orders_updated'));
-            resetOrderIds.forEach((oid) => {
-              updateTelegramOrderOnServer(oid, { status: 'pending_review' }).catch(() => {});
-            });
+          if (resetOrderIds.length > 0) {
+            toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = updatedOrders;
           }
         }
       }
@@ -717,9 +730,22 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // ignore
     }
 
-    setVouchers(prev =>
-      prev.map(v => v.id === id ? { ...v, status: 'cancelled', deletedAt: nowIso, deletedReason: reason } : v)
-    );
+    const saved = saveMultipleAtomic(toSave);
+    if (!saved) {
+      throw new Error('ဘောင်ချာဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+    }
+
+    if (rawClipsChanged && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+    }
+    if (resetOrderIds.length > 0 && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_telegram_orders_updated'));
+      resetOrderIds.forEach((oid) => {
+        updateTelegramOrderOnServer(oid, { status: 'pending_review' }).catch(() => {});
+      });
+    }
+
+    setVouchers(updatedVouchers);
   }, [rawVouchers]);
 
   const addForwardSlip = useCallback((slipData: Omit<ForwardSlip, 'id' | 'slipNo' | 'createdAt'>): ForwardSlip => {
@@ -738,6 +764,11 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch {
       // ignore
     }
+    const maxExistingFwd = rawForwardSlips.reduce((max, f) => {
+      const match = f.slipNo?.match(/\d+$/);
+      return match ? Math.max(max, parseInt(match[0], 10)) : max;
+    }, 0);
+    counter = Math.max(counter, maxExistingFwd + 1);
     localStorage.setItem('forward_counter_v1', String(counter));
     const pad = String(counter).padStart(6, '0');
 
@@ -763,7 +794,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setForwardSlips(prev => [newSlip, ...prev]);
     return newSlip;
-  }, [activeRoundId, rounds, settings.defaultCommissionRate]);
+  }, [activeRoundId, rounds, rawForwardSlips, settings.defaultCommissionRate]);
 
   const deleteForwardSlip = useCallback((id: string, reason: string = 'user-deleted') => {
     const existingFwd = rawForwardSlips.find(f => f.id === id);

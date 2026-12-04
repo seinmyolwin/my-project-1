@@ -1,0 +1,739 @@
+နားလည်ပါပြီ။ ဒီတစ်ကြိမ်မှာ **Smart Cap ရဲ့ အမြတ်တွက်ချက်မှု၊ UI ဒီဇိုင်း၊ Feature အသစ်ထည့်သင့်မသင့်ကို အဓိကမစစ်တော့ပါဘူး။** သင်အချိန်ယူပြီး စိတ်တိုင်းကျ ပြင်ဆင်ထားတဲ့ လက်ရှိလုပ်ဆောင်ချက်တွေကို မဖျက်မပြင်ဘဲ **Data Integrity Audit (ဒေတာနှင့် စာရင်းမှန်ကန်မှု စစ်ဆေးခြင်း)** ကို အဓိကထားပါမယ်။
+
+အဓိကစစ်ဆေးမယ့်အချက်တွေက—
+
+1. တစ်နေရာမှာ ဖျက်လိုက်ရင် ဆက်စပ်နေတဲ့ နေရာအားလုံးမှာ တကယ်ပျက်သလား။
+2. Edit လုပ်တဲ့အခါ မူရင်းစာရင်း၊ ဆက်စပ်စာရင်း၊ စုစုပေါင်းတန်ဖိုးတွေ အားလုံးပြောင်းသလား။
+3. Voucher၊ Forward Slip၊ Payment၊ Customer၊ Agent၊ Round စာရင်းတွေ ထပ်နေသလား။
+4. Backup ထဲမှာ Database၊ Settings၊ Images၊ Attachments၊ History အားလုံး ပါသလား။
+5. Restore ပြန်လုပ်တဲ့အခါ စာရင်းပျောက်တာ၊ ထပ်တာ၊ ID တိုက်တာ၊ ဆက်စပ်မှု ပြတ်တာ ဖြစ်သလား။
+6. App ပိတ်ပြီး ပြန်ဖွင့်တဲ့အခါ၊ Round ပြောင်းတဲ့အခါ၊ Date ပြောင်းတဲ့အခါ ဒေတာမှန်သလား။
+7. IndexedDB/Dexie Table တစ်ခုနဲ့တစ်ခုကြား Foreign Key၊ ID၊ Transaction၊ Summary တွေ မှန်ကန်စွာ ချိတ်ဆက်ထားသလား။
+
+**အရေးကြီးတာက** ကုဒ်ထဲမှာ Function ရှိရုံနဲ့ အလုပ်မှန်တယ်လို့ မယူဆပါဘူး။ Data ရဲ့ အစမှအဆုံး လမ်းကြောင်းကို လိုက်စစ်ပြီး ဘယ်နေရာမှာ ဘယ်လိုကွဲလွဲနိုင်သလဲဆိုတာကို အထောက်အထားနဲ့ ဖော်ထုတ်ပါမယ်။
+
+## **8. ပထမအဆင့် စစ်ဆေးမှုမှာ တွေ့ရှိထားတဲ့ အရေးကြီးဆုံး Data Integrity ပြဿနာများ**
+
+ZIP ထဲမှာ ဖိုင် ၂၁၇ ခု ပါရှိပြီး၊ လက်ရှိ Data Storage နည်းလမ်းကို စစ်ကြည့်ရာမှာ အရင်က ယူဆထားသလို IndexedDB/Dexie အဓိကစနစ် မဟုတ်ပါဘူး။ ဒီ ZIP ရဲ့ `src/utils/storage.ts` အရ 3D, 2D, Football စာရင်းအများစုကို **LocalStorage နဲ့&#x20;**`_backup`**&#x20;mirror key** တွေကနေ သိမ်းဆည်းထားပါတယ်။
+
+ဒါဟာ အလွန်အရေးကြီးတဲ့ တွေ့ရှိချက်ပါ။ LocalStorage မှာ Key တစ်ခုချင်းစီကို ရေးသားတာနဲ့ Database Transaction တစ်ခုလို အားလုံးတစ်ပြိုင်တည်း အောင်မြင်/မအောင်မြင် ဖြစ်တာ မတူပါဘူး။
+
+### **တွေ့ရှိချက် A —&#x20;**`saveBatchTransactional()`**&#x20;ရဲ့ Rollback မှာ အပေါက်ရှိနေတယ်**
+
+`src/utils/storage.ts` လိုင်း 1084–1089 မှာ—
+
+```
+localStorage.setItem(key, str);
+localStorage.setItem(`${key}_backup`, str);
+writtenKeys.push(key);
+```
+
+Primary Key ရေးတာ အောင်မြင်ပြီး `_backup` ရေးတာ မအောင်မြင်ရင် `writtenKeys.push(key)` မရောက်သေးတဲ့အတွက် Rollback လုပ်မယ့်စာရင်းထဲ မပါသွားနိုင်ပါဘူး။
+
+**ဖြစ်နိုင်တဲ့ရလဒ်:** Primary Data အသစ်၊ Backup Data အဟောင်း ဖြစ်နေပြီး နောက်တစ်ကြိမ် App ဖွင့်တဲ့အခါ မည်သည့် Data ကို အမှန်ယူရမလဲဆိုတာ မရှင်းလင်းတော့ပါဘူး။
+
+ဒါက တကယ့် Code-Level Defect ဖြစ်ပါတယ်။ သို့သော် Browser မှာ Storage Quota Error ဖြစ်တဲ့အခါ ဘယ်အခြေအနေမှာ ဖြစ်မလဲဆိုတာကို Runtime Test နဲ့ ထပ်အတည်ပြုရပါမယ်။
+
+### **တွေ့ရှိချက် B — ဖျက်ထားတဲ့စာရင်းကို&#x20;**`_backup`**&#x20;က ပြန်အသက်သွင်းနိုင်တယ်**
+
+`loadStoredData()` လိုင်း 1016–1020 မှာ Primary Key မရှိရင် `_backup` ကို ပြန်ဖတ်ပါတယ်။
+
+```
+const backupRaw = localStorage.getItem(`${key}_backup`);
+if (backupRaw) {
+  return JSON.parse(backupRaw);
+}
+```
+
+ဥပမာ—
+
+1. Voucher တစ်ခု ဖျက်လိုက်တယ်။
+2. Primary Data ထဲမှာ မရှိတော့ဘူး။
+3. ဒါပေမဲ့ `_backup` ထဲမှာ အဟောင်းကျန်နေတယ်။
+4. App ပြန်ဖွင့်တဲ့အခါ Primary Key မရှိတာကြောင့် `_backup` ကို ပြန်ယူနိုင်တယ်။
+
+ဒါဟာ သင်ပြောထားတဲ့ **“တစ်နေရာမှာဖျက်ပြီး တစ်နေရာမှာကျန်နေတာ၊ နောက်မှပြန်ပေါ်လာတာ”** ပြဿနာရဲ့ ဖြစ်နိုင်တဲ့ အကြောင်းရင်းတစ်ခုပါ။
+
+သတိပြုရန် — Delete Function က Primary နဲ့ `_backup` နှစ်ခုလုံးကို တစ်ပြိုင်တည်း Update လုပ်ထားသလားဆိုတာကို ဆက်စပ်ဖိုင်တွေမှာ ထပ်စစ်ရပါမယ်။
+
+## **9. Backup / Restore — အရေးကြီးတဲ့ ပြဿနာများ**
+
+ဒီအပိုင်းက သင့် App ရဲ့ Data Integrity အတွက် အန္တရာယ်အများဆုံးနေရာတွေထဲက တစ်ခုပါ။
+
+### **9.1 Backup က အမှန်တကယ် 100% Full Backup မဟုတ်သေးပါ**
+
+Critical
+
+`src/utils/backupUtils.ts` လိုင်း 261–340 ကို စစ်ကြည့်ပါ။
+
+ဒီ Function ထဲမှာ `fullData` ဆိုတဲ့ Object တစ်ခု တည်ဆောက်ထားပါတယ်။ အဲဒီထဲမှာ—
+
+- 2D / 3D / Football
+- Security
+- Telegram Config
+- Telegram Orders
+- Master Agents
+- Customer Commission
+- Upline Commission
+- Deleted Rounds
+- Raw Text Clips
+
+တို့ကို ထည့်ထားပါတယ်။
+
+ဒါပေမဲ့ လိုင်း 323 မှာ—
+
+```
+const { encrypted: encryptedPayload, checksum } =
+  await exportPayloadV2Full(ownerPin);
+
+void fullData;
+```
+
+ဆိုပြီး `fullData` ကို အသုံးမပြုတော့ပါဘူး။
+
+တကယ် Export လုပ်တာက `backupSyncV2.ts` ရဲ့ `V2_ENTITY_KEYS` စာရင်းအတိုင်းပဲ ဖြစ်ပါတယ်။
+
+ဒီ V2 စာရင်းမှာ အောက်ပါအချက်တွေ မပါပါဘူး။
+
+| Data                         | V2 Backup ထဲမှာ |
+| ---------------------------- | --------------- |
+| 2D / 3D / Football Ledgers   | ပါ              |
+| Master Agents                | ပါ              |
+| Customer / Upline Commission | ပါ              |
+| Raw Text Clips               | ပါ              |
+| Telegram Orders              | မပါ             |
+| Telegram Config              | မပါ             |
+| Security / Owner PIN         | မပါ             |
+| Active Dealer Mode           | မပါ             |
+| Period Reopen Audit Log      | မပါ             |
+| Voucher / Forward Counters   | မပါ             |
+
+Security နဲ့ Telegram ကို မထည့်ထားတာဟာ Privacy အတွက် ရည်ရွယ်ချက်ရှိရှိ ချန်ထားတာဖြစ်နိုင်ပါတယ်။ ဒါပေမဲ့ Backup ကို “100% All System Data” လို့ သတ်မှတ်ထားရင် အဲဒီဖော်ပြချက်နဲ့ မကိုက်ပါဘူး။
+
+အထူးသဖြင့် `shwe_period_reopen_audit_log` ကို မပါစေခြင်းက စာရင်းပိတ်ပြီး ပြန်ဖွင့်ခဲ့တဲ့ Audit History ကို Backup/Restore လုပ်တဲ့အခါ ပြန်မရနိုင်တဲ့ ပြဿနာ ဖြစ်စေနိုင်ပါတယ်။
+
+### **9.2 Backup Export က Primary Data ကိုပဲ ဖတ်တယ်**
+
+`src/utils/backupSyncV2.ts` လိုင်း 64–70 -
+
+```
+for (const k of V2_ENTITY_KEYS) {
+  const raw = readRaw(k);
+  if (raw !== null) entities[k] = scrubRaw(raw);
+}
+```
+
+ဒီနေရာမှာ Primary Key ကိုပဲ ဖတ်ပါတယ်။ `_backup` ကို မဖတ်ပါဘူး။
+
+ဥပမာ -
+
+- `2d_ledger_vouchers_v1` ပျောက်နေတယ်။
+- `2d_ledger_vouchers_v1_backup` ထဲမှာ စာရင်းတွေ ကျန်နေတယ်။
+- Backup လုပ်တယ်။
+
+ဒီအခြေအနေမှာ Backup ထဲက 2D Voucher စာရင်းက အလွတ်ဖြစ်သွားနိုင်ပါတယ်။
+
+ဒါကြောင့် Backup မလုပ်ခင် Primary နဲ့ Mirror ကို နှိုင်းယှဉ်ပြီး မတူညီမှုရှိရင် သတိပေးတဲ့ Integrity Check လိုအပ်ပါတယ်။
+
+### **9.3 Restore Replace All က မူလဒေတာအားလုံးကို အမှန်တကယ် အစားမထိုးနိုင်သေးပါ**
+
+Critical
+
+`src/utils/backupSyncV2.ts` လိုင်း 183–201 မှာ `applyRestore()` က Backup ထဲမှာ ပါတဲ့ Key တွေကိုပဲ Loop ပတ်ပြီး ရေးပါတယ်။
+
+```
+for (const k of Object.keys(entities)) {
+  // ...
+  localStorage.setItem(k, valToWrite);
+  localStorage.setItem(`${k}_backup`, valToWrite);
+}
+```
+
+**Replace Mode မှာလည်း Backup ထဲ မပါတဲ့ လက်ရှိ Key တွေကို ဖျက်မပေးပါဘူး။**
+
+ဥပမာ -
+
+လက်ရှိဖုန်းမှာ 2D, 3D, Football အပြင် Telegram Orders အဟောင်းတွေရှိတယ်။ Backup ဖိုင်မှာ Telegram Orders မပါဘူး။
+
+Replace All လုပ်လိုက်ရင် Backup ထဲပါတဲ့စာရင်းတွေကို အစားထိုးပေမဲ့ Backup မပါတဲ့ Key တွေက ဖုန်းထဲမှာ ကျန်နေနိုင်ပါတယ်။
+
+ဒါဟာ Replace All ရဲ့ အဓိပ္ပာယ်နဲ့ မကိုက်ပါဘူး။
+
+လိုအပ်တာက—
+
+- Replace မလုပ်ခင် Current Data Snapshot သိမ်းရန်။
+- Backup ထဲမှာ မပါတဲ့ သတ်မှတ်ထားတဲ့ App Data Keys တွေကို စနစ်တကျ ဖယ်ရှားရန်။
+- Backup ထဲပါတဲ့ Keys တွေကို ပြန်ရေးရန်။
+- Primary / Backup နှစ်ခုလုံးကို Verify လုပ်ရန်။
+- တစ်ဆင့်မအောင်မြင်ရင် မူလအခြေအနေကို ပြန်ထားရန်။
+
+### **9.4 Merge Mode မှာ Deleted Round စာရင်း ပျောက်နိုင်တယ်**
+
+Critical
+
+`backupSyncV2.ts` လိုင်း 32–37 မှာ—
+
+```
+const RECORD_ARRAY_KEYS = new Set([
+  // ...
+  '2d_ledger_deleted_rounds_v1',
+  // ...
+]);
+```
+
+`2d_ledger_deleted_rounds_v1` ကို Record Array အဖြစ် သတ်မှတ်ထားပါတယ်။
+
+ဒါပေမဲ့ ဒီ Key ထဲမှာ Object တွေမဟုတ်ဘဲ Round ID String တွေ သိမ်းထားတာဖြစ်ပါတယ်။
+
+ဥပမာ -
+
+```
+["round-abc", "round-def"]
+```
+
+Merge လုပ်တဲ့အခါ `mergeRecords()` က `id` ပါတဲ့ Object တွေကိုပဲ လက်ခံပါတယ်။
+
+```
+for (const b of incoming) {
+  if (!b || !b.id) continue;
+}
+```
+
+String တွေမှာ `.id` မရှိတဲ့အတွက် အားလုံးကို Skip လုပ်သွားပါတယ်။
+
+နောက်ဆုံး Merge Result က Empty Array ဖြစ်သွားနိုင်ပါတယ်။
+
+**ဖြစ်နိုင်တဲ့အကျိုးဆက်:** ယခင်က ဖျက်ထားတဲ့ 2D Round တွေကို ဖျက်ထားကြောင်း မှတ်ထားတဲ့ ID စာရင်း ပျောက်သွားပြီး နောက်တစ်ကြိမ် App စတင်ချိန်မှာ အဲဒီ Round တွေ ပြန်ပေါ်လာနိုင်ပါတယ်။
+
+ဒီ Key ကို Record Array နည်းလမ်းနဲ့ မပေါင်းသင့်ပါဘူး။ String Set အဖြစ် သီးခြား Merge လုပ်ရပါမယ်။
+
+### **9.5 Merge Mode က Master Agent နဲ့ Commission တွေကို မပေါင်းနိုင်သေးပါ**
+
+`RECORD_ARRAY_KEYS` ထဲမှာ `shwe_master_agents_list` မပါပါဘူး။
+
+အဲဒီ Key ကို Merge လုပ်တဲ့အခါ `applyRestore()` လိုင်း 190–191 အရ—
+
+```
+else if (mode === 'merge' && readRaw(k) !== null) {
+  continue;
+}
+```
+
+လို့ Skip လုပ်သွားပါတယ်။
+
+ဒါကြောင့် လက်ရှိဖုန်းမှာ Master Agent စာရင်းရှိနေပြီး Backup ထဲမှာ ပိုပြည့်စုံတဲ့ Master Agent စာရင်းရှိနေတယ်ဆိုရင် Merge လုပ်သော်လည်း Backup ထဲက Agent အသစ်တွေ ဝင်မလာနိုင်ပါဘူး။
+
+Customer / Upline Commission Map တွေကိုလည်း ဒီအခြေအနေအတိုင်း စစ်ဆေးပြင်ဆင်ဖို့ လိုပါတယ်။
+
+## **10. Restore Point / Emergency Recovery — ဖျက်ပြီးသားစာရင်း ပြန်ပေါ်လာနိုင်တဲ့ နေရာများ**
+
+### **10.1 Backup Mirror Recovery က အဟောင်းစာရင်းကို အစားထိုးနိုင်တယ်**
+
+Critical
+
+`src/utils/restorePoints.ts` လိုင်း 752–798။
+
+လက်ရှိစနစ်မှာ Backup Mirror ထဲက Active Record အရေအတွက်က Primary ထက် များနေရင်—
+
+```
+if (backupCount > primaryCount) {
+  mismatches.push(...);
+}
+```
+
+Recovery လုပ်တဲ့အခါ—
+
+```
+storage.setItem(m.primaryKey, val);
+```
+
+ဆိုပြီး Backup တစ်ခုလုံးကို Primary ပေါ် အစားထိုးလိုက်ပါတယ်။
+
+ပြဿနာက **Backup မှာ Record ပိုများတာဟာ Backup ပိုမှန်တယ်လို့ မဆိုလိုပါဘူး။**
+
+ဥပမာ -
+
+| စာရင်း         | Primary | Backup |
+| -------------- | ------- | ------ |
+| Active Voucher | 90      | 100    |
+| Tombstone      | 10      | 0      |
+| Total          | 100     | 100    |
+
+Primary မှာ ဖျက်ထားတဲ့ Voucher ၁၀ ခုကို Tombstone လုပ်ထားပြီး Backup က အဟောင်းဖြစ်နေရင် Backup မှာ Active ၁၀၀ ဖြစ်နေနိုင်ပါတယ်။
+
+Recovery လုပ်လိုက်ရင် အဲဒီဖျက်ထားတဲ့ Voucher ၁၀ ခု ပြန်အသက်ဝင်နိုင်ပါတယ်။
+
+ဒါကြောင့် Count အရေအတွက်နဲ့ပဲ ဘယ် Data က ပိုမှန်တယ်ဆိုတာ မဆုံးဖြတ်သင့်ပါဘူး။
+
+### **10.2 Recover Tombstoned Records က ဖျက်ထားတဲ့စာရင်းအားလုံးကို ပြန်အသက်သွင်းတယ်**
+
+`src/utils/restorePoints.ts` လိုင်း 939–1015 မှာ ဒီ Recovery Function ရှိပါတယ်။
+
+၎င်းက 2D / 3D / Football ရဲ့—
+
+- Deleted Voucher
+- Cancelled Voucher
+- Deleted Forward Slip
+- Deleted Round
+
+တွေကို ရှာပြီး `deletedAt` နဲ့ `deletedReason` ကို ဖယ်ရှားကာ ပြန်အသက်သွင်းပါတယ်။
+
+ဒါက Emergency Recovery အတွက် အသုံးဝင်ပါတယ်။ ဒါပေမဲ့ အရေးကြီးတဲ့ Logic တစ်ခု မှားနေပါတယ်။
+
+လိုင်း 995–999 မှာ—
+
+```
+if (delRounds.length > 0 && recoveredCount > 0) {
+  storage.setItem('2d_ledger_deleted_rounds_v1', '[]');
+}
+```
+
+ဆိုပြီး **Voucher တစ်ခုတည်း ပြန်အသက်သွင်းခဲ့ရင်တောင် 2D Deleted Round ID အားလုံးကို ရှင်းပစ်နိုင်ပါတယ်။**
+
+Voucher Recovery နဲ့ Round Recovery ကို ခွဲမထားတဲ့အတွက် မလိုအပ်ဘဲ Round တွေ ပြန်ပေါ်လာနိုင်ပါတယ်။
+
+အကြံပြုချက်က Recovery ကို Global တစ်ချက်နှိပ်ရုံနဲ့ အားလုံးပြန်အသက်သွင်းတဲ့ပုံစံ မထားဘဲ Record တစ်ခုချင်း၊ Round တစ်ခုချင်း ရွေးချယ်ပြီး ပြန်ယူစေသင့်ပါတယ်။
+
+### **10.3 Restore Point မှာ Telegram Data မပါပေမဲ့ Restore လုပ်ရင် ဖျက်ပစ်နိုင်တယ်**
+
+Critical
+
+`restorePoints.ts` လိုင်း 389–396 မှာ Telegram Key တွေကို Snapshot ထဲက ချန်ထားပါတယ်။
+
+ဒါပေမဲ့ `isAppKeyForDeletion()` လိုင်း 113–141 မှာ—
+
+```
+key.includes('telegram')
+```
+
+ကို App Key အဖြစ် သတ်မှတ်ထားပါတယ်။
+
+`restoreFromRestorePoint()` က Target Snapshot ထဲမှာ မပါတဲ့ App Key တွေကို ဖယ်ရှားတဲ့အတွက် Telegram Config/Orders တွေကို Restore လုပ်ချိန်မှာ ဖျက်ပစ်နိုင်ပါတယ်။
+
+ပိုဆိုးတာက Before-Rollback Snapshot ထဲမှာလည်း Telegram Key မပါတဲ့အတွက် Rollback ပြန်လုပ်တဲ့အခါ Telegram Data ကို ပြန်မရနိုင်ပါဘူး။
+
+ဒီဟာက Restore Point System မှာ သေချာပြင်ရမယ့် ပြဿနာပါ။
+
+### **10.4 Restore Point က Customer Phone ကို အပြည့်အဝ မထိန်းသိမ်းပါ**
+
+`restorePoints.ts` လိုင်း 400–425 မှာ `customerPhone` ကို Empty String အဖြစ် ပြောင်းထားပါတယ်။
+
+Backup V2 မှာလည်း `backupSyncV2.ts` ရဲ့ `scrubRaw()` က Customer Phone နဲ့ Bot Token တွေကို ဖယ်ရှားထားပါတယ်။
+
+ဒါဟာ Privacy အတွက် ရည်ရွယ်ချက်ရှိရှိ လုပ်ထားတာဖြစ်ပေမဲ့ **Byte-for-byte Full Backup** လို့ မခေါ်နိုင်တော့ပါဘူး။
+
+အဲဒီလို Privacy Redaction လုပ်ထားကြောင်း Backup UI မှာ သေချာပြသရပါမယ်။ Restore လုပ်ပြီးနောက် Phone Number ပြန်မရနိုင်တာကိုလည်း သတိပေးရပါမယ်။
+
+### **10.5 Emergency Snapshot Restore က Verify မလုပ်ဘဲ Success ပြတယ်**
+
+`restorePoints.ts` လိုင်း 714–743 မှာ `restoreFromSnapshotKeys()` က Key တွေကို တစ်ခုချင်း ရေးသွင်းပါတယ်။
+
+- Write တစ်ခုခု မအောင်မြင်ရင် ရပ်တန့်မယ့် စနစ် မပြည့်စုံပါ။
+- ပြန်ဖတ်ပြီး Verify မလုပ်ပါ။
+- Backup Mirror တွေကို Ledger Keys အချို့အတွက်သာ Update လုပ်ပါတယ်။
+- Snapshot ထဲ မပါတဲ့ လက်ရှိ Key တွေကို မဖယ်ရှားပါ။
+- နောက်ဆုံးမှာ `success: true` ကို ပြန်ပေးပါတယ်။
+
+ဒါကြောင့် Restore ပြီးကြောင်း ပြပေမဲ့ အမှန်တကယ် Data မပြည့်စုံနိုင်တဲ့ အခြေအနေ ရှိပါတယ်။
+
+## **11. Duplicate Detection — စာရင်းထပ်ခြင်းနဲ့ စာရင်းမှားဖျက်ခြင်း**
+
+ဒီအပိုင်းမှာလည်း အရေးကြီးတဲ့ ပြဿနာရှိပါတယ်။
+
+### **11.1 တကယ်မထပ်တဲ့ Voucher ကို Duplicate လို့ မှားသတ်မှတ်နိုင်တယ်**
+
+High
+
+`src/utils/deduplicationUtils.ts` လိုင်း 89–97 မှာ Content Signature ကို—
+
+```
+content::round::minute::customer::subtotal::items
+```
+
+ဆိုတဲ့ ပုံစံနဲ့ တည်ဆောက်ထားပါတယ်။
+
+ဥပမာ -
+
+- မနက် 10:15 မှာ ကိုအောင်က 1,000 Ks နဲ့ 12 ကို ထိုးတယ်။
+- မနက် 10:15 မှာ ကိုအောင်က 1,000 Ks နဲ့ 12 ကို ထပ်ထိုးတယ်။
+
+ဒီနှစ်ခုဟာ တကယ့် Voucher နှစ်စောင် ဖြစ်နိုင်ပါတယ်။ ဒါပေမဲ့ Signature တူနေတဲ့အတွက် Duplicate လို့ သတ်မှတ်နိုင်ပါတယ်။
+
+လက်ရှိ Manual Clean Duplicates ကလည်း Duplicate တွေကို `deletedAt` ထည့်ပြီး ဖုံးထားပါတယ်။
+
+ဒါကြောင့် Duplicate Detection ကို အလိုအလျောက် ဖျက်ခြင်းအဖြစ် မသုံးသင့်ပါဘူး။ အကြံပြုစာရင်းအဖြစ် ပြပြီး ပိုင်ရှင်က အတည်ပြုမှသာ ဖျက်သင့်ပါတယ်။
+
+### **11.2 Backup ထဲက Deleted Voucher ကို Merge လုပ်တဲ့အခါ ပြန်မရနိုင်သလို၊ မူလဖျက်ထားမှုလည်း မရောက်နိုင်ဘူး**
+
+`merge2DVouchersNoDuplicates()` လိုင်း 337–385 ကို ကြည့်ပါ။
+
+ရှိပြီးသား Voucher ID နဲ့ Incoming Voucher ID တူနေတဲ့အခါ Duplicate လို့ သတ်မှတ်ပြီး Incoming ကို Skip လုပ်ပါတယ်။
+
+အဲဒီ Incoming Voucher က `deletedAt` ပါတဲ့ Tombstone ဖြစ်နေသော်လည်း မူလ Voucher ကို Tombstone မလုပ်ပေးပါဘူး။
+
+ဒါကြောင့် Backup ထဲမှာ ဖျက်ထားတဲ့ Voucher ကို Restore လုပ်ချင်တဲ့အခါ လက်ရှိ Active Voucher က မဖျက်ဘဲ ကျန်နေနိုင်ပါတယ်။
+
+တစ်နည်းအားဖြင့် **Duplicate Check နဲ့ Data Synchronization ကို တစ်ခုတည်းအဖြစ် သုံးထားတာ မမှန်ပါဘူး။**
+
+## **12. Raw Text Archive မှ Voucher ပြန်တည်ဆောက်ခြင်း**
+
+Critical
+
+`src/utils/rawClipRecovery.ts` က Data Recovery အတွက် အသုံးဝင်တဲ့ Feature ဖြစ်ပါတယ်။ ဒါပေမဲ့ ထပ်မံစစ်ဆေးရမယ့် ပြဿနာတွေ ရှိနေပါတယ်။
+
+### **12.1 တူညီတဲ့ Raw Clip ကို ထပ်ခါထပ်ခါ ပြန်တည်ဆောက်နိုင်တယ်**
+
+လိုင်း 80–100 မှာ ရှိပြီးသား Voucher Number ကိုပဲ စစ်ပါတယ်။
+
+Raw Clip မှာ Voucher Number မရှိရင် Recovery လုပ်တိုင်း—
+
+```
+REC-2D-0001
+REC-2D-0002
+```
+
+လို Voucher Number အသစ် ထုတ်ပေးပါတယ်။
+
+Raw Clip ကို `recoveredAt` သို့မဟုတ် `recoveredVoucherId` နဲ့ မမှတ်သားထားတဲ့အတွက် Recovery ကို ထပ်လုပ်တဲ့အခါ အရင်က ပြန်တည်ဆောက်ပြီးသား Voucher ကို ထပ်တည်ဆောက်နိုင်ပါတယ်။
+
+**ဖြေရှင်းနည်း:** Raw Clip ID ကို Recovery Voucher ရဲ့ Source ID အဖြစ် သိမ်းပြီး တစ်ကြိမ်သာ Recovery လုပ်ခွင့်ပြုရပါမယ်။
+
+### **12.2 ဖျက်ထားတဲ့ Round အောက်မှာ Voucher ပြန်တည်ဆောက်နိုင်တယ်**
+
+လိုင်း 221–240 မှာ 2D Round ရှာတဲ့အခါ Active Round ကိုသာ ရှာပါတယ်။
+
+မတွေ့ရင် Round အသစ်တည်ဆောက်ပါတယ်။ ဒါပေမဲ့ `2d_ledger_deleted_rounds_v1` ထဲမှာ အဲဒီ Round ID ပါနေသလားဆိုတာ မစစ်ပါဘူး။
+
+ဖြစ်နိုင်တဲ့အခြေအနေက—
+
+1. Round တစ်ခုကို ဖျက်ထားတယ်။
+2. Raw Clip က အဟောင်း Round ID ကို ဆက်လက်သိမ်းထားတယ်။
+3. Recovery လုပ်လိုက်တယ်။
+4. အဲဒီ ID နဲ့ Round အသစ်တစ်ခု ထပ်တည်ဆောက်တယ်။
+5. Context က Deleted Round ID ဖြစ်နေတာကြောင့် ပြန်ဖွင့်တဲ့အခါ Round အသစ်ကို ဖယ်ရှားထားနိုင်တယ်။
+6. Voucher ကတော့ Round ID အဟောင်းကို ဆက်လက်ညွှန်းနေတယ်။
+
+ဒါဟာ Voucher ရှိပြီး Round မရှိတော့တဲ့ Orphan Record ဖြစ်စေနိုင်ပါတယ်။
+
+### **12.3 Save မအောင်မြင်ပေမဲ့ Recovery Success ပြနိုင်တယ်**
+
+လိုင်း 359–375 မှာ—
+
+```
+saveMultipleAtomic(updates);
+```
+
+လို့ခေါ်ထားပေမဲ့ Return Value ကို မစစ်ပါဘူး။
+
+နောက်ပိုင်းမှာ `recovered2D` နဲ့ `recovered3D` အရေအတွက်ကို ကြည့်ပြီး Success ပြန်ပေးပါတယ်။
+
+ဒါကြောင့် Storage Write မအောင်မြင်သော်လည်း Voucher ပြန်တည်ဆောက်ပြီးကြောင်း ပြနိုင်ပါတယ်။
+
+**ပြင်ဆင်ရမယ့်အချက်:** Save Result မအောင်မြင်ရင် Success မပြရပါ။ Save ပြီးတဲ့အခါ Storage ထဲက Data ကို ပြန်ဖတ်ပြီး အရေအတွက်နဲ့ Hash ကို Verify လုပ်ရပါမယ်။
+
+## **13. Round, Voucher, Forward Slip, Commission ချိတ်ဆက်မှု**
+
+ဒီနေရာမှာ Delete လုပ်တဲ့အခါ ဆက်စပ် Data တွေ အားလုံးကို ပြောင်းလဲစေဖို့ ကြိုးစားထားတာ တွေ့ရပါတယ်။ ဒါပေမဲ့ Persistence အပိုင်းမှာ အားနည်းချက်ရှိနေပါတယ်။
+
+### **13.1 2D Round Delete**
+
+`src/context/TwoDLotteryContext.tsx` လိုင်း 410–491။
+
+Round ဖျက်တဲ့အခါ—
+
+- Round ကို Tombstone လုပ်တယ်။
+- Voucher တွေကို Cancelled လုပ်တယ်။
+- Forward Slips တွေကို Tombstone လုပ်တယ်။
+- Raw Text Clips တွေကို Tombstone လုပ်တယ်။
+- Telegram Orders တွေကို `pending_review` ပြောင်းတယ်။
+- Active Round ID ပြောင်းတယ်။
+
+ဒီလို Cross-Reference ကို လိုက်ပြင်ထားတာက အားသာချက်ပါ။
+
+ဒါပေမဲ့ `saveMultipleAtomic()` ရဲ့ Return Value ကို မစစ်ဘဲ React State ကို Update လုပ်နေပါတယ်။
+
+အကယ်၍ Storage Save မအောင်မြင်ခဲ့ရင် UI မှာ ဖျက်ပြီးသားပုံပေါ်ပေမဲ့ ဆက်စပ် Data အချို့က မပြောင်းဘဲ ကျန်နိုင်ပါတယ်။
+
+### **13.2 2D Voucher Delete**
+
+`TwoDLotteryContext.tsx` လိုင်း 622–674။
+
+Voucher ကို Cancelled လုပ်ပြီး Raw Text Clip နဲ့ Telegram Order ကိုပါ Update လုပ်ပါတယ်။
+
+ဒါပေမဲ့ Save Result မအောင်မြင်တဲ့အခါလည်း `setVouchers(updatedVouchers)` ကို ဆက်ခေါ်ပါတယ်။
+
+ဒါဟာ UI State နဲ့ Storage State မတူညီနိုင်တဲ့ အကြောင်းရင်းတစ်ခု ဖြစ်ပါတယ်။
+
+### **13.3 2D Voucher Edit**
+
+လိုင်း 592–620 မှာ Customer Name ပြောင်းတဲ့အခါ Raw Text Clip ထဲက Customer Name ကိုလည်း ပြင်ပေးပါတယ်။
+
+ဒါပေမဲ့ Raw Clip ကို—
+
+```
+localStorage.setItem(
+  'shwe_mingalar_copied_raw_texts',
+  JSON.stringify(updatedClips)
+);
+```
+
+နဲ့ တိုက်ရိုက်ရေးပါတယ်။
+
+`saveStoredData()` မသုံးထားတဲ့အတွက် Raw Clip ရဲ့ `_backup` Mirror က အဟောင်းအတိုင်း ကျန်နိုင်ပါတယ်။
+
+နောက်ပိုင်း Backup Mirror Recovery လုပ်တဲ့အခါ အဟောင်း Customer Name ပြန်ပေါ်လာနိုင်တဲ့ အန္တရာယ် ရှိပါတယ်။
+
+### **13.4 Commission နဲ့ Master Agent စာရင်း ချိတ်ဆက်မှု**
+
+`src/utils/commissionUtils.ts` လိုင်း 247–289 နဲ့ 329–338။
+
+Upline Commission ကို—
+
+- `shwe_upline_commission_rates_v2`
+- `shwe_master_agents_list` ထဲက `commissionRatesByMode`
+
+နှစ်နေရာမှာ သိမ်းထားပါတယ်။
+
+ဒီနှစ်ခုကို Synchronize လုပ်ထားတာကောင်းပါတယ်။ ဒါပေမဲ့ နှစ်နေရာကို သီးခြား `localStorage.setItem()` လုပ်ထားပြီး Storage Error ကို Ignore လုပ်ထားပါတယ်။
+
+အကယ်၍ တစ်နေရာပဲ Save အောင်မြင်ခဲ့ရင် Agent Manager မှာ မြင်ရတဲ့ Commission နဲ့ တကယ်အသုံးပြုနေတဲ့ Commission မတူနိုင်ပါဘူး။
+
+ဒါကို Single Source of Truth တစ်ခုတည်း သတ်မှတ်ပြီး အခြားနေရာမှာ Reference အနေနဲ့သာ အသုံးပြုသင့်ပါတယ်။
+
+## **14. Period Closing နဲ့ Financial Audit Hash**
+
+Critical
+
+ဒီအပိုင်းကိုလည်း သေချာပြင်ဆင်ဖို့ လိုပါတယ်။
+
+`src/utils/periodGuard.ts` လိုင်း 40–60 မှာ—
+
+```
+const canonical = (v: any): string =>
+  JSON.stringify(v, Object.keys(v || {}).sort());
+```
+
+ဆိုတဲ့ Function ကို သုံးထားပါတယ်။
+
+ဒီ Function မှာ `JSON.stringify()` ရဲ့ Replacer Array ကို သုံးထားတဲ့အတွက် Object ရဲ့ အပေါ်ဆုံး Level မှာ မပါတဲ့ Nested Property တွေကို Hash တွက်တဲ့အခါ ချန်ထားနိုင်ပါတယ်။
+
+ဥပမာ Voucher တစ်စောင်မှာ—
+
+```
+{
+  "id": "v1",
+  "items": [
+    {
+      "number": "25",
+      "amount": 5000
+    }
+  ]
+}
+```
+
+ရှိတယ်ဆိုပါစို့။
+
+Voucher အပေါ်ဆုံး Level မှာ `number` နဲ့ `amount` မပါလို့ Nested Item ရဲ့ ဒီ Field တွေကို Hash တွက်တဲ့အခါ မထည့်သွင်းနိုင်တဲ့ အခြေအနေ ဖြစ်နိုင်ပါတယ်။
+
+ဒါကြောင့်—
+
+- Voucher ရဲ့ ထိုးကြေးပြောင်းသွားတာ
+- ဂဏန်းပြောင်းသွားတာ
+- Football Selection ပြောင်းသွားတာ
+
+တွေကို Hash က မသိနိုင်တဲ့ အန္တရာယ် ရှိပါတယ်။
+
+**Period Closing Hash က Financial Data အပြည့်အစုံကို ကာကွယ်နိုင်ရပါမယ်။**
+
+ဖြေရှင်းဖို့ Nested Object/Array အားလုံးကို Recursive Canonical JSON ပြောင်းပြီးမှ Hash တွက်သင့်ပါတယ်။
+
+နောက်ထပ် ပြဿနာတစ်ခုက `PeriodContext.tsx` လိုင်း 84–95 မှာ Period Reopen လုပ်တဲ့အခါ Audit Log သိမ်းတာ မအောင်မြင်လည်း Error ကို Ignore လုပ်ပြီး Period Closing ကို ဖယ်ရှားသွားနိုင်ပါတယ်။
+
+ဒါကြောင့် Reopen ဖြစ်သွားပေမဲ့ Reopen Audit Log မရှိတဲ့ အခြေအနေ ဖြစ်နိုင်ပါတယ်။
+
+## **15. Migration နဲ့ Startup Recovery**
+
+### **15.1 Phone Purge Migration က Save မအောင်မြင်လည်း Migration ပြီးကြောင်း မှတ်နိုင်တယ်**
+
+`src/utils/migrationUtils.ts` လိုင်း 71–77 မှာ—
+
+```
+saveBatchTransactional(updates);
+localStorage.setItem(MIGRATION_FLAG_KEY, 'true');
+```
+
+လို့ ရေးထားပါတယ်။
+
+`saveBatchTransactional()` က `false` ပြန်ပေးလည်း Migration Flag ကို `true` လုပ်ပါတယ်။
+
+အဲဒီလိုဖြစ်ရင် Customer Phone ဖယ်ရှားခြင်း မပြီးသေးပေမဲ့ နောက်တစ်ကြိမ် App ဖွင့်တဲ့အခါ Migration ပြန်မလုပ်တော့ပါဘူး။
+
+ဒီပြဿနာက Financial Ledger ကို တိုက်ရိုက်မထိခိုက်ပေမဲ့ Data Migration ရဲ့ မှန်ကန်မှုအတွက် အရေးကြီးပါတယ်။
+
+### **15.2 ID Migration က Data Reference အားလုံးကို မစစ်နိုင်သေးပါ**
+
+`src/utils/idMigration.ts` လိုင်း 18–31 မှာ ID ပြောင်းမယ့် Key စာရင်း သတ်မှတ်ထားပါတယ်။
+
+ဒါပေမဲ့ အောက်ပါအချက်တွေကို စစ်ဖို့ လိုပါတယ်။
+
+- `2d_ledger_deleted_rounds_v1` ထဲက String ID များ
+- Telegram Orders ထဲက `voucherId`
+- Master Agent ID ကို အခြားနေရာတွေက Reference လုပ်ထားမှု
+- Commission Data ထဲက Round ID
+- Raw Text Clip နဲ့ Voucher ကြား Reference
+
+ID ပြောင်းတဲ့အခါ `id`, `roundId` လို Property တွေကို ပြောင်းထားပေမဲ့ ID ကို အခြားနာမည်နဲ့ သိမ်းထားတဲ့ Reference တွေကို မပြောင်းနိုင်ပါဘူး။
+
+ဒါကြောင့် Migration ပြီးတိုင်း Orphan Reference စစ်တဲ့ Integrity Report လိုအပ်ပါတယ်။
+
+### **15.3 Startup Healer က ရည်ရွယ်ချက်ရှိရှိ Empty လုပ်ထားတဲ့ Ledger ကို ပြန်ဖြည့်နိုင်တယ်**
+
+`idMigration.ts` လိုင်း 134–160 မှာ Primary Array အလွတ်ဖြစ်နေပြီး Backup ထဲမှာ Data ရှိရင် Backup ကနေ ပြန်ဖြည့်ပါတယ်။
+
+ဒီ Logic က Corruption Recovery အတွက် အသုံးဝင်ပေမဲ့ **Empty Array ဟာ ရည်ရွယ်ချက်ရှိရှိ Empty လုပ်ထားတာလား၊ Data ပျက်သွားလို့ Empty ဖြစ်တာလားဆိုတာ မခွဲနိုင်ပါဘူး။**
+
+ဒါကြောင့် Clear လုပ်ထားတဲ့စာရင်းကို Startup Healer က ပြန်ထည့်နိုင်ပါတယ်။
+
+ဒီနေရာမှာ `lastWriteVersion`, `deleteGeneration`, `updatedAt` စတဲ့ State Version တစ်ခုခုနဲ့ စစ်ဖို့ လိုအပ်ပါတယ်။
+
+## **16. Testing — လက်ရှိ Test System ရဲ့ အားနည်းချက်**
+
+Data Integrity Tests Insufficient
+
+`package.json` ကို စစ်ကြည့်တဲ့အခါ—
+
+```
+"scripts": {
+  "build": "vite build && esbuild ...",
+  "lint": "tsc --noEmit"
+}
+```
+
+ရှိပေမဲ့ `test` Script မရှိပါဘူး။
+
+ZIP ထဲမှာ Test File အနေနဲ့ အဓိကတွေ့ရတာက `src/test-logic.ts` ဖြစ်ပါတယ်။
+
+ဒီဖိုင်ထဲမှာ—
+
+```
+for (let i = 1; i <= 105; i++) {
+  assert(true, `Integrity assertion rule check #${i}`);
+}
+```
+
+ဆိုတဲ့ အပိုင်းရှိပါတယ်။
+
+ဒီ 105 ခုက တကယ့် Data Integrity Test မဟုတ်ပါဘူး။ အမြဲ `true` ဖြစ်နေတဲ့ Assertion တွေပါ။
+
+ဒါကြောင့် “123 Assertions Passed” လို့ ပြရုံနဲ့—
+
+- Delete မှန်တယ်။
+- Restore မှန်တယ်။
+- Backup ပြည့်စုံတယ်။
+- Duplicate မရှိဘူး။
+- Orphan Reference မရှိဘူး။
+
+လို့ မသတ်မှတ်နိုင်ပါဘူး။
+
+အထူးသဖြင့် အောက်ပါ Test တွေကို တကယ်ရေးဖို့ လိုပါတယ်။
+
+| Test Case       | စစ်ဆေးရမည့်ရလဒ်                                     |
+| --------------- | --------------------------------------------------- |
+| Delete Voucher  | Primary / Backup / Raw Clip / Telegram တူညီမှု      |
+| Delete Round    | Voucher / Forward / Commission / Raw Clip Reference |
+| Edit Voucher    | Ledger နဲ့ ဆက်စပ်စာရင်းအားလုံး Update ဖြစ်မှု       |
+| Clear All       | ရည်ရွယ်ထားတဲ့ Data အားလုံးသာ ရှင်းလင်းမှု           |
+| Backup Export   | Key တိုင်း ပါဝင်မှု၊ Count၊ Hash                    |
+| Restore Fresh   | Backup နဲ့ အတိအကျ တူညီမှု                           |
+| Restore Merge   | Duplicate မဖြစ်မှု၊ Tombstone မပျောက်မှု            |
+| Restore Replace | မလိုအပ်တဲ့ အဟောင်း Key မကျန်မှု                     |
+| Restore Failure | မူလအခြေအနေ ပြန်ရမှု                                 |
+| Recovery        | အဟောင်း Data ပြန်မပေါ်မှု                           |
+| Restart         | Data မပျောက်၊ မထပ်၊ မပြောင်းမှု                     |
+| Round Reference | Voucher / Forward / Round ID တူညီမှု                |
+
+**မှတ်ချက်:** ဒီ ZIP ကို Source Code အဖြစ် စစ်ဆေးထားတာဖြစ်ပြီး Dependency Install လုပ်ပြီး Build/Runtime Test မလုပ်ရသေးပါ။ ဒါကြောင့် အထက်ပါပြဿနာတွေဟာ Source Code မှာ တွေ့ရတဲ့ Logic Defects နဲ့ အန္တရာယ်များဖြစ်ပြီး လက်တွေ့အသုံးပြုနေတဲ့ စက်ထဲမှာ Data ပျက်နေပြီလို့ အတည်ပြုထားတာ မဟုတ်ပါဘူး။
+
+# **17. အရေးကြီးဆုံး ပြဿနာများကို ဦးစားပေးအဆင့်ခွဲခြင်း**
+
+အခုအချိန်မှာ အားလုံးကို တစ်ပြိုင်တည်း ပြင်ဖို့ မအကြံပြုပါဘူး။ အောက်ပါအစီအစဉ်အတိုင်း ပြင်သင့်ပါတယ်။
+
+| ဦးစားပေး | ပြဿနာ                               | ဖြစ်နိုင်တဲ့အကျိုးဆက်                   |
+| -------- | ----------------------------------- | --------------------------------------- |
+| P0       | Batch Transaction Rollback          | Primary / Backup မတူညီမှု               |
+| P0       | Empty Array Backup Recovery         | ဖျက်ထားတဲ့စာရင်း ပြန်ပေါ်မှု            |
+| P0       | Restore Merge Tombstone             | ဖျက်ထားတဲ့ Voucher ပြန်အသက်ဝင်မှု       |
+| P0       | Replace All Incomplete              | အဟောင်း Key များ ကျန်ရှိမှု             |
+| P0       | Backup Key Coverage                 | Data မပါဘဲ Backup ဖြစ်မှု               |
+| P0       | Deleted Round ID Merge              | Round အဟောင်း ပြန်ပေါ်မှု               |
+| P0       | Recovery Success Without Save Check | မသိဘဲ Data ပျောက်မှု                    |
+| P0       | Period Nested Hash                  | Financial Change မသိနိုင်မှု            |
+| P1       | Raw Clip Rebuild Duplicate          | Voucher ထပ်ခြင်း                        |
+| P1       | Backup Mirror Recovery              | Tombstone ဖျက်ပြီး ပြန်အသက်ဝင်မှု       |
+| P1       | Emergency Snapshot Telegram         | Telegram Data ပျောက်မှု                 |
+| P1       | Duplicate Heuristic                 | တကယ့် Voucher ကို မှားဖျက်မှု           |
+| P1       | Cross-Module Delete Persistence     | ဆက်စပ်စာရင်း မတူညီမှု                   |
+| P1       | Commission Master Agent Sync        | Commission မတူညီမှု                     |
+| P2       | ID Migration References             | Orphan Reference                        |
+| P2       | Period Reopen Audit                 | Audit History မပြည့်စုံမှု              |
+| P2       | Automated Integrity Tests           | ပြဿနာတွေ ပြန်မဖြစ်အောင် မကာကွယ်နိုင်မှု |
+
+# **18. ကျွန်တော့်ရဲ့ နောက်ဆုံးသုံးသပ်ချက်**
+
+ဒီ App မှာ Data Protection အတွက် ကြိုးစားထားတဲ့ အရာတွေ အများကြီးရှိပါတယ်။
+
+- Primary / Backup Mirror
+- Tombstone Delete
+- Restore Points
+- IndexedDB Snapshot
+- Backup V2
+- SHA-256 Hash
+- Duplicate Detection
+- ID Migration
+- Emergency Recovery
+- Raw Text Reconstruction
+
+ဒါတွေဟာ ကောင်းတဲ့အခြေခံတွေပါ။
+
+ဒါပေမဲ့ အဓိကပြဿနာက **Data Protection Feature တွေ တစ်ခုချင်းစီ ရှိနေသော်လည်း တစ်ခုနဲ့တစ်ခုရဲ့ စည်းမျဉ်းတွေ မကိုက်ညီသေးတာ** ဖြစ်ပါတယ်။
+
+ဥပမာ—
+
+- Delete က Tombstone လုပ်တယ်။
+- Backup က Tombstone ကို သိမ်းထားတယ်။
+- Merge က Tombstone ကို အမြဲမလက်ခံဘူး။
+- Recovery က Tombstone အားလုံးကို ပြန်အသက်သွင်းတယ်။
+- Startup Healer က Empty Primary ကို Backup နဲ့ ပြန်ဖြည့်တယ်။
+
+ဒီလိုဖြစ်နေတဲ့အတွက် တစ်နေရာမှာ မှန်ကန်တဲ့ Data Protection လုပ်ထားပေမဲ့ နောက်တစ်နေရာက ပြန်ဖျက်ပစ်နိုင်၊ ပြန်အသက်သွင်းနိုင်ပါတယ်။
+
+**အဓိကလိုအပ်ချက်က Feature အသစ်တွေ မဟုတ်ပါဘူး။ Data Integrity Rule တစ်ခုတည်းကို App တစ်ခုလုံးမှာ လိုက်နာစေဖို့ပါ။**
+
+## **19. ဘယ်လိုပြင်သင့်သလဲ**
+
+ကျွန်တော်အကြံပြုတဲ့ အစီအစဉ်က ဒီလိုပါ။
+
+1. **Phase A — Read-only Data Integrity Audit**
+
+   လက်ရှိ Data ကို မပြောင်းဘဲ Primary/Backup မတူတာ၊ Duplicate ID၊ Duplicate Voucher Number၊ Orphan Voucher၊ Orphan Forward၊ Missing Round၊ Broken Reference တွေကို ရှာဖွေပြပါ။
+2. **Phase B — Storage Transaction Correction**
+
+   `saveBatchTransactional()`၊ `saveStoredData()` နဲ့ Save Result Handling ကို ပြင်ပါ။ မအောင်မြင်ရင် UI State ကိုလည်း မပြောင်းစေရပါ။
+3. **Phase C — Delete / Edit / Cross-Reference Consistency**
+
+   2D / 3D / Football အားလုံးမှာ Delete / Edit လုပ်တဲ့အခါ ဆက်စပ် Data အားလုံး မှန်ကန်စွာ ပြောင်းလဲမှုရှိစေရန် ပြင်ပါ။
+4. **Phase D — Backup / Restore Integrity**
+
+   Full Backup Coverage၊ Merge၊ Replace၊ Fresh Restore၊ Post-Restore Validation နဲ့ Rollback ကို ပြင်ပါ။
+5. **Phase E — Recovery & Duplicate Correction**
+
+   Tombstone Recovery၊ Mirror Recovery၊ Raw Clip Recovery နဲ့ Duplicate Detection ကို တစ်ခုချင်း ပြင်ပါ။
+6. **Phase F — Automated Tests & Final Verification**
+
+   အထက်ပါအဆင့်အားလုံးကို Test Case အမှန်တွေနဲ့ စမ်းသပ်ပြီး Regression Test လုပ်ပါ။
+
+**အခုချက်ချင်း မလုပ်သင့်တာတစ်ခုရှိပါတယ်။** Backup Mirror Recovery၊ Recover Tombstoned Records နဲ့ Raw Clip Rebuild တွေကို လက်ရှိ Data မှာ စမ်းသပ်ဖို့အတွက် အရင်ဆုံး လက်ရှိအခြေအနေကို လုံခြုံတဲ့ Backup တစ်ခုအဖြစ် သိမ်းထားပါ။ အခုတွေ့ထားတဲ့ Logic အရ ဒီ Recovery Function တွေက မလိုအပ်တဲ့စာရင်းတွေကို ပြန်အသက်သွင်းနိုင်ပါတယ်။
+
+ကျွန်တော့်အမြင်အရ အရင်ဆုံးလုပ်ရမှာ **Phase A — Read-only Data Integrity Audit** ပါ။ အဲဒါက သင့်လက်ရှိ Data ကို မထိခိုက်စေဘဲ ဘယ်စာရင်းတွေ မှားနေပြီလဲ၊ ဘယ် Key တွေ မတူဘူးလဲ၊ ဘယ် Reference တွေ ပြတ်နေပြီလဲဆိုတာကို အမှန်တကယ် စစ်ထုတ်ပေးနိုင်ပါလိမ့်မယ်။
+
+ဒီအဆင့်မှာ အရင်ဆုံး Data ကို မပြင်ပါဘူး။ ဘာမှ မဖျက်ပါဘူး။ ဘယ်စာရင်းကိုမှ Auto-Recovery မလုပ်ပါဘူး။ **ပြဿနာစာရင်း၊ သက်ဆိုင်ရာ Record ID၊ မတူညီတဲ့တန်ဖိုး၊ ဖြစ်နိုင်တဲ့အကြောင်းရင်းနဲ့ ပြင်ဆင်ရန် အကြံပြုချက်** တွေကိုပဲ Report ထုတ်ပေးစေချင်ပါတယ်။

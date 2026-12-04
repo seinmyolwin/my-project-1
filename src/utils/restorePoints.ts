@@ -7,6 +7,8 @@
  * read-back verification, rule-based pruning, and safe rollback safeguards.
  */
 
+import { isKeyIntentionallyEmpty, saveBatchTransactional, saveRawBatchTransactional } from './storage';
+
 export interface RestorePoint {
   id: string; // uuid
   createdAt: string; // ISO date string
@@ -113,10 +115,17 @@ export function isInternalRestorePointKey(key: string): boolean {
 export function isAppKeyForDeletion(key: string): boolean {
   if (!key) return false;
   if (isInternalRestorePointKey(key)) return false;
+  if (key.includes('telegram')) return false;
   return (
     key.startsWith('3d_ledger_') ||
     key.startsWith('2d_ledger_') ||
     key.startsWith('football_ledger_') ||
+    key === 'period_closings_v1' ||
+    key === 'shwe_period_reopen_audit_log' ||
+    key === 'master_bookie_dealer_mode_v1' ||
+    key === 'shwe_storage_intentional_empty_v1' ||
+    key.startsWith('voucher_counter_') ||
+    key.startsWith('forward_counter_') ||
     key === 'shwe_master_agents_list' ||
     key === 'bookie_custom_command_rules_v2' ||
     key.startsWith('shwe_customer_commissions_') ||
@@ -132,7 +141,6 @@ export function isAppKeyForDeletion(key: string): boolean {
     key.includes('settings') ||
     key.includes('security') ||
     key.includes('_pin') ||
-    key.includes('telegram') ||
     key.includes('_draft_') ||
     key.includes('rule_confirmed') ||
     key.startsWith('pre_migration_snapshot') ||
@@ -561,61 +569,33 @@ export async function restoreFromRestorePoint(id: string): Promise<{
   const storage = getStorage();
 
   // 1. Capture current state as 'before-rollback' point first
-  const beforeRollback = await createRestorePoint('before-rollback', {
+  await createRestorePoint('before-rollback', {
     targetId: id,
     targetReason: targetPoint.reason
   });
 
-  // 2. Identify all current app keys that are eligible for deletion if absent in target point
-  const currentAppKeys: string[] = [];
+  // 2. Identify current app keys eligible for deletion if absent in target point
+  // Strictly preserve excludedKeys (e.g., telegram config/orders) and non-app keys
+  const excludedSet = new Set(targetPoint.excludedKeys || []);
+  const keysToRemove: string[] = [];
   for (let i = 0; i < storage.length; i++) {
     const k = storage.key(i);
-    if (k && isAppKeyForDeletion(k)) {
-      currentAppKeys.push(k);
+    if (k && isAppKeyForDeletion(k) && !excludedSet.has(k) && !(k in targetPoint.keys)) {
+      keysToRemove.push(k);
     }
   }
 
-  try {
-    // Write all keys from target point
-    for (const [k, v] of Object.entries(targetPoint.keys)) {
-      storage.setItem(k, v);
-    }
-
-    // Rollback safety: ONLY remove keys matching app patterns that did not exist in target point.
-    // Unrelated non-app keys (browser extensions, third-party localStorage) are preserved!
-    for (const k of currentAppKeys) {
-      if (!(k in targetPoint.keys)) {
-        storage.removeItem(k);
-      }
-    }
-
-    // 3. Verify write-all
-    for (const [k, expectedVal] of Object.entries(targetPoint.keys)) {
-      const readVal = storage.getItem(k);
-      if (readVal !== expectedVal) {
-        throw new Error(`Verification failed for key "${k}": value mismatch after restore.`);
-      }
-    }
-    for (const k of currentAppKeys) {
-      if (!(k in targetPoint.keys) && storage.getItem(k) !== null) {
-        throw new Error(`Verification failed: extra app key "${k}" was not removed.`);
-      }
-    }
-
-    return {
-      success: true,
-      message: `Restore point ${id} (${targetPoint.reason}, ${targetPoint.createdAt}) အား အောင်မြင်စွာ ပြန်လည်သွင်းယူပြီးပါပြီ`,
-      keyCount: targetPoint.keyCount,
-      bytes: targetPoint.bytes
-    };
-  } catch (err: any) {
-    console.error('[RestorePoint] Write-all verification failed! Rolling back to before-rollback snapshot...', err);
-    // Rollback from beforeRollback snapshot
-    for (const [k, v] of Object.entries(beforeRollback.keys)) {
-      storage.setItem(k, v);
-    }
-    throw new Error(`Restore failed and was safely rolled back: ${err?.message || 'Verification error'}`);
+  const ok = saveRawBatchTransactional(targetPoint.keys, { keysToRemove });
+  if (!ok) {
+    throw new Error('Restore failed and was safely rolled back: Storage write or verification error');
   }
+
+  return {
+    success: true,
+    message: `Restore point ${id} (${targetPoint.reason}, ${targetPoint.createdAt}) အား အောင်မြင်စွာ ပြန်လည်သွင်းယူပြီးပါပြီ`,
+    keyCount: targetPoint.keyCount,
+    bytes: targetPoint.bytes
+  };
 }
 
 export interface SnapshotDataSummary {
@@ -715,24 +695,37 @@ export async function restoreFromSnapshotKeys(
   keysMap: Record<string, string>,
   label: string
 ): Promise<{ success: boolean; message: string; restoredKeys: number }> {
-  const storage = getStorage();
   try {
     await createRestorePoint('before-rollback', { source: 'emergency-snapshot', label });
   } catch (err) {
     console.warn('[Restore] Could not create before-rollback snapshot:', err);
   }
 
-  let restoredKeys = 0;
+  const rawUpdates: Record<string, string> = {};
   for (const [k, v] of Object.entries(keysMap)) {
     if (isInternalRestorePointKey(k)) continue;
-    if (k.startsWith('pre_restore_snapshot_')) continue;
+    if (k.startsWith('pre_restore_snapshot_') || k.startsWith('pre_migration_snapshot') || k.startsWith('pre_phone_purge_snapshot')) continue;
     if (typeof v === 'string') {
-      storage.setItem(k, v);
-      if (!k.endsWith('_backup') && (k.startsWith('3d_ledger_') || k.startsWith('2d_ledger_') || k.startsWith('football_ledger_'))) {
-        storage.setItem(`${k}_backup`, v);
-      }
-      restoredKeys++;
+      rawUpdates[k] = v;
     }
+  }
+
+  const restoredKeys = Object.keys(rawUpdates).length;
+  if (restoredKeys === 0) {
+    return {
+      success: false,
+      message: `${label} ထဲတွင် ပြန်သွင်းနိုင်သော ဒေတာ မတွေ့ပါ`,
+      restoredKeys: 0
+    };
+  }
+
+  const ok = saveRawBatchTransactional(rawUpdates);
+  if (!ok) {
+    return {
+      success: false,
+      message: `${label} မှ ဒေတာပြန်သွင်းရာတွင် Storage သိမ်းဆည်းမှု မအောင်မြင်ပါ (မူလဒေတာများကို ပြန်လည်ထိန်းသိမ်းထားပါသည်)`,
+      restoredKeys: 0
+    };
   }
 
   return {
@@ -747,6 +740,71 @@ export interface BackupMirrorMismatch {
   backupKey: string;
   primaryCount: number;
   backupCount: number;
+  recoverableItemsCount: number;
+}
+
+const recordTimestampMs = (item: any): number => {
+  if (!item || typeof item !== 'object') return 0;
+  return Date.parse(item.updatedAt || item.deletedAt || item.createdAt || '') || 0;
+};
+
+const isItemTombstoned = (item: any): boolean =>
+  Boolean(item && (item.deletedAt || item.status === 'cancelled'));
+
+/**
+ * Safely merges primary array with `_backup` array without resurrecting primary tombstones
+ * or overwriting newer primary edits with stale `_backup` entries.
+ */
+function mergeMirrorArraysSafely(primaryArr: any[], backupArr: any[]): {
+  merged: any[];
+  recoverableItemsCount: number;
+} {
+  const byId = new Map<string, any>();
+  const noIdItems: any[] = [];
+  for (const item of primaryArr) {
+    if (!item) continue;
+    if (item.id) byId.set(item.id, item);
+    else noIdItems.push(item);
+  }
+
+  let recoverableItemsCount = 0;
+  for (const bk of backupArr) {
+    if (!bk || !bk.id) continue;
+    const pr = byId.get(bk.id);
+    if (!pr) {
+      // Missing from primary entirely -> recoverable (unless backup itself is tombstoned, still preserve tombstone history)
+      byId.set(bk.id, bk);
+      if (!isItemTombstoned(bk)) {
+        recoverableItemsCount++;
+      }
+      continue;
+    }
+
+    const prTomb = isItemTombstoned(pr);
+    const bkTomb = isItemTombstoned(bk);
+    const prTs = recordTimestampMs(pr);
+    const bkTs = recordTimestampMs(bk);
+
+    // Never resurrect a tombstoned primary record unless _backup has a strictly newer non-tombstone update
+    if (prTomb && !bkTomb) {
+      if (bkTs > prTs && pr.updatedAt) {
+        byId.set(bk.id, bk);
+        recoverableItemsCount++;
+      }
+      continue;
+    }
+
+    // If backup is strictly newer active record over primary active record, take backup
+    if (!prTomb && !bkTomb && bkTs > prTs) {
+      byId.set(bk.id, bk);
+      recoverableItemsCount++;
+    }
+  }
+
+  return {
+    merged: [...Array.from(byId.values()), ...noIdItems],
+    recoverableItemsCount
+  };
 }
 
 export function detectRecoverableBackupMirrors(): BackupMirrorMismatch[] {
@@ -761,11 +819,21 @@ export function detectRecoverableBackupMirrors(): BackupMirrorMismatch[] {
   ];
   const mismatches: BackupMirrorMismatch[] = [];
   for (const k of targetKeys) {
+    if (isKeyIntentionallyEmpty(k)) continue;
     const bk = `${k}_backup`;
-    const primaryCount = countActiveArrayItems(storage.getItem(k));
-    const backupCount = countActiveArrayItems(storage.getItem(bk));
-    if (backupCount > primaryCount) {
-      mismatches.push({ primaryKey: k, backupKey: bk, primaryCount, backupCount });
+    const primaryArr = parseArraySafe(storage.getItem(k));
+    const backupArr = parseArraySafe(storage.getItem(bk));
+    if (backupArr.length === 0) continue;
+
+    const { recoverableItemsCount } = mergeMirrorArraysSafely(primaryArr, backupArr);
+    if (recoverableItemsCount > 0) {
+      mismatches.push({
+        primaryKey: k,
+        backupKey: bk,
+        primaryCount: countActiveArrayItems(storage.getItem(k)),
+        backupCount: countActiveArrayItems(storage.getItem(bk)),
+        recoverableItemsCount
+      });
     }
   }
   return mismatches;
@@ -775,7 +843,7 @@ export async function recoverFromBackupMirrors(): Promise<{ success: boolean; re
   const storage = getStorage();
   const mismatches = detectRecoverableBackupMirrors();
   if (mismatches.length === 0) {
-    return { success: false, restoredCount: 0, message: '_backup ထဲတွင် ပိုနေသော ဒေတာမတွေ့ပါ' };
+    return { success: false, restoredCount: 0, message: '_backup ထဲတွင် ပြန်ယူနိုင်သော ဒေတာအပို မတွေ့ပါ' };
   }
   try {
     await createRestorePoint('before-rollback', { source: 'backup-mirror-recovery' });
@@ -783,17 +851,23 @@ export async function recoverFromBackupMirrors(): Promise<{ success: boolean; re
     // ignore
   }
   let restoredCount = 0;
+  const updates: Record<string, any> = {};
   for (const m of mismatches) {
-    const val = storage.getItem(m.backupKey);
-    if (val) {
-      storage.setItem(m.primaryKey, val);
-      restoredCount += m.backupCount - m.primaryCount;
+    const primaryArr = parseArraySafe(storage.getItem(m.primaryKey));
+    const backupArr = parseArraySafe(storage.getItem(m.backupKey));
+    const { merged, recoverableItemsCount } = mergeMirrorArraysSafely(primaryArr, backupArr);
+    if (recoverableItemsCount > 0) {
+      updates[m.primaryKey] = merged;
+      restoredCount += recoverableItemsCount;
     }
+  }
+  if (Object.keys(updates).length === 0 || !saveBatchTransactional(updates)) {
+    return { success: false, restoredCount: 0, message: '_backup မှ ပြန်ယူရာတွင် Storage သိမ်းဆည်းမှု မအောင်မြင်ပါ' };
   }
   return {
     success: true,
     restoredCount,
-    message: `_backup မှ မှတ်တမ်း ${restoredCount} ခုကို ပြန်လည်ရယူပြီးပါပြီ`
+    message: `_backup မှ မှတ်တမ်း ${restoredCount} ခုကို ဘေးကင်းစွာ ပြန်လည်ရယူပြီးပါပြီ`
   };
 }
 
@@ -959,6 +1033,9 @@ export async function recoverTombstonedRecords(): Promise<{
     'football_ledger_forward_slips_v1'
   ];
 
+  const batchUpdates: Record<string, any> = {};
+  const restored2DRoundIds = new Set<string>();
+  const nowIso = new Date().toISOString();
   let recoveredCount = 0;
   for (const k of keys) {
     const primaryArr = parseArraySafe(storage.getItem(k));
@@ -975,7 +1052,10 @@ export async function recoverTombstonedRecords(): Promise<{
       if (!isTomb) return item;
       changed = true;
       recoveredCount++;
-      const copy = { ...item };
+      if (k === '2d_ledger_rounds_v1' && item.id) {
+        restored2DRoundIds.add(String(item.id));
+      }
+      const copy = { ...item, updatedAt: nowIso };
       delete copy.deletedAt;
       delete copy.deletedReason;
       delete copy.deletedBy;
@@ -986,17 +1066,17 @@ export async function recoverTombstonedRecords(): Promise<{
     });
 
     if (changed) {
-      const json = JSON.stringify(restored);
-      storage.setItem(k, json);
-      storage.setItem(`${k}_backup`, json);
+      batchUpdates[k] = restored;
     }
   }
 
-  // Also clear 2d_ledger_deleted_rounds_v1 if rounds were restored
-  const delRounds = parseArraySafe(storage.getItem('2d_ledger_deleted_rounds_v1'));
-  if (delRounds.length > 0 && recoveredCount > 0) {
-    storage.setItem('2d_ledger_deleted_rounds_v1', '[]');
-    storage.setItem('2d_ledger_deleted_rounds_v1_backup', '[]');
+  // Only remove restored 2D round IDs from 2d_ledger_deleted_rounds_v1 (preserve other deleted rounds!)
+  if (restored2DRoundIds.size > 0) {
+    const delRounds = parseArraySafe(storage.getItem('2d_ledger_deleted_rounds_v1'));
+    const remainingDelRounds = delRounds.filter((rid: any) => !restored2DRoundIds.has(String(rid)));
+    if (remainingDelRounds.length !== delRounds.length) {
+      batchUpdates['2d_ledger_deleted_rounds_v1'] = remainingDelRounds;
+    }
   }
 
   if (recoveredCount === 0) {
@@ -1004,6 +1084,14 @@ export async function recoverTombstonedRecords(): Promise<{
       success: false,
       recoveredCount: 0,
       message: 'ဖျက်မိထားသော (Tombstoned) မှတ်တမ်း မတွေ့ရှိပါ'
+    };
+  }
+
+  if (!saveBatchTransactional(batchUpdates)) {
+    return {
+      success: false,
+      recoveredCount: 0,
+      message: 'Tombstone မှတ်တမ်းများ ပြန်ဖော်ရာတွင် Storage သိမ်းဆည်းမှု မအောင်မြင်ပါ'
     };
   }
 

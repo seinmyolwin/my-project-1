@@ -279,26 +279,39 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return fwd;
     });
 
-    let remainingRawClips: any[] = [];
-    try {
-      const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
-      if (rawStored) {
-        const parsed = JSON.parse(rawStored);
-        if (Array.isArray(parsed)) {
-          remainingRawClips = parsed.map((c: any) => matchIdsToDelete.has(c.matchId) ? ({ ...c, deletedAt: nowIso }) : c);
-        }
-      }
-    } catch {
-      // ignore
-    }
-
-    saveMultipleAtomic({
+    const toSave: Record<string, any> = {
       [STORAGE_KEYS.LEAGUES_FOOTBALL]: updatedLeagues,
       [STORAGE_KEYS.MATCHES_FOOTBALL]: updatedMatches,
       [STORAGE_KEYS.SLIPS_FOOTBALL]: updatedSlips,
-      [STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL]: updatedFwds,
-      'shwe_mingalar_copied_raw_texts': remainingRawClips
-    });
+      [STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL]: updatedFwds
+    };
+
+    let rawClipsChanged = false;
+    try {
+      const parsed = loadStoredData<any[]>('shwe_mingalar_copied_raw_texts', []);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const remainingRawClips = parsed.map((c: any) => {
+          if (c && matchIdsToDelete.has(c.matchId) && !c.deletedAt) {
+            rawClipsChanged = true;
+            return { ...c, deletedAt: nowIso, deletedReason: 'league-deleted' };
+          }
+          return c;
+        });
+        if (rawClipsChanged) {
+          toSave['shwe_mingalar_copied_raw_texts'] = remainingRawClips;
+        }
+      }
+    } catch {
+      // ignore malformed raw clips without overwriting
+    }
+
+    const saved = saveMultipleAtomic(toSave);
+    if (!saved) {
+      throw new Error('လိဂ်ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+    }
+    if (rawClipsChanged && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+    }
 
     setLeagues(updatedLeagues);
     setMatches(updatedMatches);
@@ -569,7 +582,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       // ignore
     }
-    const maxSeq = slips.reduce((max, s) => {
+    const maxSeq = rawSlips.reduce((max, s) => {
       const match = s.slipNo?.match(/\d+$/);
       return match ? Math.max(max, parseInt(match[0], 10)) : max;
     }, 0);
@@ -592,7 +605,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
     setSlips(prev => [newSlip, ...prev]);
     return newSlip;
-  }, [slips, settings.defaultCustomerDiscount]);
+  }, [slips, rawSlips, settings.defaultCustomerDiscount]);
 
   const updateSlip = useCallback((id: string, data: Partial<FootballSlip>) => {
     const existingSlip = rawSlips.find(s => s.id === id);
@@ -601,16 +614,17 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     if (existingSlip && data.customerName && data.customerName !== existingSlip.customerName) {
       try {
-        const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
-        if (rawStored) {
-          const parsed = JSON.parse(rawStored);
-          if (Array.isArray(parsed)) {
-            const updatedClips = parsed.map((c: any) =>
-              ((!c.category || c.category === 'football') && (c.voucherNumber === existingSlip.slipNo || c.voucherNumber === id))
-                ? { ...c, customerName: data.customerName }
-                : c
-            );
-            localStorage.setItem('shwe_mingalar_copied_raw_texts', JSON.stringify(updatedClips));
+        const parsedClips = loadStoredData<any[]>('shwe_mingalar_copied_raw_texts', []);
+        if (Array.isArray(parsedClips) && parsedClips.length > 0) {
+          let clipsChanged = false;
+          const updatedClips = parsedClips.map((c: any) => {
+            if (c && (!c.category || c.category === 'football') && (c.voucherNumber === existingSlip.slipNo || c.voucherNumber === id)) {
+              clipsChanged = true;
+              return { ...c, customerName: data.customerName };
+            }
+            return c;
+          });
+          if (clipsChanged && saveStoredData('shwe_mingalar_copied_raw_texts', updatedClips) && typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
           }
         }
@@ -637,49 +651,62 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         : f
     );
 
-    let remainingRawClips: any[] = [];
+    const toSave: Record<string, any> = {
+      [STORAGE_KEYS.SLIPS_FOOTBALL]: updatedSlips,
+      [STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL]: updatedForwardSlips
+    };
+
+    let rawClipsChanged = false;
     try {
-      const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
-      if (rawStored) {
-        const parsed = JSON.parse(rawStored);
-        if (Array.isArray(parsed)) {
-          remainingRawClips = parsed.map((c: any) =>
-            ((!c.category || c.category === 'football') && (c.voucherNumber === target.slipNo || c.voucherNumber === id || c.voucherNumber === `FB-${id}`) && !c.deletedAt)
-              ? ({ ...c, deletedAt: nowIso, deletedReason: reason })
-              : c
-          );
+      const parsed = loadStoredData<any[]>('shwe_mingalar_copied_raw_texts', []);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const remainingRawClips = parsed.map((c: any) => {
+          if (c && (!c.category || c.category === 'football') && (c.voucherNumber === target.slipNo || c.voucherNumber === id || c.voucherNumber === `FB-${id}`) && !c.deletedAt) {
+            rawClipsChanged = true;
+            return { ...c, deletedAt: nowIso, deletedReason: reason };
+          }
+          return c;
+        });
+        if (rawClipsChanged) {
+          toSave['shwe_mingalar_copied_raw_texts'] = remainingRawClips;
         }
       }
     } catch {
-      // ignore
+      // ignore malformed raw clips without overwriting
     }
 
-    let updatedTelegramOrders: any[] = [];
-    const toSave: Record<string, any> = {
-      [STORAGE_KEYS.SLIPS_FOOTBALL]: updatedSlips,
-      [STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL]: updatedForwardSlips,
-      'shwe_mingalar_copied_raw_texts': remainingRawClips
-    };
+    let telegramChanged = false;
     try {
       const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
       if (tgStored) {
         const parsed = JSON.parse(tgStored);
         if (Array.isArray(parsed)) {
-          updatedTelegramOrders = parsed.map((o: any) => {
+          const updatedTelegramOrders = parsed.map((o: any) => {
             if (o.voucherId === id || (target.slipNo && o.notes && o.notes.includes(target.slipNo))) {
+              telegramChanged = true;
               return { ...o, status: 'pending_review', voucherId: undefined };
             }
             return o;
           });
-          toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = updatedTelegramOrders;
+          if (telegramChanged) {
+            toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = updatedTelegramOrders;
+          }
         }
       }
     } catch {
       // ignore
     }
 
-    saveMultipleAtomic(toSave);
-    window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+    const saved = saveMultipleAtomic(toSave);
+    if (!saved) {
+      throw new Error('ဘောလုံးစလစ် ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+    }
+    if (rawClipsChanged && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+    }
+    if (telegramChanged && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_telegram_orders_updated'));
+    }
 
     setSlips(updatedSlips);
     setForwardSlips(updatedForwardSlips);
@@ -703,8 +730,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           .filter(f => f.slipId === finalSlipId)
           .reduce((sum, f) => sum + f.stakeAmount, 0);
         if (existingForwarded + slipData.stakeAmount > parentSlip.stakeAmount) {
-          alert(`ဒိုင်လွှဲငွေ ပမာဏသည် ဘောင်ချာ၏ ထိုးကြေးငွေ (${parentSlip.stakeAmount}) ထက် ကျော်လွန်၍ မရပါ!`);
-          return null;
+          throw new Error(`ဒိုင်လွှဲငွေ ပမာဏသည် ဘောင်ချာ၏ ထိုးကြေးငွေ (${parentSlip.stakeAmount}) ထက် ကျော်လွန်၍ မရပါ!`);
         }
       }
     }
@@ -717,6 +743,11 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       // ignore
     }
+    const maxSeqFwd = rawForwardSlips.reduce((max, f) => {
+      const match = f.slipNo?.match(/\d+$/);
+      return match ? Math.max(max, parseInt(match[0], 10)) : max;
+    }, 0);
+    counter = Math.max(counter, maxSeqFwd + 1);
     localStorage.setItem('forward_counter_fb_v1', String(counter));
     const pad = String(counter).padStart(6, '0');
 
@@ -740,7 +771,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
     setForwardSlips(prev => [newSlip, ...prev]);
     return newSlip;
-  }, [forwardSlips, slips, settings.defaultCommissionRate]);
+  }, [forwardSlips, rawForwardSlips, slips, settings.defaultCommissionRate]);
 
   const deleteForwardSlip = useCallback((id: string, reason: string = 'user-deleted') => {
     const existingFwd = rawForwardSlips.find(f => f.id === id);
@@ -749,9 +780,12 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     const nowIso = new Date().toISOString();
     const updated = rawForwardSlips.map(f => f.id === id ? { ...f, deletedAt: nowIso, deletedReason: reason } as any : f);
-    saveMultipleAtomic({
+    const saved = saveMultipleAtomic({
       [STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL]: updated
     });
+    if (!saved) {
+      throw new Error('ဘောလုံး အထက်တင်စလစ် ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+    }
     setForwardSlips(updated);
   }, [rawForwardSlips]);
 
