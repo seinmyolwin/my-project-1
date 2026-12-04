@@ -9,6 +9,7 @@ import {
   detectRecoverableBackupMirrors
 } from '../utils/restorePoints';
 import { EmergencyRestoreExplorer } from './EmergencyRestoreExplorer';
+import { BackupFileImportTrigger } from './BackupFileImportModal';
 
 interface FirstTimePinSetupModalProps {
   isOpen: boolean;
@@ -138,6 +139,12 @@ export const FirstTimePinSetupModal: React.FC<FirstTimePinSetupModalProps> = ({
               </button>
             </div>
           )}
+
+          <BackupFileImportTrigger
+            buttonLabel="အရင်ဗားရှင်း Backup ဖိုင် (.rhmg / .json) ပြန်သွင်းမည်"
+            subLabel="ဖုန်းဟောင်းမှ Backup ဖိုင်ရှိပါက ဤနေရာမှ တိုက်ရိုက်ပြန်သွင်းနိုင်ပါသည်"
+            variant="light"
+          />
 
           {errorMsg && (
             <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold rounded-xl p-2.5 flex items-center gap-2">

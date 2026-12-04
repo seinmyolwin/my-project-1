@@ -5,7 +5,7 @@
  */
 import { encryptBackupV2, decryptBackupV2 } from './cryptoBackup';
 import { computeSha256Digest } from './tombstoneUtils';
-import { createRestorePoint } from './restorePoints';
+import { createRestorePoint, freeLocalStorageRestoreCachesIfSafe } from './restorePoints';
 import { getDeviceShortCode } from './deviceId';
 
 import { isKeyIntentionallyEmpty, saveRawBatchTransactional } from './storage';
@@ -180,12 +180,58 @@ export function checksumOf(str: string): string {
   return Math.abs(hash).toString(16).padStart(8, '0');
 }
 
-export function parseV2Plaintext(json: string): { manifest: any; entities: Record<string, string> } {
+export function parseV2Plaintext(json: string): { manifest: any; entities: Record<string, string>; rawEntities?: any } {
   const obj = JSON.parse(json);
-  if (!obj || !obj.manifest || obj.manifest.schemaVersion !== 2 || !obj.entities || typeof obj.entities !== 'object') {
+  if (!obj || typeof obj !== 'object') {
     throw new Error('Backup v2 schema မှားယွင်းနေပါသည်');
   }
-  return { manifest: obj.manifest, entities: obj.entities };
+
+  // Format A: Standard V2 ({ manifest, entities })
+  if (obj.manifest && typeof obj.manifest === 'object' && obj.entities && typeof obj.entities === 'object') {
+    const schemaVer = obj.manifest.schemaVersion;
+    if (schemaVer !== undefined && schemaVer !== 2 && schemaVer !== 1 && schemaVer !== '2' && schemaVer !== '2.0') {
+      throw new Error('Backup v2 schema မှားယွင်းနေပါသည်');
+    }
+    const normalizedEntities: Record<string, string> = {};
+    for (const [k, v] of Object.entries(obj.entities)) {
+      if (v === undefined || v === null) continue;
+      normalizedEntities[k] = typeof v === 'string' ? v : JSON.stringify(v);
+    }
+    return { manifest: obj.manifest, entities: normalizedEntities, rawEntities: obj.entities };
+  }
+
+  // Format B: Legacy backupV2.ts ({ schemaVersion: 2, entities: { rounds, vouchers, ... }, periods?, totalsHash? })
+  if (obj.schemaVersion === 2 && obj.entities && typeof obj.entities === 'object') {
+    const mappedEntities: Record<string, string> = {};
+    const ent = obj.entities as Record<string, any>;
+    const legacyKeyMap: Record<string, string> = {
+      rounds: '3d_ledger_rounds_v1',
+      vouchers: '3d_ledger_vouchers_v1',
+      forwardSlips: '3d_ledger_forward_slips_v1',
+      limits: '3d_ledger_limits_v1',
+      blocked: '3d_ledger_blocked_v1',
+      settings: '3d_ledger_settings_v1'
+    };
+    for (const [k, v] of Object.entries(ent)) {
+      if (v === undefined || v === null) continue;
+      const targetKey = legacyKeyMap[k] || k;
+      mappedEntities[targetKey] = typeof v === 'string' ? v : JSON.stringify(v);
+    }
+    if (Array.isArray(obj.periods)) {
+      mappedEntities['period_closings_v1'] = JSON.stringify(obj.periods);
+    }
+    const manifest = {
+      schemaVersion: 2,
+      appVersion: obj.appVersion || '3.0',
+      deviceShortCode: obj.deviceShortCode || 'LEGACY',
+      exportSequence: obj.exportSequence || 0,
+      exportedAt: obj.exportedAt || new Date().toISOString(),
+      totalsHash: obj.totalsHash
+    };
+    return { manifest, entities: mappedEntities, rawEntities: obj.entities };
+  }
+
+  throw new Error('Backup v2 schema မှားယွင်းနေပါသည်');
 }
 
 // ---------- restore ----------
@@ -398,7 +444,19 @@ export function applyRestore(entities: Record<string, string>, mode: RestoreMode
       : [];
 
   const written = Object.keys(rawUpdates).length;
-  const ok = saveRawBatchTransactional(rawUpdates, { keysToRemove });
+  let ok = saveRawBatchTransactional(rawUpdates, { keysToRemove });
+  if (!ok) {
+    // Large-payload 5 MB quota resilience: if total payload exceeds 50 KB and double-writing _backup mirrors
+    // overflowed browser localStorage quota, drop _backup mirrors cleanly and write primary keys atomically.
+    const totalBytes = Object.entries(rawUpdates).reduce((sum, [k, v]) => sum + k.length + v.length, 0);
+    if (totalBytes > 50_000) {
+      ok = saveRawBatchTransactional(rawUpdates, {
+        keysToRemove,
+        skipBackupMirror: true,
+        extraBackupMirrorsToClear: V2_ENTITY_KEYS
+      });
+    }
+  }
   if (!ok) {
     throw new Error('Backup V2 ဒေတာများကို Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ (Storage ပြည့်နေနိုင်သည်)');
   }
@@ -416,10 +474,28 @@ export interface BackupV2Inspection {
   lastImportedSequence?: number;
 }
 
+async function verifyV2TotalsHash(manifest: any, entities: Record<string, string>, rawEntities?: any): Promise<boolean> {
+  if (!manifest?.totalsHash) return true;
+  const hashDefault = await computeSha256Digest(JSON.stringify(entities));
+  if (!hashDefault) return true; // WebCrypto unavailable in current context
+  if (hashDefault === manifest.totalsHash) return true;
+
+  const sortedEntitiesStr = JSON.stringify(entities, Object.keys(entities).sort());
+  const hashSorted = await computeSha256Digest(sortedEntitiesStr);
+  if (hashSorted === manifest.totalsHash) return true;
+
+  if (rawEntities && typeof rawEntities === 'object') {
+    const rawDefault = await computeSha256Digest(JSON.stringify(rawEntities));
+    const rawSorted = await computeSha256Digest(JSON.stringify(rawEntities, Object.keys(rawEntities).sort()));
+    if (rawDefault === manifest.totalsHash || rawSorted === manifest.totalsHash) return true;
+  }
+  return false;
+}
+
 export async function inspectBackupV2(json: string): Promise<BackupV2Inspection> {
-  const { manifest, entities } = parseV2Plaintext(json);
-  const hashNow = await computeSha256Digest(JSON.stringify(entities));
-  if (manifest.totalsHash && hashNow !== manifest.totalsHash) {
+  const { manifest, entities, rawEntities } = parseV2Plaintext(json);
+  const hashOk = await verifyV2TotalsHash(manifest, entities, rawEntities);
+  if (!hashOk) {
     return { ok: false, errorMessage: 'Backup ဒေတာ hash မကိုက်ညီပါ (ဖိုင် ပြင်ထားနိုင်သည်)' };
   }
   const shortCode = String(manifest.deviceShortCode || 'UNKNOWN');
@@ -442,9 +518,9 @@ export async function executeRestoreV2(
   mode: RestoreMode
 ): Promise<{ success: boolean; message: string }> {
   try {
-    const { manifest, entities } = parseV2Plaintext(json);
-    const hashNow = await computeSha256Digest(JSON.stringify(entities));
-    if (manifest.totalsHash && hashNow !== manifest.totalsHash) {
+    const { manifest, entities, rawEntities } = parseV2Plaintext(json);
+    const hashOk = await verifyV2TotalsHash(manifest, entities, rawEntities);
+    if (!hashOk) {
       return { success: false, message: 'Backup ဒေတာ hash မကိုက်ညီပါ (ဖိုင် ပြင်ထားနိုင်သည်)' };
     }
     const shortCode = String(manifest.deviceShortCode || 'UNKNOWN');
@@ -454,6 +530,14 @@ export async function executeRestoreV2(
     } catch (rpErr) {
       console.warn('[BackupV2] Could not create before-import restore point:', rpErr);
     }
+
+    // For multi-MB backups, evacuate redundant restore_points_v1 / pre_restore_snapshot_* from localStorage
+    // (already persisted & verified in IndexedDB) before applying the restore batch.
+    const approxBytes = Object.entries(entities).reduce((sum, [k, v]) => sum + k.length + (typeof v === 'string' ? v.length : 0), 0);
+    if (approxBytes > 50_000) {
+      await freeLocalStorageRestoreCachesIfSafe();
+    }
+
     const written = applyRestore(entities, mode);
     try {
       localStorage.setItem(lastImportedKey(shortCode), String(Math.max(last, Number(manifest.exportSequence) || 0)));

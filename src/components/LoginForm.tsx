@@ -7,6 +7,7 @@ import {
   saveOwnerPassword,
   isValidSixDigitPin
 } from '../utils/securityUtils';
+import { BackupFileImportTrigger } from './BackupFileImportModal';
 
 interface LoginFormProps {
   onLoginSuccess: () => void;
@@ -389,7 +390,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess }) => {
               </p>
             </div>
 
-            <div className="pt-2">
+            <div className="pt-2 space-y-2.5">
               <button
                 type="submit"
                 disabled={newPin.length !== 6 || confirmPin.length !== 6}
@@ -398,6 +399,14 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess }) => {
                 <CheckCircle2 className="w-4 h-4" />
                 <span>Password သတ်မှတ်ပြီး စတင်အသုံးပြုမည်</span>
               </button>
+
+              <div className="pt-2 border-t border-slate-800">
+                <BackupFileImportTrigger
+                  buttonLabel="အရင် Backup ဖိုင် (.rhmg / .json) မှ ပြန်သွင်းမည်"
+                  subLabel="ဖုန်းဟောင်းမှ Backup ဖိုင်ဖြင့် တိုက်ရိုက်ပြန်စတင်ရန်"
+                  variant="dark"
+                />
+              </div>
             </div>
           </form>
         )}

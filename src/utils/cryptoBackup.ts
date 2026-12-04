@@ -34,6 +34,26 @@ const deriveKey = async (passphrase: string, salt: Uint8Array): Promise<CryptoKe
 
 export const isV2Payload = (s: string): boolean => s.startsWith(V2_PREFIX);
 
+/**
+ * Checks whether a string is a bare 3-part AES-GCM payload produced by legacy backupV2.ts
+ * (`<base64 16B salt>::<base64 12B iv>::<base64 ciphertext>`).
+ */
+export function isUnprefixedAesGcmPayload(s: string): boolean {
+  if (!s || isV2Payload(s)) return false;
+  const parts = s.trim().split('::');
+  if (parts.length !== 3 || parts[1] === 'HEX') return false;
+  try {
+    const salt = fromB64(parts[0]);
+    const iv = fromB64(parts[1]);
+    const ct = fromB64(parts[2]);
+    return salt.length === 16 && iv.length === 12 && ct.length >= 16;
+  } catch {
+    return false;
+  }
+}
+
+export const isAesGcmPayload = (s: string): boolean => isV2Payload(s) || isUnprefixedAesGcmPayload(s);
+
 export async function encryptBackupV2(plaintext: string, passphrase: string): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -54,6 +74,25 @@ export async function decryptBackupV2(payload: string, passphrase: string): Prom
   const salt = fromB64(parts[0]);
   const iv = fromB64(parts[1]);
   const ct = fromB64(parts[2]);
+  const key = await deriveKey(passphrase, salt);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, ct as BufferSource);
+  return new TextDecoder().decode(pt);
+}
+
+/** Decrypts either prefixed (`SMG2::salt::iv::ct`) or unprefixed (`salt::iv::ct`) AES-GCM payloads. */
+export async function decryptAesGcmAnyPayload(payload: string, passphrase: string): Promise<string> {
+  const normalized = payload.trim();
+  if (isV2Payload(normalized)) {
+    return decryptBackupV2(normalized, passphrase);
+  }
+  const parts = normalized.split('::');
+  if (parts.length !== 3) throw new Error('Malformed AES-GCM payload');
+  const salt = fromB64(parts[0]);
+  const iv = fromB64(parts[1]);
+  const ct = fromB64(parts[2]);
+  if (salt.length !== 16 || iv.length !== 12 || ct.length < 16) {
+    throw new Error('Invalid AES-GCM salt/iv/ciphertext length');
+  }
   const key = await deriveKey(passphrase, salt);
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, ct as BufferSource);
   return new TextDecoder().decode(pt);

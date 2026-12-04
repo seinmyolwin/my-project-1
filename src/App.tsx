@@ -137,6 +137,8 @@ function AppContent() {
 
   const handleLoginSuccess = () => {
     setIsAuthenticated(true);
+    setIsFirstTimeSetupOpen(isFirstTimePinSetup());
+    setEnabledModes(getStoredEnabledModes());
     try {
       sessionStorage.setItem('rhmg_session_authenticated', 'true');
     } catch {
@@ -749,10 +751,13 @@ function AppContent() {
             const hasExistingData = (() => {
               const keysToCheck = [
                 '2d_ledger_vouchers_v1',
+                '2d_ledger_rounds_v1',
                 '2d_ledger_forward_slips_v1',
                 '3d_ledger_vouchers_v1',
+                '3d_ledger_rounds_v1',
                 '3d_ledger_forward_slips_v1',
                 'football_ledger_slips_v1',
+                'football_ledger_matches_v1',
                 'football_ledger_forward_slips_v1',
                 'shwe_mingalar_copied_raw_texts'
               ];

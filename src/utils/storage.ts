@@ -1085,8 +1085,15 @@ export function saveStoredData<T>(key: string, data: T): boolean {
   const previousBackup = writeBackup ? localStorage.getItem(`${key}_backup`) : null;
   const previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
 
+  let str = '';
   try {
-    const str = JSON.stringify(data);
+    str = JSON.stringify(data);
+  } catch (serializeErr) {
+    console.error(`Failed to serialize ${key}:`, serializeErr);
+    return false;
+  }
+
+  try {
     localStorage.setItem(key, str);
     if (writeBackup) {
       localStorage.setItem(`${key}_backup`, str);
@@ -1127,6 +1134,38 @@ export function saveStoredData<T>(key: string, data: T): boolean {
     } catch {
       // ignore meta rollback error
     }
+
+    // Large-payload quota resilience: when single key > 50 KB and _backup mirror causes QuotaExceededError,
+    // clear stale `${key}_backup` (so heal never resurrects old state) and persist primary key safely.
+    if (writeBackup && str.length > 50_000) {
+      try {
+        localStorage.removeItem(`${key}_backup`);
+        localStorage.setItem(key, str);
+        const nextMetaStr = buildNextIntentionalEmptyMetaString([[key, data]]);
+        if (nextMetaStr !== null) {
+          localStorage.setItem(INTENTIONAL_EMPTY_META_KEY, nextMetaStr);
+        }
+        if (localStorage.getItem(key) === str) {
+          console.warn(`[Storage] Saved large key "${key}" (${str.length} chars) primary-only due to tight localStorage quota.`);
+          return true;
+        }
+      } catch (primaryOnlyErr) {
+        console.error(`Primary-only fallback save failed for large key ${key}:`, primaryOnlyErr);
+        try {
+          if (previousPrimary !== null) localStorage.setItem(key, previousPrimary);
+          else localStorage.removeItem(key);
+        } catch { /* ignore */ }
+        try {
+          if (previousBackup !== null) localStorage.setItem(`${key}_backup`, previousBackup);
+          else localStorage.removeItem(`${key}_backup`);
+        } catch { /* ignore */ }
+        try {
+          if (previousMetaRaw !== null) localStorage.setItem(INTENTIONAL_EMPTY_META_KEY, previousMetaRaw);
+          else localStorage.removeItem(INTENTIONAL_EMPTY_META_KEY);
+        } catch { /* ignore */ }
+      }
+    }
+
     return false;
   }
 }
@@ -1141,10 +1180,18 @@ export function saveBatchTransactional(updates: Record<string, any>): boolean {
   const entries = Object.entries(updates);
   if (entries.length === 0) return true;
 
+  let serializedEntries: Array<{ key: string; value: any; str: string }> = [];
+  try {
+    serializedEntries = entries.map(([key, value]) => ({ key, value, str: JSON.stringify(value) }));
+  } catch (serializeErr) {
+    console.error('Atomic batch save serialization failed:', serializeErr);
+    return false;
+  }
+
   const snapshots: Record<string, { primary: string | null; backup: string | null; writeBackup: boolean }> = {};
 
   // 1. Take snapshot of all target keys + intentional-empty metadata
-  for (const [key] of entries) {
+  for (const { key } of serializedEntries) {
     const writeBackup = !key.endsWith('_backup') && key !== INTENTIONAL_EMPTY_META_KEY;
     snapshots[key] = {
       primary: localStorage.getItem(key),
@@ -1154,26 +1201,8 @@ export function saveBatchTransactional(updates: Record<string, any>): boolean {
   }
   const previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
 
-  // 2. Attempt atomic updates; record key BEFORE writing so partial primary+failed-backup is always rolled back
-  const attemptedKeys: string[] = [];
-  try {
-    for (const [key, value] of entries) {
-      const str = JSON.stringify(value);
-      attemptedKeys.push(key);
-      localStorage.setItem(key, str);
-      if (snapshots[key].writeBackup) {
-        localStorage.setItem(`${key}_backup`, str);
-      }
-    }
-    const nextMetaStr = buildNextIntentionalEmptyMetaString(entries);
-    if (nextMetaStr !== null) {
-      localStorage.setItem(INTENTIONAL_EMPTY_META_KEY, nextMetaStr);
-    }
-    return true;
-  } catch (err) {
-    console.error('Atomic batch save failed! Reverting all modified storage keys...', err);
-    // 3. Rollback every attempted key independently so one error never blocks other rollbacks
-    for (const key of attemptedKeys) {
+  const rollbackAll = (keysToRevert: string[]) => {
+    for (const key of keysToRevert) {
       const snap = snapshots[key];
       if (!snap) continue;
       try {
@@ -1197,6 +1226,58 @@ export function saveBatchTransactional(updates: Record<string, any>): boolean {
     } catch {
       // ignore meta rollback error
     }
+  };
+
+  // 2. Attempt atomic updates; record key BEFORE writing so partial primary+failed-backup is always rolled back
+  const attemptedKeys: string[] = [];
+  try {
+    for (const { key, str } of serializedEntries) {
+      attemptedKeys.push(key);
+      localStorage.setItem(key, str);
+      if (snapshots[key].writeBackup) {
+        localStorage.setItem(`${key}_backup`, str);
+      }
+    }
+    const nextMetaStr = buildNextIntentionalEmptyMetaString(entries);
+    if (nextMetaStr !== null) {
+      localStorage.setItem(INTENTIONAL_EMPTY_META_KEY, nextMetaStr);
+    }
+    return true;
+  } catch (err) {
+    console.error('Atomic batch save failed! Reverting all modified storage keys...', err);
+    rollbackAll(attemptedKeys);
+
+    // Large-payload quota resilience (> 50 KB total): retry primary-only and remove stale _backup mirrors
+    const totalBytes = serializedEntries.reduce((sum, e) => sum + e.key.length + e.str.length, 0);
+    if (totalBytes > 50_000) {
+      const fallbackAttempted: string[] = [];
+      try {
+        for (const { key } of serializedEntries) {
+          fallbackAttempted.push(key);
+          if (snapshots[key].writeBackup) {
+            localStorage.removeItem(`${key}_backup`);
+          }
+        }
+        for (const { key, str } of serializedEntries) {
+          localStorage.setItem(key, str);
+        }
+        const nextMetaStr = buildNextIntentionalEmptyMetaString(entries);
+        if (nextMetaStr !== null) {
+          localStorage.setItem(INTENTIONAL_EMPTY_META_KEY, nextMetaStr);
+        }
+        for (const { key, str } of serializedEntries) {
+          if (localStorage.getItem(key) !== str) {
+            throw new Error(`Batch primary-only verification failed for "${key}"`);
+          }
+        }
+        console.warn(`[Storage] Saved large batch (${totalBytes} bytes) primary-only due to tight localStorage quota.`);
+        return true;
+      } catch (fallbackErr) {
+        console.error('Atomic batch primary-only fallback failed! Reverting...', fallbackErr);
+        rollbackAll(fallbackAttempted);
+      }
+    }
+
     return false;
   }
 }
@@ -1210,16 +1291,24 @@ export const saveMultipleAtomic = saveBatchTransactional;
  */
 export function saveRawBatchTransactional(
   rawUpdates: Record<string, string>,
-  options?: { keysToRemove?: string[]; skipVerify?: boolean }
+  options?: {
+    keysToRemove?: string[];
+    skipVerify?: boolean;
+    skipBackupMirror?: boolean;
+    extraBackupMirrorsToClear?: string[];
+  }
 ): boolean {
   if (typeof localStorage === 'undefined') return false;
   const entries = Object.entries(rawUpdates);
   const keysToRemove = Array.from(new Set(options?.keysToRemove || [])).filter(
     (k) => k && !(k in rawUpdates) && !k.endsWith('_backup') && k !== INTENTIONAL_EMPTY_META_KEY
   );
+  const extraBackupMirrors = Array.from(new Set(options?.extraBackupMirrorsToClear || [])).filter(
+    (k) => k && !k.endsWith('_backup') && k !== INTENTIONAL_EMPTY_META_KEY
+  );
   if (entries.length === 0 && keysToRemove.length === 0) return true;
 
-  const allTrackedKeys = Array.from(new Set([...entries.map(([k]) => k), ...keysToRemove]));
+  const allTrackedKeys = Array.from(new Set([...entries.map(([k]) => k), ...keysToRemove, ...extraBackupMirrors]));
   const snapshots: Record<string, { primary: string | null; backup: string | null; writeBackup: boolean }> = {};
 
   for (const key of allTrackedKeys) {
@@ -1232,19 +1321,30 @@ export function saveRawBatchTransactional(
   }
   const previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
 
+  const skipBackupMirror = Boolean(options?.skipBackupMirror);
   const attemptedKeys: string[] = [];
   try {
     // Write non-_backup keys first so explicit _backup overrides (if any) take effect cleanly
     const orderedEntries = [
       ...entries.filter(([k]) => !k.endsWith('_backup') && k !== INTENTIONAL_EMPTY_META_KEY),
-      ...entries.filter(([k]) => k.endsWith('_backup')),
+      ...(skipBackupMirror ? [] : entries.filter(([k]) => k.endsWith('_backup'))),
       ...entries.filter(([k]) => k === INTENTIONAL_EMPTY_META_KEY)
     ];
+
+    if (skipBackupMirror) {
+      // Remove stale _backup mirrors upfront so quota is freed before large primary writes
+      for (const k of allTrackedKeys) {
+        if (snapshots[k]?.writeBackup) {
+          attemptedKeys.push(k);
+          localStorage.removeItem(`${k}_backup`);
+        }
+      }
+    }
 
     for (const [key, rawStr] of orderedEntries) {
       attemptedKeys.push(key);
       localStorage.setItem(key, rawStr);
-      if (snapshots[key].writeBackup && !(`${key}_backup` in rawUpdates)) {
+      if (!skipBackupMirror && snapshots[key].writeBackup && !(`${key}_backup` in rawUpdates)) {
         localStorage.setItem(`${key}_backup`, rawStr);
       }
     }

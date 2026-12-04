@@ -259,12 +259,14 @@ function getLocalStorageRestorePoints(): RestorePoint[] {
   return [];
 }
 
-function saveLocalStorageRestorePoints(points: RestorePoint[]): void {
+function saveLocalStorageRestorePoints(points: RestorePoint[]): boolean {
   try {
     const storage = getStorage();
     storage.setItem(RESTORE_POINTS_LOCAL_KEY, JSON.stringify(points));
+    return true;
   } catch (err) {
     console.warn('[RestorePoints] LocalStorage save failed:', err);
+    return false;
   }
 }
 
@@ -328,6 +330,51 @@ async function deleteFromIndexedDB(id: string): Promise<boolean> {
   }
 }
 
+/**
+ * Safely migrates any restore points stored in localStorage into IndexedDB (when available)
+ * and removes redundant multi-MB caches (restore_points_v1, pre_restore_snapshot_*) from localStorage
+ * so full 5 MB quota remains available for active ledger data.
+ */
+export async function freeLocalStorageRestoreCachesIfSafe(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    const storage = getStorage();
+    const localList = getLocalStorageRestorePoints();
+    let allSafeInIdb = true;
+    for (const pt of localList) {
+      if (!pt || !pt.id) continue;
+      const existing = await getFromIndexedDB(pt.id);
+      if (!existing) {
+        const saved = await saveToIndexedDB(pt);
+        const check = saved ? await getFromIndexedDB(pt.id) : null;
+        if (!check) {
+          allSafeInIdb = false;
+        }
+      }
+    }
+    if (allSafeInIdb) {
+      storage.removeItem(RESTORE_POINTS_LOCAL_KEY);
+    }
+
+    // Remove redundant pre_restore_snapshot_* keys from localStorage when IndexedDB has snapshots
+    const idbPoints = await listFromIndexedDB();
+    if (idbPoints.length > 0) {
+      const snapKeysToRemove: string[] = [];
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (k && k.startsWith('pre_restore_snapshot_')) {
+          snapKeysToRemove.push(k);
+        }
+      }
+      for (const k of snapKeysToRemove) {
+        storage.removeItem(k);
+      }
+    }
+  } catch (err) {
+    console.warn('[RestorePoints] Could not free localStorage caches:', err);
+  }
+}
+
 export async function getRestorePoint(id: string): Promise<RestorePoint | null> {
   // 1. Try IndexedDB
   const fromIDB = await getFromIndexedDB(id);
@@ -374,13 +421,17 @@ export async function listRestorePoints(): Promise<RestorePoint[]> {
 export async function deleteRestorePoint(id: string): Promise<void> {
   await deleteFromIndexedDB(id);
   const localList = getLocalStorageRestorePoints().filter(p => p.id !== id);
-  saveLocalStorageRestorePoints(localList);
+  if (localList.length === 0) {
+    try { getStorage().removeItem(RESTORE_POINTS_LOCAL_KEY); } catch { /* ignore */ }
+  } else {
+    saveLocalStorageRestorePoints(localList);
+  }
 }
 
 /**
  * Creates a byte-for-byte full localStorage restore point.
  * Reads every key raw string without modification, calculates SHA-256 hash per key,
- * saves to IndexedDB (with localStorage fallback), and verifies immediately via hash comparison.
+ * saves to IndexedDB (with localStorage fallback when IDB is unavailable), and verifies immediately via hash comparison.
  * If any byte/hash mismatch occurs, the point is deleted immediately and an error is thrown.
  */
 export async function createRestorePoint(
@@ -462,13 +513,37 @@ export async function createRestorePoint(
     redactedKeys
   };
 
-  // 1. Save to LocalStorage fallback
-  const localList = getLocalStorageRestorePoints();
-  localList.unshift(record);
-  saveLocalStorageRestorePoints(localList);
+  // 1. Save to IndexedDB first and verify whether IDB persisted it
+  const idbSaved = await saveToIndexedDB(record);
+  const idbConfirmed = idbSaved ? await getFromIndexedDB(id) : null;
 
-  // 2. Save to IndexedDB
-  await saveToIndexedDB(record);
+  if (idbConfirmed) {
+    // Migrate any oversized older LS restore points to IDB and keep LS restore_points_v1 lightweight (< 150 KB)
+    const existingLocal = getLocalStorageRestorePoints();
+    for (const oldPt of existingLocal) {
+      if (oldPt && oldPt.id && !(await getFromIndexedDB(oldPt.id))) {
+        await saveToIndexedDB(oldPt);
+      }
+    }
+    if (record.bytes < 150_000) {
+      const compactLocal = [record, ...existingLocal.filter((p) => p && p.id !== record.id && p.bytes < 150_000)].slice(0, 2);
+      saveLocalStorageRestorePoints(compactLocal);
+    } else {
+      // Remove bloated LS cache since IDB already holds the verified full restore point
+      try { storage.removeItem(RESTORE_POINTS_LOCAL_KEY); } catch { /* ignore */ }
+    }
+  } else {
+    // 2. Fallback to LocalStorage when IndexedDB is unavailable (e.g., Node tests or private mode)
+    const localList = getLocalStorageRestorePoints();
+    localList.unshift(record);
+    if (!saveLocalStorageRestorePoints(localList)) {
+      // If quota tight in IDB-less mode, trim oldest 'auto' points first and retry
+      const trimmed = [record, ...localList.slice(1).filter((p) => p.reason !== 'auto')].slice(0, 2);
+      if (!saveLocalStorageRestorePoints(trimmed)) {
+        saveLocalStorageRestorePoints([record]);
+      }
+    }
+  }
 
   // 3. Immediately read back and verify: Byte-for-byte SHA-256 hash comparison!
   // If mismatch occurs, throw error and delete the corrupted point immediately.

@@ -6,6 +6,7 @@ interface V2RestoreConfirmModalProps {
   isOpen: boolean;
   inspection: BackupV2Inspection | null;
   isRestoring: boolean;
+  errorMessage?: string | null;
   onCancel: () => void;
   onConfirm: (mode: RestoreMode) => void;
 }
@@ -14,6 +15,7 @@ export const V2RestoreConfirmModal: React.FC<V2RestoreConfirmModalProps> = ({
   isOpen,
   inspection,
   isRestoring,
+  errorMessage,
   onCancel,
   onConfirm
 }) => {
@@ -45,6 +47,13 @@ export const V2RestoreConfirmModal: React.FC<V2RestoreConfirmModalProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {errorMessage && (
+          <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs font-bold flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
 
         {isOlderSequence && (
           <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold flex items-start gap-2">

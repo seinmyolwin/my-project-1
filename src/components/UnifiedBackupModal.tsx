@@ -35,7 +35,7 @@ import {
 import type { BackupV2Inspection, RestoreMode } from '../utils/backupSyncV2';
 import { EmergencyRestoreExplorer } from './EmergencyRestoreExplorer';
 import { V2RestoreConfirmModal } from './V2RestoreConfirmModal';
-import { getStoredOwnerPin, verifyOwnerPin } from '../utils/securityUtils';
+import { getStoredOwnerPin, verifyOwnerPin, hasOwnerPassword, saveOwnerPassword, isValidSixDigitPin } from '../utils/securityUtils';
 import { getLocalDateStr, getDaysAgoStr } from '../utils/statementUtils';
 import { STORAGE_KEYS, saveBatchTransactional } from '../utils/storage';
 import { cleanDuplicate2DVouchers, cleanDuplicate3DVouchers, cleanDuplicateFootballSlips } from '../utils/deduplicationUtils';
@@ -85,9 +85,11 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [restorePinInput, setRestorePinInput] = useState('');
   const [restorePinError, setRestorePinError] = useState<string | null>(null);
+  const [isDecryptingBackup, setIsDecryptingBackup] = useState(false);
   const [isRestoreExplorerOpen, setIsRestoreExplorerOpen] = useState(false);
-  const [v2Pending, setV2Pending] = useState<{ json: string; inspection: BackupV2Inspection } | null>(null);
+  const [v2Pending, setV2Pending] = useState<{ json: string; inspection: BackupV2Inspection; usedPin?: string } | null>(null);
   const [isExecutingV2Restore, setIsExecutingV2Restore] = useState(false);
+  const [v2RestoreError, setV2RestoreError] = useState<string | null>(null);
 
   const showMsg = (text: string, type: 'success' | 'error' = 'success') => {
     setMessage({ text, type });
@@ -227,47 +229,66 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
   };
 
   const processBackupContent = async (content: string, pinToTry: string, isRetryFromPrompt: boolean = false) => {
-    const inspected = await inspectSecureMasterBackup(content, pinToTry);
-    if (inspected.requiresPin) {
-      setPendingFileContent(content);
-      if (!isRetryFromPrompt) {
-        setRestorePinInput('');
-        setRestorePinError(null);
-      } else {
-        setRestorePinError(inspected.message);
+    setIsDecryptingBackup(true);
+    try {
+      const inspected = await inspectSecureMasterBackup(content, pinToTry);
+      if (inspected.requiresPin) {
+        setPendingFileContent(content);
+        if (!isRetryFromPrompt) {
+          setRestorePinInput('');
+          setRestorePinError(null);
+        } else {
+          setRestorePinError(inspected.message);
+        }
+        setIsPasswordModalOpen(true);
+        return;
       }
-      setIsPasswordModalOpen(true);
-      return;
-    }
-    if (!inspected.success) {
-      if (isRetryFromPrompt) {
-        setRestorePinError(inspected.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ');
-      } else {
-        showMsg(inspected.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ', 'error');
+      if (!inspected.success) {
+        if (isRetryFromPrompt) {
+          setRestorePinError(inspected.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ');
+        } else {
+          showMsg(inspected.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ', 'error');
+        }
+        return;
       }
-      return;
-    }
 
-    if (inspected.isV2 && inspected.v2Json && inspected.v2Inspection) {
-      setIsPasswordModalOpen(false);
-      setPendingFileContent(null);
-      setV2Pending({ json: inspected.v2Json, inspection: inspected.v2Inspection });
-      return;
-    }
+      if (inspected.isV2 && inspected.v2Json && inspected.v2Inspection) {
+        setIsPasswordModalOpen(false);
+        setPendingFileContent(null);
+        setV2RestoreError(null);
+        setV2Pending({
+          json: inspected.v2Json,
+          inspection: inspected.v2Inspection,
+          usedPin: inspected.usedPin ?? pinToTry
+        });
+        return;
+      }
 
-    // Legacy V1 / JSON fallback
-    const result = await restoreSecureMasterBackup(content, pinToTry);
-    if (result.success) {
-      setIsPasswordModalOpen(false);
-      setPendingFileContent(null);
-      showMsg(`${result.message}။ ဒေတာများ Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...`);
-      setTimeout(() => window.location.reload(), 1500);
-    } else if (result.requiresPin) {
-      setPendingFileContent(content);
-      setRestorePinError(result.message);
-      setIsPasswordModalOpen(true);
-    } else {
-      showMsg(result.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ', 'error');
+      // Legacy V1 / JSON fallback — reuse already-decrypted payload to avoid double PBKDF2
+      const payloadToRestore = inspected.legacyJson || content;
+      const effectivePin = inspected.usedPin ?? pinToTry;
+      const result = await restoreSecureMasterBackup(payloadToRestore, effectivePin);
+      if (result.success) {
+        setIsPasswordModalOpen(false);
+        setPendingFileContent(null);
+        if (!hasOwnerPassword() && isValidSixDigitPin(effectivePin)) {
+          saveOwnerPassword(effectivePin);
+        }
+        showMsg(`${result.message}။ ဒေတာများ Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...`);
+        setTimeout(() => window.location.reload(), 1500);
+      } else if (result.requiresPin) {
+        setPendingFileContent(content);
+        setRestorePinError(result.message);
+        setIsPasswordModalOpen(true);
+      } else {
+        if (isRetryFromPrompt) {
+          setRestorePinError(result.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ');
+        } else {
+          showMsg(result.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ', 'error');
+        }
+      }
+    } finally {
+      setIsDecryptingBackup(false);
     }
   };
 
@@ -293,10 +314,10 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
 
   // Confirm password entered by user for restore
   const handleConfirmRestorePin = async () => {
-    if (!pendingFileContent) return;
+    if (!pendingFileContent || isDecryptingBackup) return;
     const trimmedPin = restorePinInput.trim();
-    if (trimmedPin.length !== 6) {
-      setRestorePinError('Password သည် ဂဏန်း ၆ လုံး အတိအကျ ဖြစ်ရပါမည်');
+    if (!trimmedPin) {
+      setRestorePinError('Backup Password ရိုက်ထည့်ပါ');
       return;
     }
     await processBackupContent(pendingFileContent, trimmedPin, true);
@@ -305,18 +326,25 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
   const handleConfirmV2Restore = async (mode: RestoreMode) => {
     if (!v2Pending) return;
     setIsExecutingV2Restore(true);
+    setV2RestoreError(null);
     try {
       const res = await executeSecureMasterRestoreV2(v2Pending.json, mode);
       if (res.success) {
+        if (!hasOwnerPassword() && v2Pending.usedPin && isValidSixDigitPin(v2Pending.usedPin)) {
+          saveOwnerPassword(v2Pending.usedPin);
+        }
         setV2Pending(null);
         showMsg(`${res.message}။ ဒေတာများ Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...`);
         setTimeout(() => window.location.reload(), 1500);
       } else {
+        setV2RestoreError(res.message || 'Restore ပြုလုပ်မှု မအောင်မြင်ပါ');
         showMsg(res.message, 'error');
         setIsExecutingV2Restore(false);
       }
     } catch (err: any) {
-      showMsg(err?.message || 'Restore error', 'error');
+      const msg = err?.message || 'Restore error';
+      setV2RestoreError(msg);
+      showMsg(msg, 'error');
       setIsExecutingV2Restore(false);
     }
   };
@@ -674,7 +702,7 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".rhmg,.json,.txt,.dat"
+                  accept=".rhmg,.json,.txt,.dat,text/plain,application/json"
                   onChange={handleFileChange}
                   className="hidden"
                 />
@@ -956,7 +984,7 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
               </div>
               <div>
                 <h4 className="font-black text-sm text-white">Backup Password ရိုက်ထည့်ပါ</h4>
-                <p className="text-[11px] text-slate-400">ဖိုင်ထုတ်ယူစဉ်က သတ်မှတ်ခဲ့သော ဂဏန်း ၆ လုံး</p>
+                <p className="text-[11px] text-slate-400">ဖိုင်ထုတ်ယူစဉ်က သတ်မှတ်ခဲ့သော Password (ဂဏန်း ၆ လုံး သို့မဟုတ် စာသား)</p>
               </div>
             </div>
 
@@ -969,22 +997,19 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
 
             <div className="space-y-1.5">
               <label className="block text-[11px] font-bold text-slate-300">
-                လျှို့ဝှက်နံပါတ် (Password ၆ လုံး):
+                လျှို့ဝှက်နံပါတ် (Backup Password):
               </label>
               <input
                 type="password"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
                 value={restorePinInput}
                 onChange={(e) => {
-                  setRestorePinInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  setRestorePinInput(e.target.value);
                   setRestorePinError(null);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleConfirmRestorePin();
                 }}
-                placeholder="ဂဏန်း ၆ လုံး"
+                placeholder="Password ရိုက်ထည့်ပါ"
                 className="w-full bg-slate-800 border-2 border-slate-700 focus:border-indigo-500 rounded-2xl p-2.5 text-center font-mono font-black text-lg tracking-widest text-white outline-none shadow-inner"
                 autoFocus
               />
@@ -993,23 +1018,24 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
             <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
+                disabled={isDecryptingBackup}
                 onClick={() => {
                   setIsPasswordModalOpen(false);
                   setPendingFileContent(null);
                   setRestorePinInput('');
                   setRestorePinError(null);
                 }}
-                className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs rounded-xl cursor-pointer"
+                className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 font-bold text-xs rounded-xl cursor-pointer"
               >
                 မသွင်းတော့ပါ
               </button>
               <button
                 type="button"
                 onClick={handleConfirmRestorePin}
-                disabled={restorePinInput.trim().length !== 6}
+                disabled={restorePinInput.trim().length === 0 || isDecryptingBackup}
                 className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black text-xs rounded-xl shadow-md cursor-pointer transition-all active:scale-95"
               >
-                အတည်ပြု သွင်းမည်
+                {isDecryptingBackup ? 'စစ်ဆေးနေပါသည်...' : 'အတည်ပြု သွင်းမည်'}
               </button>
             </div>
           </div>
@@ -1026,7 +1052,11 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
         isOpen={!!v2Pending}
         inspection={v2Pending?.inspection || null}
         isRestoring={isExecutingV2Restore}
-        onCancel={() => setV2Pending(null)}
+        errorMessage={v2RestoreError}
+        onCancel={() => {
+          setV2Pending(null);
+          setV2RestoreError(null);
+        }}
         onConfirm={handleConfirmV2Restore}
       />
     </div>

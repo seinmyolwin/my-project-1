@@ -252,9 +252,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isRestorePinModalOpen, setIsRestorePinModalOpen] = useState(false);
   const [restorePinInput, setRestorePinInput] = useState('');
   const [restorePinError, setRestorePinError] = useState<string | null>(null);
+  const [isDecryptingBackup, setIsDecryptingBackup] = useState(false);
   const [isRestoreExplorerOpen, setIsRestoreExplorerOpen] = useState(false);
-  const [v2Pending, setV2Pending] = useState<{ json: string; inspection: BackupV2Inspection } | null>(null);
+  const [v2Pending, setV2Pending] = useState<{ json: string; inspection: BackupV2Inspection; usedPin?: string } | null>(null);
   const [isExecutingV2Restore, setIsExecutingV2Restore] = useState(false);
+  const [v2RestoreError, setV2RestoreError] = useState<string | null>(null);
 
   // Excel Export Handlers
   const handleExport3DExcel = () => {
@@ -1488,46 +1490,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const processSettingsBackupContent = async (content: string, pinToTry: string, isRetryFromPrompt: boolean = false) => {
-    const inspected = await inspectSecureMasterBackup(content, pinToTry);
-    if (inspected.requiresPin) {
-      setPendingBackupContent(content);
-      if (!isRetryFromPrompt) {
-        setRestorePinInput('');
-        setRestorePinError(null);
-      } else {
-        setRestorePinError(inspected.message);
+    setIsDecryptingBackup(true);
+    try {
+      const inspected = await inspectSecureMasterBackup(content, pinToTry);
+      if (inspected.requiresPin) {
+        setPendingBackupContent(content);
+        if (!isRetryFromPrompt) {
+          setRestorePinInput('');
+          setRestorePinError(null);
+        } else {
+          setRestorePinError(inspected.message);
+        }
+        setIsRestorePinModalOpen(true);
+        return;
       }
-      setIsRestorePinModalOpen(true);
-      return;
-    }
-    if (!inspected.success) {
-      if (isRetryFromPrompt) {
-        setRestorePinError(inspected.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ');
-      } else {
-        setBackupMsg({ type: 'error', text: inspected.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ' });
+      if (!inspected.success) {
+        if (isRetryFromPrompt) {
+          setRestorePinError(inspected.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ');
+        } else {
+          setBackupMsg({ type: 'error', text: inspected.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ' });
+        }
+        return;
       }
-      return;
-    }
 
-    if (inspected.isV2 && inspected.v2Json && inspected.v2Inspection) {
-      setIsRestorePinModalOpen(false);
-      setPendingBackupContent(null);
-      setV2Pending({ json: inspected.v2Json, inspection: inspected.v2Inspection });
-      return;
-    }
+      if (inspected.isV2 && inspected.v2Json && inspected.v2Inspection) {
+        setIsRestorePinModalOpen(false);
+        setPendingBackupContent(null);
+        setV2RestoreError(null);
+        setV2Pending({
+          json: inspected.v2Json,
+          inspection: inspected.v2Inspection,
+          usedPin: inspected.usedPin ?? pinToTry
+        });
+        return;
+      }
 
-    const result = await restoreSecureMasterBackup(content, pinToTry);
-    if (result.success) {
-      setIsRestorePinModalOpen(false);
-      setPendingBackupContent(null);
-      setBackupMsg({ type: 'success', text: `${result.message}။ အက်ပ်အား Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...` });
-      setTimeout(() => window.location.reload(), 1500);
-    } else if (result.requiresPin) {
-      setPendingBackupContent(content);
-      setRestorePinError(result.message);
-      setIsRestorePinModalOpen(true);
-    } else {
-      setBackupMsg({ type: 'error', text: result.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ' });
+      const payloadToRestore = inspected.legacyJson || content;
+      const effectivePin = inspected.usedPin ?? pinToTry;
+      const result = await restoreSecureMasterBackup(payloadToRestore, effectivePin);
+      if (result.success) {
+        setIsRestorePinModalOpen(false);
+        setPendingBackupContent(null);
+        setBackupMsg({ type: 'success', text: `${result.message}။ အက်ပ်အား Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...` });
+        setTimeout(() => window.location.reload(), 1500);
+      } else if (result.requiresPin) {
+        setPendingBackupContent(content);
+        setRestorePinError(result.message);
+        setIsRestorePinModalOpen(true);
+      } else {
+        if (isRetryFromPrompt) {
+          setRestorePinError(result.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ');
+        } else {
+          setBackupMsg({ type: 'error', text: result.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ' });
+        }
+      }
+    } finally {
+      setIsDecryptingBackup(false);
     }
   };
 
@@ -1556,10 +1574,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleConfirmRestorePin = async () => {
-    if (!pendingBackupContent) return;
+    if (!pendingBackupContent || isDecryptingBackup) return;
     const trimmedPin = restorePinInput.trim();
-    if (trimmedPin.length !== 6) {
-      setRestorePinError('Password သည် ဂဏန်း ၆ လုံး အတိအကျ ဖြစ်ရပါမည်');
+    if (!trimmedPin) {
+      setRestorePinError('Backup Password ရိုက်ထည့်ပါ');
       return;
     }
     await processSettingsBackupContent(pendingBackupContent, trimmedPin, true);
@@ -1568,6 +1586,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleConfirmSettingsV2Restore = async (mode: RestoreMode) => {
     if (!v2Pending) return;
     setIsExecutingV2Restore(true);
+    setV2RestoreError(null);
     try {
       const res = await executeSecureMasterRestoreV2(v2Pending.json, mode);
       if (res.success) {
@@ -1575,11 +1594,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setBackupMsg({ type: 'success', text: `${res.message}။ အက်ပ်အား Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...` });
         setTimeout(() => window.location.reload(), 1500);
       } else {
+        setV2RestoreError(res.message || 'Restore ပြုလုပ်မှု မအောင်မြင်ပါ');
         setBackupMsg({ type: 'error', text: res.message });
         setIsExecutingV2Restore(false);
       }
     } catch (err: any) {
-      setBackupMsg({ type: 'error', text: err?.message || 'Restore error' });
+      const msg = err?.message || 'Restore error';
+      setV2RestoreError(msg);
+      setBackupMsg({ type: 'error', text: msg });
       setIsExecutingV2Restore(false);
     }
   };
@@ -3685,7 +3707,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <input
                   ref={backupFileInputRef}
                   type="file"
-                  accept=".rhmg,.json,.txt"
+                  accept=".rhmg,.json,.txt,.dat,text/plain,application/json"
                   onChange={handleFileRestore}
                   className="hidden"
                 />
@@ -4632,22 +4654,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Backup လျှို့ဝှက်နံပါတ် လိုအပ်ပါသည်
               </h3>
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                ဤ Backup ဖိုင်သည် မူလစက်တွင် Password ဖြင့် အကာအကွယ်ပြုလုပ်ထားပါသည်။ ဖိုင်ထုတ်ယူခဲ့သည့် စက်၏ လျှို့ဝှက်နံပါတ် (၆ လုံး) ကို ရိုက်ထည့်ပေးပါ။
+                ဤ Backup ဖိုင်သည် မူလစက်တွင် Password ဖြင့် အကာအကွယ်ပြုလုပ်ထားပါသည်။ ဖိုင်ထုတ်ယူခဲ့သည့် စက်၏ Password (ဂဏန်း ၆ လုံး သို့မဟုတ် စာသား) ကို ရိုက်ထည့်ပေးပါ။
               </p>
             </div>
 
             <div className="space-y-2">
               <input
                 type="password"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
                 value={restorePinInput}
                 onChange={(e) => {
-                  setRestorePinInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  setRestorePinInput(e.target.value);
                   setRestorePinError(null);
                 }}
-                placeholder="ဂဏန်း ၆ လုံး"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleConfirmRestorePin();
+                }}
+                placeholder="Password ရိုက်ထည့်ပါ"
                 autoFocus
                 className="w-full bg-slate-50 border-2 border-indigo-500 rounded-xl p-2.5 text-center text-sm font-mono font-black text-slate-900 tracking-widest outline-none shadow-2xs"
               />
@@ -4662,23 +4684,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="flex items-center gap-2 pt-2">
               <button
                 type="button"
+                disabled={isDecryptingBackup}
                 onClick={() => {
                   setIsRestorePinModalOpen(false);
                   setPendingBackupContent(null);
                   setRestorePinInput('');
                   setRestorePinError(null);
                 }}
-                className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-all cursor-pointer text-xs"
+                className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 font-bold rounded-xl transition-all cursor-pointer text-xs"
               >
                 မလုပ်တော့ပါ
               </button>
               <button
                 type="button"
                 onClick={handleConfirmRestorePin}
-                disabled={restorePinInput.length !== 6}
+                disabled={restorePinInput.trim().length === 0 || isDecryptingBackup}
                 className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-black rounded-xl transition-all cursor-pointer shadow-xs text-xs"
               >
-                အတည်ပြုသွင်းမည်
+                {isDecryptingBackup ? 'စစ်ဆေးနေပါသည်...' : 'အတည်ပြုသွင်းမည်'}
               </button>
             </div>
           </div>
@@ -4695,7 +4718,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         isOpen={!!v2Pending}
         inspection={v2Pending?.inspection || null}
         isRestoring={isExecutingV2Restore}
-        onCancel={() => setV2Pending(null)}
+        errorMessage={v2RestoreError}
+        onCancel={() => {
+          setV2Pending(null);
+          setV2RestoreError(null);
+        }}
         onConfirm={handleConfirmSettingsV2Restore}
       />
     </div>
