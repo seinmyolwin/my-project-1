@@ -44,6 +44,7 @@ import { generateUUID } from '../utils/restorePoints';
 import { getDeviceShortCode } from '../utils/deviceId';
 import { createTombstone } from '../utils/tombstoneUtils';
 import { assertDateOpen, dateOfRound } from '../utils/periodGuard';
+import { delete2DVouchersAndForwardsBatch } from '../utils/orphanCleanupUtils';
 
 interface TwoDLotteryContextType {
   settings: TwoDAppSettings;
@@ -68,12 +69,14 @@ interface TwoDLotteryContextType {
     notes?: string
   ) => TwoDVoucher;
   updateVoucher: (id: string, data: Partial<TwoDVoucher>) => void;
-  deleteVoucher: (id: string) => void;
+  deleteVoucher: (id: string, reason?: string) => void;
+  deleteVouchersBatch: (ids: string[], reason?: string, forwardIds?: string[]) => number;
+  deleteAllOrphaned: (reason?: string) => { deletedVouchers: number; deletedForwards: number; deletedClips: number };
 
   forwardSlips: TwoDForwardSlip[];
   activeRoundForwardSlips: TwoDForwardSlip[];
   addForwardSlip: (slip: Omit<TwoDForwardSlip, 'id' | 'slipNo' | 'createdAt'>) => TwoDForwardSlip;
-  deleteForwardSlip: (id: string) => void;
+  deleteForwardSlip: (id: string, reason?: string) => void;
 
   limits: NumberLimit;
   blockedNumbers: BlockedNumbers;
@@ -390,8 +393,17 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, []);
 
   const createRound = useCallback((roundData: Omit<TwoDDrawRound, 'id'>) => {
+    assertDateOpen('2D', roundData.drawDate, 'ပွဲစဉ်ဖွင့်ခြင်း');
+    const todayStr = getLocalDateString();
+    const now = new Date();
+    const currentTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const isPastSchedule =
+      roundData.drawDate < todayStr ||
+      (roundData.drawDate === todayStr && !!roundData.closingTime && currentTimeStr >= roundData.closingTime);
+
     const newRound: TwoDDrawRound = {
       ...roundData,
+      reopenedForEdit: roundData.reopenedForEdit ?? (roundData.status === 'open' && isPastSchedule ? true : undefined),
       multiplier: roundData.multiplier ?? settings.defaultMultiplier,
       commissionRate: roundData.commissionRate ?? settings.defaultCommissionRate,
       id: generateUUID()
@@ -402,8 +414,32 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [settings.defaultMultiplier, settings.defaultCommissionRate]);
 
   const updateRound = useCallback((roundId: string, data: Partial<TwoDDrawRound>) => {
+    const todayStr = getLocalDateString();
+    const now = new Date();
+    const currentTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
     setRounds(prev =>
-      prev.map(r => (r.id === roundId ? { ...r, ...data } : r))
+      prev.map(r => {
+        if (r.id !== roundId) return r;
+        const nextStatus = data.status ?? r.status;
+        const nextDate = data.drawDate ?? r.drawDate;
+        const nextClose = data.closingTime ?? r.closingTime;
+        const isPastSchedule =
+          nextDate < todayStr ||
+          (nextDate === todayStr && !!nextClose && currentTimeStr >= nextClose);
+
+        let nextReopened = data.reopenedForEdit;
+        if (nextReopened === undefined) {
+          if (data.status === 'open' && isPastSchedule) {
+            nextReopened = true;
+          } else if (data.status === 'closed' || data.status === 'settled') {
+            nextReopened = false;
+          } else {
+            nextReopened = r.reopenedForEdit;
+          }
+        }
+        return { ...r, ...data, status: nextStatus, reopenedForEdit: nextReopened };
+      })
     );
   }, []);
 
@@ -637,72 +673,69 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setVouchers(prev => prev.map(v => (v.id === id ? { ...v, ...data } : v)));
   }, [vouchers]);
 
-  const deleteVoucher = useCallback((id: string, reason: string = 'user-deleted') => {
-    { const v = vouchers.find(x => x.id === id); if (v) assertDateOpen('2D', dateOfRound('2D', v.roundId), 'ဘောင်ချာဖျက်ခြင်း'); }
-    const target = vouchers.find(v => v.id === id);
-    if (!target) return;
+  const deleteVouchersBatch = useCallback((ids: string[], reason: string = 'user-deleted', forwardIds: string[] = []): number => {
+    const result = delete2DVouchersAndForwardsBatch({
+      rawVouchers,
+      rawForwardSlips,
+      voucherIds: ids,
+      forwardIds,
+      reason
+    });
+    if (result.deletedVouchers > 0) {
+      setVouchers(result.updatedVouchers);
+    }
+    if (result.deletedForwards > 0) {
+      setForwardSlips(result.updatedForwardSlips);
+    }
+    return result.deletedVouchers + result.deletedForwards;
+  }, [rawVouchers, rawForwardSlips]);
 
-    const nowIso = new Date().toISOString();
+  const deleteAllOrphaned = useCallback((reason: string = 'orphan-cleanup') => {
+    const deletedSet = new Set(deletedRoundIds);
+    const activeRoundIds = new Set(rounds.filter(r => !deletedSet.has(r.id)).map(r => r.id));
 
-    const updatedVouchers = rawVouchers.map(v => v.id === id ? { ...v, status: 'cancelled', deletedAt: nowIso, deletedReason: reason } as any : v);
-    const toSave: Record<string, any> = {
-      [STORAGE_KEYS.VOUCHERS_2D]: updatedVouchers
+    const orphanVoucherIds = rawVouchers
+      .filter(v => v && !(v as any).deletedAt && v.status !== 'cancelled' && (!v.roundId || !activeRoundIds.has(v.roundId)))
+      .map(v => v.id);
+    const orphanForwardIds = rawForwardSlips
+      .filter(f => f && !(f as any).deletedAt && (!f.roundId || !activeRoundIds.has(f.roundId)))
+      .map(f => f.id);
+
+    const orphanRoundIdsForClips = new Set<string>();
+    rawVouchers.forEach(v => {
+      if (v.roundId && !activeRoundIds.has(v.roundId)) orphanRoundIdsForClips.add(v.roundId);
+    });
+    rawForwardSlips.forEach(f => {
+      if (f.roundId && !activeRoundIds.has(f.roundId)) orphanRoundIdsForClips.add(f.roundId);
+    });
+    deletedRoundIds.forEach(id => orphanRoundIdsForClips.add(id));
+
+    const result = delete2DVouchersAndForwardsBatch({
+      rawVouchers,
+      rawForwardSlips,
+      voucherIds: orphanVoucherIds,
+      forwardIds: orphanForwardIds,
+      orphanRoundIdsForClips: Array.from(orphanRoundIdsForClips),
+      reason
+    });
+
+    if (result.deletedVouchers > 0) {
+      setVouchers(result.updatedVouchers);
+    }
+    if (result.deletedForwards > 0) {
+      setForwardSlips(result.updatedForwardSlips);
+    }
+
+    return {
+      deletedVouchers: result.deletedVouchers,
+      deletedForwards: result.deletedForwards,
+      deletedClips: result.deletedClips
     };
+  }, [rounds, deletedRoundIds, rawVouchers, rawForwardSlips]);
 
-    let rawClipsChanged = false;
-    try {
-      const parsed = loadStoredData<any[]>('shwe_mingalar_copied_raw_texts', []);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const remainingRawClips = parsed.map((c: any) => {
-          if (c && (!c.category || c.category === '2d') && (c.voucherNumber === target.voucherNo || c.voucherNumber === target.id || c.voucherNumber === id) && !c.deletedAt) {
-            rawClipsChanged = true;
-            return { ...c, deletedAt: nowIso, deletedReason: reason };
-          }
-          return c;
-        });
-        if (rawClipsChanged) {
-          toSave['shwe_mingalar_copied_raw_texts'] = remainingRawClips;
-        }
-      }
-    } catch {
-      // ignore malformed raw clips without overwriting
-    }
-
-    let telegramChanged = false;
-    try {
-      const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
-      if (tgStored) {
-        const parsed = JSON.parse(tgStored);
-        if (Array.isArray(parsed)) {
-          const updatedTelegramOrders = parsed.map((o: any) => {
-            if (o.voucherId === id || (o.notes && target.voucherNo && o.notes.includes(target.voucherNo))) {
-              telegramChanged = true;
-              return { ...o, status: 'pending_review', voucherId: undefined };
-            }
-            return o;
-          });
-          if (telegramChanged) {
-            toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = updatedTelegramOrders;
-          }
-        }
-      }
-    } catch {
-      // ignore malformed telegram orders without overwriting
-    }
-
-    const saved = saveMultipleAtomic(toSave);
-    if (!saved) {
-      throw new Error('2D ဘောင်ချာဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
-    }
-    if (rawClipsChanged && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
-    }
-    if (telegramChanged && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('shwe_telegram_orders_updated'));
-    }
-
-    setVouchers(updatedVouchers);
-  }, [vouchers, rawVouchers]);
+  const deleteVoucher = useCallback((id: string, reason: string = 'user-deleted') => {
+    deleteVouchersBatch([id], reason);
+  }, [deleteVouchersBatch]);
 
   const addForwardSlip = useCallback((slipData: Omit<TwoDForwardSlip, 'id' | 'slipNo' | 'createdAt'>): TwoDForwardSlip => {
     assertDateOpen('2D', dateOfRound('2D', slipData.roundId), 'ဒိုင်လွှဲထည့်ခြင်း');
@@ -1314,6 +1347,8 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
         createVoucher,
         updateVoucher,
         deleteVoucher,
+        deleteVouchersBatch,
+        deleteAllOrphaned,
         forwardSlips,
         activeRoundForwardSlips,
         addForwardSlip,

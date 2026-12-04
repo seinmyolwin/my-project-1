@@ -39,6 +39,7 @@ export interface StatementRecord {
   vouchersCount: number;
   status: 'settled' | 'open' | 'closed';
   rawRoundId?: string;
+  isOrphaned?: boolean;
   vouchersList?: any[];      // ဘောင်ချာများ တစောင်ချင်း စစ်ဆေးနိုင်ရန်
   forwardList?: any[];       // လွှဲစာရင်းများ
 }
@@ -565,32 +566,47 @@ export function generateStatementRecords(
       }
     });
 
-    // Catch any orphaned vouchers without round assigned
+    // Catch any orphaned 2D vouchers/forwards whose round was deleted or missing
     const rawOrphanedVouchers = data.lottery2D.vouchers.filter(v => {
-      const vDate = (v.createdAt || '').slice(0, 10);
+      const vDate = (v.createdAt || '').slice(0, 10) || todayStr;
       return vDate >= startDate && vDate <= endDate && v.status !== 'cancelled' && (!v.roundId || !allRoundIds2D.has(v.roundId));
     });
     const orphanedVouchers = rawOrphanedVouchers.filter(v => !v.deletedAt);
+    const orphanedForwards2D = data.lottery2D.forwardSlips.filter(f => {
+      if ((f as any).deletedAt) return false;
+      const fDate = (f.createdAt || '').slice(0, 10) || todayStr;
+      return fDate >= startDate && fDate <= endDate && (!f.roundId || !allRoundIds2D.has(f.roundId));
+    });
 
-    if (orphanedVouchers.length > 0) {
-      const groupedByDate: { [d: string]: typeof orphanedVouchers } = {};
+    if (orphanedVouchers.length > 0 || orphanedForwards2D.length > 0) {
+      const groupedByDate: { [d: string]: { vouchers: typeof orphanedVouchers; forwards: typeof orphanedForwards2D } } = {};
       orphanedVouchers.forEach(v => {
         const d = (v.createdAt || '').slice(0, 10) || todayStr;
-        if (!groupedByDate[d]) groupedByDate[d] = [];
-        groupedByDate[d].push(v);
+        if (!groupedByDate[d]) groupedByDate[d] = { vouchers: [], forwards: [] };
+        groupedByDate[d].vouchers.push(v);
+      });
+      orphanedForwards2D.forEach(f => {
+        const d = (f.createdAt || '').slice(0, 10) || todayStr;
+        if (!groupedByDate[d]) groupedByDate[d] = { vouchers: [], forwards: [] };
+        groupedByDate[d].forwards.push(f);
       });
 
       Object.keys(groupedByDate).forEach(d => {
-        const vList = groupedByDate[d];
+        const { vouchers: vList, forwards: fList } = groupedByDate[d];
         let turnover = 0;
         let agentCommission = 0;
+        let totalForwarded = 0;
+        let forwardCommission = 0;
         let payout = 0;
+        let masterPayout = 0;
         let winnersCount = 0;
 
         const orphanKey2D = `2d-orphaned-${d}`;
         const fallback2D = typeof data.lottery2D.settings?.defaultCustomerDiscount === 'number'
           ? data.lottery2D.settings.defaultCustomerDiscount
           : 0;
+        const defaultUpline2D = data.lottery2D.settings?.defaultCommissionRate ?? 0;
+
         vList.forEach(v => {
           const resolvedVouch = getResolvedVoucherCommission({
             voucher: v,
@@ -611,33 +627,50 @@ export function generateStatementRecords(
           });
         });
 
-        const netSales = turnover - agentCommission;
-        const netProfit = netSales - payout;
+        fList.forEach(f => {
+          totalForwarded += f.totalAmount || 0;
+          const resolvedFwd = getResolvedForwardCommission({
+            forwardSlip: f,
+            mode: '2d',
+            roundKey: orphanKey2D,
+            defaultUplineRate: defaultUpline2D,
+            uplineGlobalRatesByMode,
+            uplineRoundRates
+          });
+          forwardCommission += resolvedFwd.amount;
+          masterPayout += Number(f.actualPayout || 0);
+        });
+
+        const netPaid = totalForwarded - forwardCommission;
+        const netSales = turnover - totalForwarded - agentCommission;
+        const retainedPayout = Math.max(0, payout - masterPayout);
+        const netProfit = netSales + masterPayout + forwardCommission - payout;
 
         list.push({
           id: `2d-orphaned-${d}`,
           date: d,
           mode: '2d',
           modeLabel: 'ဇီးကွက်',
-          name: `${d} ဇီးကွက် အရောင်းမှတ်တမ်းများ`,
+          name: `${d} ဇီးကွက် (ပွဲစဉ်ဖျက်ပြီး/မရှိ ကျန်ဘောင်ချာများ)`,
           session: 'morning',
           winningResult: payout > 0 ? `${winnersCount} ဦးပေါက်` : 'မထွက်သေး',
           turnover,
-          totalForwarded: 0,
+          totalForwarded,
           agentCommission,
           netSales,
-          masterPayout: 0,
-          forwardCommission: 0,
+          masterPayout,
+          forwardCommission,
           totalPayout: payout,
-          payout,
-          netPaid: 0,
+          payout: retainedPayout,
+          netPaid,
           netProfit,
           isProfit: netProfit >= 0,
           winnersCount,
           vouchersCount: vList.length,
           status: payout > 0 ? 'settled' : 'open',
+          isOrphaned: true,
           vouchersList: vList,
-          forwardList: []
+          forwardList: fList
         });
       });
     }
@@ -783,31 +816,47 @@ export function generateStatementRecords(
       }
     });
 
-    // Catch any orphaned 3D vouchers without round (excluding any already matched above)
+    // Catch any orphaned 3D vouchers/forwards whose round was deleted or missing (excluding any already matched above)
     const raw3DOrphaned = data.lottery3D.vouchers.filter(v => {
       if (consumedVoucherIds3D.has(v.id)) return false;
-      const vDate = (v.createdAt || '').slice(0, 10);
+      const vDate = (v.createdAt || '').slice(0, 10) || todayStr;
       return vDate >= startDate && vDate <= endDate && v.status !== 'cancelled' && (!v.roundId || !allRoundIds3D.has(v.roundId));
     });
     const orphaned3DVouchers = raw3DOrphaned.filter(v => !v.deletedAt);
+    const orphaned3DForwards = data.lottery3D.forwardSlips.filter(f => {
+      if ((f as any).deletedAt) return false;
+      const fDate = (f.createdAt || '').slice(0, 10) || todayStr;
+      return fDate >= startDate && fDate <= endDate && (!f.roundId || !allRoundIds3D.has(f.roundId));
+    });
 
-    if (orphaned3DVouchers.length > 0) {
-      const grouped3DByDate: { [d: string]: typeof orphaned3DVouchers } = {};
+    if (orphaned3DVouchers.length > 0 || orphaned3DForwards.length > 0) {
+      const grouped3DByDate: { [d: string]: { vouchers: typeof orphaned3DVouchers; forwards: typeof orphaned3DForwards } } = {};
       orphaned3DVouchers.forEach(v => {
         const d = (v.createdAt || '').slice(0, 10) || todayStr;
-        if (!grouped3DByDate[d]) grouped3DByDate[d] = [];
-        grouped3DByDate[d].push(v);
+        if (!grouped3DByDate[d]) grouped3DByDate[d] = { vouchers: [], forwards: [] };
+        grouped3DByDate[d].vouchers.push(v);
+      });
+      orphaned3DForwards.forEach(f => {
+        const d = (f.createdAt || '').slice(0, 10) || todayStr;
+        if (!grouped3DByDate[d]) grouped3DByDate[d] = { vouchers: [], forwards: [] };
+        grouped3DByDate[d].forwards.push(f);
       });
 
       Object.keys(grouped3DByDate).forEach(d => {
-        const vList = grouped3DByDate[d];
+        const { vouchers: vList, forwards: fList } = grouped3DByDate[d];
         let turnover = 0;
         let agentCommission = 0;
+        let totalForwarded = 0;
+        let forwardCommission = 0;
         let payout = 0;
+        let masterPayout = 0;
         let winnersCount = 0;
 
         const downlineRate = typeof data.lottery3D.settings?.defaultCustomerDiscount === 'number'
           ? data.lottery3D.settings.defaultCustomerDiscount
+          : 0;
+        const defaultUpline3D = typeof data.lottery3D.settings?.defaultCommissionRate === 'number'
+          ? data.lottery3D.settings.defaultCommissionRate
           : 0;
         const straightMult = typeof data.lottery3D.settings?.defaultMultiplier === 'number'
           ? data.lottery3D.settings.defaultMultiplier
@@ -834,32 +883,50 @@ export function generateStatementRecords(
           });
         });
 
-        const netSales = safeRound(turnover - agentCommission);
-        const netProfit = safeRound(netSales - payout);
+        fList.forEach(f => {
+          const amt = f.totalAmount || 0;
+          totalForwarded = safeRound(totalForwarded + amt);
+          const resolvedFwd = getResolvedForwardCommission({
+            forwardSlip: f,
+            mode: '3d',
+            roundKey: orphanKey3D,
+            defaultUplineRate: defaultUpline3D,
+            uplineGlobalRatesByMode,
+            uplineRoundRates
+          });
+          forwardCommission = safeRound(forwardCommission + resolvedFwd.amount);
+          masterPayout = safeRound(masterPayout + Number(f.actualPayout || 0));
+        });
+
+        const netPaid = safeRound(totalForwarded - forwardCommission);
+        const netSales = safeRound(turnover - totalForwarded - agentCommission);
+        const retainedPayout = Math.max(0, safeRound(payout - masterPayout));
+        const netProfit = safeRound(netSales + masterPayout + forwardCommission - payout);
 
         list.push({
           id: `3d-orphaned-${d}`,
           date: d,
           mode: '3d',
           modeLabel: 'အိုးစည်လေး',
-          name: `${d} 3D အရောင်းမှတ်တမ်းများ`,
+          name: `${d} 3D (ပွဲစဉ်ဖျက်ပြီး/မရှိ ကျန်ဘောင်ချာများ)`,
           winningResult: payout > 0 ? `${winnersCount} ဦးပေါက်` : 'မထွက်သေး',
           turnover,
-          totalForwarded: 0,
+          totalForwarded,
           agentCommission,
           netSales,
-          masterPayout: 0,
-          forwardCommission: 0,
+          masterPayout,
+          forwardCommission,
           totalPayout: payout,
-          payout,
-          netPaid: 0,
+          payout: retainedPayout,
+          netPaid,
           netProfit,
           isProfit: netProfit >= 0,
           winnersCount,
           vouchersCount: vList.length,
           status: payout > 0 ? 'settled' : 'open',
+          isOrphaned: true,
           vouchersList: vList,
-          forwardList: []
+          forwardList: fList
         });
       });
     }

@@ -9,7 +9,7 @@ import { purgeSampleAgentsAndPhones } from './utils/tombstoneUtils';
 import { STORAGE_KEYS, loadStoredData, saveStoredData, saveBatchTransactional, isKeyIntentionallyEmpty } from './utils/storage';
 import { runReadOnlyDataIntegrityAudit } from './utils/dataIntegrityAudit';
 import { runPhonePurgeMigration, MIGRATION_FLAG_KEY } from './utils/migrationUtils';
-import { saveRawClip, readAllRawClips, clearAllRawClips } from './utils/rawClipsUtils';
+import { saveRawClip, readAllRawClips, getRawClips, clearAllRawClips } from './utils/rawClipsUtils';
 import { setUplineCommissionRates, getUplineCommissionRates } from './utils/commissionUtils';
 import {
   buildEntities,
@@ -32,6 +32,13 @@ import {
 import { periodRecordsHash, verifyClosedPeriods } from './utils/periodGuard';
 import { computeSha256Digest } from './utils/tombstoneUtils';
 import { saveTelegramOrders, getTelegramOrders } from './utils/telegramIntegration';
+import {
+  detectOrphanedRecords,
+  delete2DVouchersAndForwardsBatch,
+  delete3DVouchersAndForwardsBatch,
+  deleteFootballSlipsAndForwardsBatch
+} from './utils/orphanCleanupUtils';
+import { generateStatementRecords, getLocalDateStr } from './utils/statementUtils';
 
 async function runFullTestSuite() {
   console.log('=== SHWE MINGALAR COMPREHENSIVE TEST SUITE ===\n');
@@ -710,6 +717,277 @@ async function runFullTestSuite() {
   assert(
     recoveredTg.length === 1 && recoveredTg[0].voucherId === 'v-link-1',
     'getTelegramOrders recovers from _backup mirror preserving voucherId link'
+  );
+
+  // ----------------------------------------------------
+  // SECTION 10: Orphan Voucher Detection, Atomic Batch Cleanup & Statements
+  // ----------------------------------------------------
+  console.log('\n--- 10. Orphan Voucher Detection, Batch Cleanup & Statements ---');
+  mockStorage.clear();
+
+  const deletedRoundId2D = 'round-2d-2026-12-03-morning';
+  const activeRoundId2D = 'round-2d-2026-12-04-morning';
+  const activeRound2D: any = {
+    id: activeRoundId2D,
+    name: '4-12-26 မနက်',
+    drawDate: '2026-12-04',
+    session: 'morning',
+    status: 'open',
+    multiplier: 85
+  };
+  const deletedRound2DStub: any = {
+    id: deletedRoundId2D,
+    name: '3-12-26 မနက်',
+    drawDate: '2026-12-03',
+    session: 'morning',
+    status: 'open',
+    multiplier: 85
+  };
+  saveStoredData(STORAGE_KEYS.ROUNDS_2D, [activeRound2D]);
+  saveStoredData('2d_ledger_deleted_rounds_v1', [deletedRoundId2D]);
+
+  const rawVouchers2DOrphanTest: any[] = [
+    {
+      id: 'v2d-orp-1',
+      roundId: deletedRoundId2D,
+      voucherNo: '2D-O1',
+      customerName: 'Ko A',
+      items: [{ number: '12', amount: 1000, betType: 'straight' }],
+      subtotal: 1000,
+      discountPercent: 0,
+      discountAmount: 0,
+      netPayable: 1000,
+      createdAt: '2026-12-03T04:00:00.000Z',
+      isPaid: true,
+      status: 'active'
+    },
+    {
+      id: 'v2d-orp-2',
+      roundId: deletedRoundId2D,
+      voucherNo: '2D-O2',
+      customerName: 'Ko B',
+      items: [{ number: '34', amount: 2000, betType: 'straight' }],
+      subtotal: 2000,
+      discountPercent: 0,
+      discountAmount: 0,
+      netPayable: 2000,
+      createdAt: '2026-12-03T04:15:00.000Z',
+      isPaid: true,
+      status: 'active'
+    },
+    {
+      id: 'v2d-active-1',
+      roundId: activeRoundId2D,
+      voucherNo: '2D-A1',
+      customerName: 'Ko C',
+      items: [{ number: '56', amount: 1500, betType: 'straight' }],
+      subtotal: 1500,
+      discountPercent: 0,
+      discountAmount: 0,
+      netPayable: 1500,
+      createdAt: '2026-12-04T04:00:00.000Z',
+      isPaid: true,
+      status: 'active'
+    }
+  ];
+  const rawForwards2DOrphanTest: any[] = [
+    {
+      id: 'f2d-orp-1',
+      roundId: deletedRoundId2D,
+      slipNo: 'FW-O1',
+      masterAgentName: 'Master1',
+      items: [{ number: '12', amount: 500 }],
+      totalAmount: 500,
+      createdAt: '2026-12-03T04:20:00.000Z'
+    }
+  ];
+  saveStoredData(STORAGE_KEYS.VOUCHERS_2D, rawVouchers2DOrphanTest);
+  saveStoredData(STORAGE_KEYS.FORWARD_SLIPS_2D, rawForwards2DOrphanTest);
+
+  const orphanClip1 = saveRawClip({
+    category: '2d',
+    roundId: deletedRoundId2D,
+    roundName: '3-12-26 မနက်',
+    date: '2026-12-03',
+    time: '10:30 AM',
+    voucherNumber: '2D-O1',
+    customerName: 'Ko A',
+    rawText: '12=1000',
+    itemCount: 1
+  });
+  const activeClip1 = saveRawClip({
+    category: '2d',
+    roundId: activeRoundId2D,
+    roundName: '4-12-26 မနက်',
+    date: '2026-12-04',
+    time: '10:30 AM',
+    voucherNumber: '2D-A1',
+    customerName: 'Ko C',
+    rawText: '56=1500',
+    itemCount: 1
+  });
+  saveTelegramOrders([
+    {
+      id: 'tg-orp-1',
+      senderName: 'Ko A',
+      orderType: 'text',
+      category: '2d',
+      rawText: '12=1000',
+      parsedItems: [{ number: '12', amount: 1000, isRumble: false, originalRaw: '12=1000' }],
+      totalAmount: 1000,
+      status: 'approved',
+      timestamp: 1700000001000,
+      voucherId: 'v2d-orp-1'
+    }
+  ]);
+
+  // Simulate deleted round still being passed or missing from active rounds
+  const detectedOrphans = detectOrphanedRecords({
+    rounds2D: [activeRound2D, deletedRound2DStub],
+    vouchers2D: rawVouchers2DOrphanTest,
+    forwards2D: rawForwards2DOrphanTest,
+    rounds3D: [],
+    vouchers3D: [],
+    forwards3D: []
+  });
+  assert(
+    detectedOrphans.vouchers2D.length === 2 &&
+      detectedOrphans.forwards2D.length === 1 &&
+      detectedOrphans.totalAmount2D === 3000 &&
+      detectedOrphans.rawClipIds.includes(orphanClip1.id) &&
+      !detectedOrphans.rawClipIds.includes(activeClip1.id),
+    'detectOrphanedRecords catches multiple 2D orphan vouchers, forwards & clips while keeping active round untouched'
+  );
+
+  // Check generateStatementRecords marks orphan row cleanly (and includes empty-createdAt today parity)
+  const todayLocalStr = getLocalDateStr();
+  const stmtWithOrphans = generateStatementRecords(
+    {
+      lottery2D: {
+        rounds: [activeRound2D],
+        vouchers: [
+          ...rawVouchers2DOrphanTest,
+          {
+            id: 'v2d-orp-nodate',
+            roundId: 'missing-2d-round',
+            voucherNo: '2D-ND',
+            customerName: 'NoDate',
+            items: [{ number: '99', amount: 300, betType: 'straight' }],
+            subtotal: 300,
+            discountPercent: 0,
+            discountAmount: 0,
+            netPayable: 300,
+            createdAt: '',
+            isPaid: true,
+            status: 'active'
+          } as any
+        ],
+        forwardSlips: rawForwards2DOrphanTest,
+        settings: { defaultCustomerDiscount: 0, defaultMultiplier: 85 }
+      },
+      lottery3D: { rounds: [], vouchers: [], forwardSlips: [], settings: {} },
+      football: { slips: [], forwardSlips: [], settings: {} }
+    },
+    '2d',
+    '2020-01-01',
+    '2099-12-31'
+  );
+  const orphanRowDec3 = stmtWithOrphans.find((r) => r.id === '2d-orphaned-2026-12-03');
+  const orphanRowToday = stmtWithOrphans.find((r) => r.id === `2d-orphaned-${todayLocalStr}`);
+  assert(
+    Boolean(orphanRowDec3?.isOrphaned) &&
+      orphanRowDec3?.vouchersCount === 2 &&
+      orphanRowDec3?.totalForwarded === 500 &&
+      Boolean(orphanRowToday?.isOrphaned) &&
+      orphanRowToday?.vouchersCount === 1,
+    'generateStatementRecords marks isOrphaned, sums orphan forwards, and handles empty createdAt via todayStr'
+  );
+
+  // Batch delete all 2D orphans atomically (multi-voucher fix vs stale closure bug)
+  const del2DBatchRes = delete2DVouchersAndForwardsBatch({
+    rawVouchers: rawVouchers2DOrphanTest,
+    rawForwardSlips: rawForwards2DOrphanTest,
+    voucherIds: ['v2d-orp-1', 'v2d-orp-2'],
+    forwardIds: ['f2d-orp-1'],
+    orphanRoundIdsForClips: [deletedRoundId2D],
+    reason: 'orphan-cleanup'
+  });
+  assert(
+    del2DBatchRes.deletedVouchers === 2 &&
+      del2DBatchRes.deletedForwards === 1 &&
+      del2DBatchRes.deletedClips === 1 &&
+      del2DBatchRes.telegramChanged === true,
+    'delete2DVouchersAndForwardsBatch deletes both orphan vouchers, forward slip, raw clip & resets Telegram link atomically'
+  );
+  const activeRemaining2D = del2DBatchRes.updatedVouchers.filter((v) => !v.deletedAt && v.status !== 'cancelled');
+  assert(
+    activeRemaining2D.length === 1 && activeRemaining2D[0].id === 'v2d-active-1',
+    'delete2DVouchersAndForwardsBatch preserves active round 2D voucher'
+  );
+  assert(
+    getRawClips().length === 1 &&
+      getRawClips()[0].id === activeClip1.id &&
+      Boolean(readAllRawClips().find((c: any) => c.id === orphanClip1.id)?.deletedAt),
+    'delete2DVouchersAndForwardsBatch tombstones orphan raw clip while keeping active clip'
+  );
+  const tgAfterOrphanDel = getTelegramOrders();
+  assert(
+    tgAfterOrphanDel[0]?.status === 'pending_review' && !tgAfterOrphanDel[0]?.voucherId,
+    'delete2DVouchersAndForwardsBatch resets linked Telegram order to pending_review'
+  );
+
+  // Batch delete 3D orphan vouchers + forwards
+  saveStoredData(STORAGE_KEYS.ROUNDS, [{ id: 'r3d-active', name: 'Active 3D', drawDate: '2026-12-01', status: 'open', multiplier: 700 }]);
+  const raw3DVouchers: any[] = [
+    { id: 'v3d-o1', roundId: 'r3d-deleted', voucherNo: '3D-O1', items: [{ number: '123', amount: 1000, betType: 'straight' }], subtotal: 1000, createdAt: '2026-11-16T05:00:00Z', status: 'active' },
+    { id: 'v3d-o2', roundId: 'r3d-deleted', voucherNo: '3D-O2', items: [{ number: '456', amount: 2000, betType: 'straight' }], subtotal: 2000, createdAt: '2026-11-16T05:10:00Z', status: 'active' },
+    { id: 'v3d-a1', roundId: 'r3d-active', voucherNo: '3D-A1', items: [{ number: '789', amount: 500, betType: 'straight' }], subtotal: 500, createdAt: '2026-12-01T05:10:00Z', status: 'active' }
+  ];
+  const raw3DForwards: any[] = [
+    { id: 'f3d-o1', roundId: 'r3d-deleted', slipNo: 'FW3-1', totalAmount: 800, createdAt: '2026-11-16T05:20:00Z' }
+  ];
+  const del3DBatchRes = delete3DVouchersAndForwardsBatch({
+    rawVouchers: raw3DVouchers,
+    rawForwardSlips: raw3DForwards,
+    voucherIds: ['v3d-o1', 'v3d-o2'],
+    forwardIds: ['f3d-o1'],
+    reason: 'orphan-cleanup'
+  });
+  const activeRemaining3D = del3DBatchRes.updatedVouchers.filter((v) => !v.deletedAt && v.status !== 'cancelled');
+  assert(
+    del3DBatchRes.deletedVouchers === 2 &&
+      del3DBatchRes.deletedForwards === 1 &&
+      activeRemaining3D.length === 1 &&
+      activeRemaining3D[0].id === 'v3d-a1',
+    'delete3DVouchersAndForwardsBatch atomically deletes multiple 3D orphans and keeps active voucher'
+  );
+
+  // Batch delete Football slips + matching forward slips
+  const rawFbSlips: any[] = [
+    { id: 'fbs-1', roundDate: '2026-12-02', slipNo: 'FB-1', customerName: 'A', stakeAmount: 1000, createdAt: '2026-12-02T10:00:00Z', selections: [] },
+    { id: 'fbs-2', roundDate: '2026-12-02', slipNo: 'FB-2', customerName: 'B', stakeAmount: 2000, createdAt: '2026-12-02T10:15:00Z', selections: [] },
+    { id: 'fbs-keep', roundDate: '2026-12-04', slipNo: 'FB-3', customerName: 'C', stakeAmount: 3000, createdAt: '2026-12-04T10:15:00Z', selections: [] }
+  ];
+  const rawFbForwards: any[] = [
+    { id: 'fbf-1', slipId: 'fbs-1', slipNo: 'FB-1', roundDate: '2026-12-02', totalAmount: 500, createdAt: '2026-12-02T10:20:00Z' },
+    { id: 'fbf-keep', slipId: 'fbs-keep', slipNo: 'FB-3', roundDate: '2026-12-04', totalAmount: 1000, createdAt: '2026-12-04T10:20:00Z' }
+  ];
+  const delFbBatchRes = deleteFootballSlipsAndForwardsBatch({
+    rawSlips: rawFbSlips,
+    rawForwardSlips: rawFbForwards,
+    slipIds: ['fbs-1', 'fbs-2'],
+    reason: 'statement-record-deleted'
+  });
+  const activeRemainingFb = delFbBatchRes.updatedSlips.filter((s) => !(s as any).deletedAt && s.status !== 'cancelled');
+  const activeRemainingFbFw = delFbBatchRes.updatedForwardSlips.filter((f) => !(f as any).deletedAt);
+  assert(
+    delFbBatchRes.deletedSlips === 2 &&
+      delFbBatchRes.deletedForwards === 1 &&
+      activeRemainingFb.length === 1 &&
+      activeRemainingFb[0].id === 'fbs-keep' &&
+      activeRemainingFbFw.length === 1 &&
+      activeRemainingFbFw[0].id === 'fbf-keep',
+    'deleteFootballSlipsAndForwardsBatch deletes multiple slips and linked forward atomically'
   );
 
   console.log(`\n====================================================`);

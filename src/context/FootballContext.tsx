@@ -37,6 +37,7 @@ import {
 } from '../utils/commissionUtils';
 import { getResolvedVoucherCommission, getResolvedForwardCommission } from '../utils/statementUtils';
 import { TELEGRAM_STORAGE_KEYS } from '../utils/backupUtils';
+import { deleteFootballSlipsAndForwardsBatch } from '../utils/orphanCleanupUtils';
 
 
 interface FootballContextType {
@@ -66,12 +67,13 @@ interface FootballContextType {
   activeDateSlips: FootballSlip[];
   addSlip: (slip: Omit<FootballSlip, 'id' | 'slipNo' | 'createdAt'>) => FootballSlip;
   updateSlip: (id: string, data: Partial<FootballSlip>) => void;
-  deleteSlip: (id: string) => void;
+  deleteSlip: (id: string, reason?: string) => void;
+  deleteSlipsBatch: (slipIds: string[], forwardIds?: string[], reason?: string) => number;
 
   forwardSlips: FootballForwardSlip[];
   activeDateForwardSlips: FootballForwardSlip[];
   addForwardSlip: (slip: Omit<FootballForwardSlip, 'id' | 'slipNo' | 'createdAt'>) => FootballForwardSlip;
-  deleteForwardSlip: (id: string) => void;
+  deleteForwardSlip: (id: string, reason?: string) => void;
 
   settleMatches: (customMatches?: FootballMatch[]) => void;
   summary: FootballSummary;
@@ -637,80 +639,26 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     );
   }, [rawSlips]);
 
-  const deleteSlip = useCallback((id: string, reason: string = 'user-deleted') => {
-    { const sl = rawSlips.find(x => x.id === id); if (sl) assertDateOpen('FB', sl.roundDate, 'ဘောင်ချာဖျက်ခြင်း'); }
-    const target = rawSlips.find(s => s.id === id);
-    if (!target) return;
-
-    const nowIso = new Date().toISOString();
-
-    const updatedSlips = rawSlips.map(s => s.id === id ? { ...s, status: 'cancelled', deletedAt: nowIso, deletedReason: reason } as any : s);
-    const updatedForwardSlips = rawForwardSlips.map(f =>
-      ((f.slipId === id || (target.slipNo && f.slipNo === target.slipNo)) && !(f as any).deletedAt)
-        ? ({ ...f, deletedAt: nowIso, deletedReason: reason } as any)
-        : f
-    );
-
-    const toSave: Record<string, any> = {
-      [STORAGE_KEYS.SLIPS_FOOTBALL]: updatedSlips,
-      [STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL]: updatedForwardSlips
-    };
-
-    let rawClipsChanged = false;
-    try {
-      const parsed = loadStoredData<any[]>('shwe_mingalar_copied_raw_texts', []);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const remainingRawClips = parsed.map((c: any) => {
-          if (c && (!c.category || c.category === 'football') && (c.voucherNumber === target.slipNo || c.voucherNumber === id || c.voucherNumber === `FB-${id}`) && !c.deletedAt) {
-            rawClipsChanged = true;
-            return { ...c, deletedAt: nowIso, deletedReason: reason };
-          }
-          return c;
-        });
-        if (rawClipsChanged) {
-          toSave['shwe_mingalar_copied_raw_texts'] = remainingRawClips;
-        }
-      }
-    } catch {
-      // ignore malformed raw clips without overwriting
+  const deleteSlipsBatch = useCallback((slipIds: string[], forwardIds: string[] = [], reason: string = 'user-deleted'): number => {
+    const result = deleteFootballSlipsAndForwardsBatch({
+      rawSlips,
+      rawForwardSlips,
+      slipIds,
+      forwardIds,
+      reason
+    });
+    if (result.deletedSlips > 0) {
+      setSlips(result.updatedSlips);
     }
-
-    let telegramChanged = false;
-    try {
-      const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
-      if (tgStored) {
-        const parsed = JSON.parse(tgStored);
-        if (Array.isArray(parsed)) {
-          const updatedTelegramOrders = parsed.map((o: any) => {
-            if (o.voucherId === id || (target.slipNo && o.notes && o.notes.includes(target.slipNo))) {
-              telegramChanged = true;
-              return { ...o, status: 'pending_review', voucherId: undefined };
-            }
-            return o;
-          });
-          if (telegramChanged) {
-            toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = updatedTelegramOrders;
-          }
-        }
-      }
-    } catch {
-      // ignore
+    if (result.deletedForwards > 0) {
+      setForwardSlips(result.updatedForwardSlips);
     }
-
-    const saved = saveMultipleAtomic(toSave);
-    if (!saved) {
-      throw new Error('ဘောလုံးစလစ် ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
-    }
-    if (rawClipsChanged && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
-    }
-    if (telegramChanged && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('shwe_telegram_orders_updated'));
-    }
-
-    setSlips(updatedSlips);
-    setForwardSlips(updatedForwardSlips);
+    return result.deletedSlips + result.deletedForwards;
   }, [rawSlips, rawForwardSlips]);
+
+  const deleteSlip = useCallback((id: string, reason: string = 'user-deleted') => {
+    deleteSlipsBatch([id], [], reason);
+  }, [deleteSlipsBatch]);
 
   const addForwardSlip = useCallback((slipData: Omit<FootballForwardSlip, 'id' | 'slipNo' | 'createdAt'>) => {
     assertDateOpen('FB', slipData.roundDate, 'ဒိုင်လွှဲထည့်ခြင်း');
@@ -997,6 +945,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         addSlip,
         updateSlip,
         deleteSlip,
+        deleteSlipsBatch,
         forwardSlips,
         activeDateForwardSlips,
         addForwardSlip,

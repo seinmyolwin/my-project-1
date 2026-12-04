@@ -65,6 +65,7 @@ import {
   getAllRoundUplineCommissions
 } from '../utils/commissionUtils';
 import { CustomerCommissionPromptModal } from './CustomerCommissionPromptModal';
+import { detectOrphanedRecords } from '../utils/orphanCleanupUtils';
 
 interface FinancialStatementsModalProps {
   isOpen: boolean;
@@ -98,6 +99,9 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [isPeriodSettlementOpen, setIsPeriodSettlementOpen] = useState(false);
   const [isPeriodCloseModalOpen, setIsPeriodCloseModalOpen] = useState(false);
+  const [isCleaningOrphans, setIsCleaningOrphans] = useState(false);
+  const [orphanCleanupPassword, setOrphanCleanupPassword] = useState('');
+  const [orphanCleanupError, setOrphanCleanupError] = useState<string | null>(null);
 
   // Per-customer commission prompt state
   const [commissionRevision, setCommissionRevision] = useState(0);
@@ -300,6 +304,67 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
     football.settings
   ]);
 
+  const orphanReport = useMemo(() => {
+    const full = detectOrphanedRecords({
+      rounds2D: lottery2D.rounds,
+      vouchers2D: lottery2D.vouchers,
+      forwards2D: lottery2D.forwardSlips,
+      rounds3D: lottery3D.rounds,
+      vouchers3D: lottery3D.vouchers,
+      forwards3D: lottery3D.forwardSlips
+    });
+    if (effectiveMode === '2d') {
+      const dates = Array.from(new Set(full.items.filter(i => i.mode === '2d').map(i => i.resolvedDate))).sort((a, b) => b.localeCompare(a));
+      return {
+        ...full,
+        vouchers3D: [],
+        forwards3D: [],
+        items: full.items.filter(i => i.mode === '2d'),
+        totalVouchersCount: full.vouchers2D.length,
+        totalForwardsCount: full.forwards2D.length,
+        totalAmount3D: 0,
+        affectedDates: dates
+      };
+    }
+    if (effectiveMode === '3d') {
+      const dates = Array.from(new Set(full.items.filter(i => i.mode === '3d').map(i => i.resolvedDate))).sort((a, b) => b.localeCompare(a));
+      return {
+        ...full,
+        vouchers2D: [],
+        forwards2D: [],
+        items: full.items.filter(i => i.mode === '3d'),
+        totalVouchersCount: full.vouchers3D.length,
+        totalForwardsCount: full.forwards3D.length,
+        totalAmount2D: 0,
+        affectedDates: dates
+      };
+    }
+    if (effectiveMode === 'football') {
+      return {
+        ...full,
+        vouchers2D: [],
+        forwards2D: [],
+        vouchers3D: [],
+        forwards3D: [],
+        items: [],
+        totalVouchersCount: 0,
+        totalForwardsCount: 0,
+        totalAmount2D: 0,
+        totalAmount3D: 0,
+        affectedDates: []
+      };
+    }
+    return full;
+  }, [
+    effectiveMode,
+    lottery2D.rounds,
+    lottery2D.vouchers,
+    lottery2D.forwardSlips,
+    lottery3D.rounds,
+    lottery3D.vouchers,
+    lottery3D.forwardSlips
+  ]);
+
   const selectedRecord = useMemo(
     () => (selectedRecordId ? statementRecords.find((r) => r.id === selectedRecordId) ?? null : null),
     [statementRecords, selectedRecordId]
@@ -473,6 +538,39 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
     XLSX.writeFile(wb, filename);
   };
 
+  const handleConfirmCleanAllOrphans = () => {
+    if (!verifyOwnerPassword(orphanCleanupPassword)) {
+      setOrphanCleanupError('လျှို့ဝှက်နံပါတ် (Password) မှားယွင်းနေပါသည်!');
+      return;
+    }
+
+    try {
+      let deletedV = 0;
+      let deletedF = 0;
+      if (effectiveMode === 'all' || effectiveMode === '2d') {
+        const res2D = lottery2D.deleteAllOrphaned('orphan-cleanup');
+        deletedV += res2D.deletedVouchers;
+        deletedF += res2D.deletedForwards;
+      }
+      if (effectiveMode === 'all' || effectiveMode === '3d') {
+        const res3D = lottery3D.deleteAllOrphaned('orphan-cleanup');
+        deletedV += res3D.deletedVouchers;
+        deletedF += res3D.deletedForwards;
+      }
+
+      setIsCleaningOrphans(false);
+      setOrphanCleanupPassword('');
+      setOrphanCleanupError(null);
+      setSelectedRecordId(null);
+      setInspectingVoucherId(null);
+      setActionNotice(
+        `ပွဲစဉ်ဖျက်ပြီးသား ကျန်ဘောင်ချာ ${deletedV} စောင်${deletedF > 0 ? ` နှင့် ဒိုင်လွှဲ ${deletedF} စောင်` : ''} အား အပြီးတိုင် ဖျက်သိမ်းပြီးပါပြီ!`
+      );
+    } catch (err: any) {
+      setOrphanCleanupError(err?.message || 'ကျန်ဘောင်ချာများ ဖျက်သိမ်းစဉ် ချို့ယွင်းချက်ရှိပါသည်');
+    }
+  };
+
   const handleDeleteRecord = () => {
     if (!selectedRecord) return;
     
@@ -487,34 +585,51 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
     try {
       if (mode === '3d') {
         const roundId = recordId.replace('3d-', '');
-        if (roundId.startsWith('orphaned-')) {
+        if (selectedRecord.isOrphaned || roundId.startsWith('orphaned-')) {
           const orphanDate = roundId.replace('orphaned-', '');
           const allRoundIds3D = new Set(lottery3D.rounds.map((r) => r.id));
-          const toDelete = lottery3D.vouchers.filter(
-            (v) => (v.createdAt || '').slice(0, 10) === orphanDate && (!v.roundId || !allRoundIds3D.has(v.roundId))
-          );
-          toDelete.forEach(v => lottery3D.deleteVoucher(v.id));
+          const idsFromList = (selectedRecord.vouchersList || []).map((v: any) => v.id).filter(Boolean);
+          const idsFromDate = lottery3D.vouchers
+            .filter((v) => ((v.createdAt || '').slice(0, 10) || todayStr) === orphanDate && (!v.roundId || !allRoundIds3D.has(v.roundId)))
+            .map((v) => v.id);
+          const vIdsToDelete = Array.from(new Set([...idsFromList, ...idsFromDate]));
+          const fIdsFromList = (selectedRecord.forwardList || []).map((f: any) => f.id).filter(Boolean);
+          const fIdsFromDate = lottery3D.forwardSlips
+            .filter((f) => ((f.createdAt || '').slice(0, 10) || todayStr) === orphanDate && (!f.roundId || !allRoundIds3D.has(f.roundId)))
+            .map((f) => f.id);
+          const fIdsToDelete = Array.from(new Set([...fIdsFromList, ...fIdsFromDate]));
+          lottery3D.deleteVouchersBatch(vIdsToDelete, 'orphan-statement-deleted', fIdsToDelete);
         } else {
           lottery3D.deleteRound(roundId);
         }
       } else if (mode === '2d') {
         const roundId = recordId.replace('2d-', '');
-        if (roundId.startsWith('orphaned-')) {
+        if (selectedRecord.isOrphaned || roundId.startsWith('orphaned-')) {
           const orphanDate = roundId.replace('orphaned-', '');
           const allRoundIds2D = new Set(lottery2D.rounds.map((r) => r.id));
-          const toDelete = lottery2D.vouchers.filter(
-            (v) => (v.createdAt || '').slice(0, 10) === orphanDate && (!v.roundId || !allRoundIds2D.has(v.roundId))
-          );
-          toDelete.forEach(v => lottery2D.deleteVoucher(v.id));
+          const idsFromList = (selectedRecord.vouchersList || []).map((v: any) => v.id).filter(Boolean);
+          const idsFromDate = lottery2D.vouchers
+            .filter((v) => ((v.createdAt || '').slice(0, 10) || todayStr) === orphanDate && (!v.roundId || !allRoundIds2D.has(v.roundId)))
+            .map((v) => v.id);
+          const vIdsToDelete = Array.from(new Set([...idsFromList, ...idsFromDate]));
+          const fIdsFromList = (selectedRecord.forwardList || []).map((f: any) => f.id).filter(Boolean);
+          const fIdsFromDate = lottery2D.forwardSlips
+            .filter((f) => ((f.createdAt || '').slice(0, 10) || todayStr) === orphanDate && (!f.roundId || !allRoundIds2D.has(f.roundId)))
+            .map((f) => f.id);
+          const fIdsToDelete = Array.from(new Set([...fIdsFromList, ...fIdsFromDate]));
+          lottery2D.deleteVouchersBatch(vIdsToDelete, 'orphan-statement-deleted', fIdsToDelete);
         } else {
           lottery2D.deleteRound(roundId);
         }
       } else if (mode === 'football') {
         const slipDate = recordId.replace('football-', '');
         const slipsToDelete = football.slips.filter((s) => (s.roundDate || (s.createdAt || '').slice(0, 10)) === slipDate);
-        slipsToDelete.forEach((s) => football.deleteSlip(s.id));
         const forwardsToDelete = football.forwardSlips.filter((f) => (f.roundDate || (f.createdAt || '').slice(0, 10)) === slipDate);
-        forwardsToDelete.forEach((f) => football.deleteForwardSlip(f.id));
+        football.deleteSlipsBatch(
+          slipsToDelete.map((s) => s.id),
+          forwardsToDelete.map((f) => f.id),
+          'statement-record-deleted'
+        );
       }
       
       setSelectedRecordId(null);
@@ -925,6 +1040,82 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
             );
           })()}
 
+          {(orphanReport.totalVouchersCount > 0 || orphanReport.totalForwardsCount > 0) && (
+            <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-3.5 space-y-2.5 text-xs shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-rose-950 font-black">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>
+                      ပွဲစဉ်ဖျက်ပြီးသား (သို့) ပွဲစဉ်မရှိဘဲ ကျန်နေသော ဘောင်ချာ {orphanReport.totalVouchersCount} စောင်
+                      {orphanReport.totalForwardsCount > 0 ? ` နှင့် ဒိုင်လွှဲ ${orphanReport.totalForwardsCount} စောင်` : ''} တွေ့ရှိသည်
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-rose-800">
+                    ရက်စွဲ: <span className="font-mono font-bold">{orphanReport.affectedDates.join(', ') || '-'}</span>
+                    {orphanReport.totalAmount2D > 0 ? ` • 2D ထိုးကြေး ${formatAmount(orphanReport.totalAmount2D, currency)}` : ''}
+                    {orphanReport.totalAmount3D > 0 ? ` • 3D ထိုးကြေး ${formatAmount(orphanReport.totalAmount3D, currency)}` : ''}
+                  </p>
+                </div>
+                {!isCleaningOrphans && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCleaningOrphans(true);
+                      setOrphanCleanupPassword('');
+                      setOrphanCleanupError(null);
+                    }}
+                    className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-xl text-[11px] flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0 active:scale-95"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>ကျန်ဘောင်ချာများ အားလုံးဖျက်မည်</span>
+                  </button>
+                )}
+              </div>
+
+              {isCleaningOrphans && (
+                <div className="bg-white border border-rose-200 rounded-xl p-3 space-y-2 animate-in fade-in">
+                  <div className="text-[11px] font-bold text-slate-800">
+                    ပွဲစဉ်မရှိ/ဖျက်ပြီးသား ကျန်ဘောင်ချာအားလုံးကို အပြီးတိုင် ဖျက်သိမ်းရန် ပိုင်ရှင် Password ထည့်ပါ
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="password"
+                      placeholder="လျှို့ဝှက်နံပါတ် ရိုက်ထည့်ပါ"
+                      value={orphanCleanupPassword}
+                      onChange={(e) => {
+                        setOrphanCleanupPassword(e.target.value);
+                        setOrphanCleanupError(null);
+                      }}
+                      className="flex-1 min-w-[160px] bg-slate-50 border border-slate-300 focus:border-rose-500 rounded-xl px-3 py-1.5 outline-none font-bold text-slate-900 text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleConfirmCleanAllOrphans}
+                      className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl cursor-pointer shadow-xs text-xs"
+                    >
+                      အတည်ပြု ဖျက်သိမ်းမည်
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCleaningOrphans(false);
+                        setOrphanCleanupPassword('');
+                        setOrphanCleanupError(null);
+                      }}
+                      className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl cursor-pointer text-xs"
+                    >
+                      မဖျက်တော့ပါ
+                    </button>
+                  </div>
+                  {orphanCleanupError && (
+                    <p className="text-[11px] text-rose-600 font-bold">⚠️ {orphanCleanupError}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 3-Business Per-Line Breakdown (Master All mode from Settings only) */}
           {effectiveMode === 'all' && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1136,6 +1327,11 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                               {rec.modeLabel}
                             </span>
                             <span>{rec.name}</span>
+                            {rec.isOrphaned && (
+                              <span className="px-1.5 py-0.5 text-[9px] font-black rounded bg-rose-100 text-rose-800 border border-rose-300">
+                                ပွဲစဉ်ဖျက်ပြီး ကျန်
+                              </span>
+                            )}
                             {rec.status === 'settled' && (rec.mode === '3d' || rec.mode === '2d') && (rec.winnersCount > 0 || (rec.masterPayout ?? 0) > 0) && (
                               <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500 shrink-0" />
                             )}

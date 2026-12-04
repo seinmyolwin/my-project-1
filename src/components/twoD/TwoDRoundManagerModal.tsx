@@ -113,33 +113,50 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!settings.defaultMultiplier || settings.defaultMultiplier <= 0 || settings.defaultCommissionRate === undefined || settings.defaultCommissionRate < 0) {
-      alert(isMyanmar 
-        ? 'Settings တွင် ပေါက်ကြေးအဆ (Multiplier) နှင့် ကော်မရှင် (Commission) ကို ဦးစွာသတ်မှတ်ပေးရန် လိုအပ်ပါသည်။' 
-        : 'Please configure default multiplier and commission in settings first');
+      setRoundActionError(
+        isMyanmar
+          ? 'Settings တွင် ပေါက်ကြေးအဆ (Multiplier) နှင့် ကော်မရှင် (Commission) ကို ဦးစွာသတ်မှတ်ပေးရန် လိုအပ်ပါသည်။'
+          : 'Please configure default multiplier and commission in settings first'
+      );
       return;
     }
 
     if (!dateStr) {
-      alert(isMyanmar ? 'ပွဲစဉ်ရက်စွဲ ထည့်သွင်းပါ' : 'Please select a draw date');
+      setRoundActionError(isMyanmar ? 'ပွဲစဉ်ရက်စွဲ ထည့်သွင်းပါ' : 'Please select a draw date');
       return;
     }
 
     const sessionName = session === 'morning' ? 'မနက် (12:01 PM)' : 'ညနေ (04:30 PM)';
     const name = `${dateStr} ${sessionName}`;
+    const parsedMult = parseFloat(multiplier) || settings.defaultMultiplier;
 
-    let parsedMult = parseFloat(multiplier) || settings.defaultMultiplier;
-
-    createRound({
-      name,
-      drawDate: dateStr,
-      session,
-      closingTime: session === 'morning' ? '12:00' : '16:25',
-      multiplier: parsedMult,
-      status: 'open',
-      commissionRate: settings.defaultCommissionRate
-    });
-
-    onClose();
+    try {
+      const existingSameSession = rounds.find(
+        r => r.drawDate === dateStr && r.session === session && r.status !== 'settled'
+      );
+      if (existingSameSession) {
+        updateRound(existingSameSession.id, {
+          status: 'open',
+          reopenedForEdit: true,
+          multiplier: parsedMult
+        });
+        setActiveRoundId(existingSameSession.id);
+      } else {
+        createRound({
+          name,
+          drawDate: dateStr,
+          session,
+          closingTime: session === 'morning' ? '12:00' : '16:25',
+          multiplier: parsedMult,
+          status: 'open',
+          commissionRate: settings.defaultCommissionRate
+        });
+      }
+      setRoundActionError(null);
+      onClose();
+    } catch (err: any) {
+      setRoundActionError(err?.message || '2D ပွဲစဉ်အသစ် ဖွင့်၍ မရပါ');
+    }
   };
 
   return (
