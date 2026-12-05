@@ -56,7 +56,7 @@ import {
   getResolvedVoucherCommission,
   getResolvedForwardCommission
 } from '../utils/statementUtils';
-import { safeRound } from '../utils/moneyUtils';
+import { safeRound, toLocalDateKey } from '../utils/moneyUtils';
 import {
   COMMISSION_UPDATED_EVENT,
   getCustomerCommissionRatesByMode,
@@ -65,7 +65,7 @@ import {
   getAllRoundUplineCommissions
 } from '../utils/commissionUtils';
 import { CustomerCommissionPromptModal } from './CustomerCommissionPromptModal';
-import { detectOrphanedRecords } from '../utils/orphanCleanupUtils';
+import { detectOrphanedRecords, parseDateFromRoundId } from '../utils/orphanCleanupUtils';
 
 interface FinancialStatementsModalProps {
   isOpen: boolean;
@@ -507,7 +507,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
       '၈။ ဒိုင်အသားတင် အမြတ်/အရှုံး (ကျပ်)': (r.isProfit ? '+' : '-') + Math.abs(r.netProfit),
       'ပေါက်သူဦးရေ': r.winnersCount,
       'ဘောင်ချာစောင်ရေ': r.vouchersCount,
-      'အခြေအနေ': r.status === 'settled' ? 'ရှင်းတမ်းပြီး' : 'ဖွင့်လှစ်ဆဲ'
+      'အခြေအနေ': r.status === 'settled' ? 'ရှင်းတမ်းပြီး' : r.status === 'closed' ? 'ပိတ်သိမ်းပြီး' : 'ဖွင့်လှစ်ဆဲ'
     }));
 
     // Add Summary Row
@@ -590,12 +590,12 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
           const allRoundIds3D = new Set(lottery3D.rounds.map((r) => r.id));
           const idsFromList = (selectedRecord.vouchersList || []).map((v: any) => v.id).filter(Boolean);
           const idsFromDate = lottery3D.vouchers
-            .filter((v) => ((v.createdAt || '').slice(0, 10) || todayStr) === orphanDate && (!v.roundId || !allRoundIds3D.has(v.roundId)))
+            .filter((v) => ((parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt, todayStr)) === orphanDate) && (!v.roundId || !allRoundIds3D.has(v.roundId)))
             .map((v) => v.id);
           const vIdsToDelete = Array.from(new Set([...idsFromList, ...idsFromDate]));
           const fIdsFromList = (selectedRecord.forwardList || []).map((f: any) => f.id).filter(Boolean);
           const fIdsFromDate = lottery3D.forwardSlips
-            .filter((f) => ((f.createdAt || '').slice(0, 10) || todayStr) === orphanDate && (!f.roundId || !allRoundIds3D.has(f.roundId)))
+            .filter((f) => ((parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt, todayStr)) === orphanDate) && (!f.roundId || !allRoundIds3D.has(f.roundId)))
             .map((f) => f.id);
           const fIdsToDelete = Array.from(new Set([...fIdsFromList, ...fIdsFromDate]));
           lottery3D.deleteVouchersBatch(vIdsToDelete, 'orphan-statement-deleted', fIdsToDelete);
@@ -609,12 +609,12 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
           const allRoundIds2D = new Set(lottery2D.rounds.map((r) => r.id));
           const idsFromList = (selectedRecord.vouchersList || []).map((v: any) => v.id).filter(Boolean);
           const idsFromDate = lottery2D.vouchers
-            .filter((v) => ((v.createdAt || '').slice(0, 10) || todayStr) === orphanDate && (!v.roundId || !allRoundIds2D.has(v.roundId)))
+            .filter((v) => ((parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt, todayStr)) === orphanDate) && (!v.roundId || !allRoundIds2D.has(v.roundId)))
             .map((v) => v.id);
           const vIdsToDelete = Array.from(new Set([...idsFromList, ...idsFromDate]));
           const fIdsFromList = (selectedRecord.forwardList || []).map((f: any) => f.id).filter(Boolean);
           const fIdsFromDate = lottery2D.forwardSlips
-            .filter((f) => ((f.createdAt || '').slice(0, 10) || todayStr) === orphanDate && (!f.roundId || !allRoundIds2D.has(f.roundId)))
+            .filter((f) => ((parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt, todayStr)) === orphanDate) && (!f.roundId || !allRoundIds2D.has(f.roundId)))
             .map((f) => f.id);
           const fIdsToDelete = Array.from(new Set([...fIdsFromList, ...fIdsFromDate]));
           lottery2D.deleteVouchersBatch(vIdsToDelete, 'orphan-statement-deleted', fIdsToDelete);
@@ -623,8 +623,8 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
         }
       } else if (mode === 'football') {
         const slipDate = recordId.replace('football-', '');
-        const slipsToDelete = football.slips.filter((s) => (s.roundDate || (s.createdAt || '').slice(0, 10)) === slipDate);
-        const forwardsToDelete = football.forwardSlips.filter((f) => (f.roundDate || (f.createdAt || '').slice(0, 10)) === slipDate);
+        const slipsToDelete = football.slips.filter((s) => (toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt)) === slipDate);
+        const forwardsToDelete = football.forwardSlips.filter((f) => (toLocalDateKey(f.roundDate) || toLocalDateKey(f.createdAt)) === slipDate);
         football.deleteSlipsBatch(
           slipsToDelete.map((s) => s.id),
           forwardsToDelete.map((f) => f.id),

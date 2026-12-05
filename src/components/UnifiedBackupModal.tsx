@@ -41,6 +41,7 @@ import { STORAGE_KEYS, saveBatchTransactional } from '../utils/storage';
 import { cleanDuplicate2DVouchers, cleanDuplicate3DVouchers, cleanDuplicateFootballSlips } from '../utils/deduplicationUtils';
 import { importVouchersFromExcel } from '../utils/excelImportUtils';
 import { createRestorePoint } from '../utils/restorePoints';
+import { toLocalDateKey } from '../utils/moneyUtils';
 
 interface UnifiedBackupModalProps {
   isOpen: boolean;
@@ -153,21 +154,21 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
   // Filter Vouchers by Period
   const filtered3DVouchers = useMemo(() => {
     return lottery3D.vouchers.filter(v => {
-      const d = (v.createdAt || '').slice(0, 10);
+      const d = toLocalDateKey(v.createdAt);
       return d >= startDate && d <= endDate;
     });
   }, [lottery3D.vouchers, startDate, endDate]);
 
   const filtered2DVouchers = useMemo(() => {
     return lottery2D.vouchers.filter(v => {
-      const d = (v.createdAt || '').slice(0, 10);
+      const d = toLocalDateKey(v.createdAt);
       return d >= startDate && d <= endDate;
     });
   }, [lottery2D.vouchers, startDate, endDate]);
 
   const filteredFootballSlips = useMemo(() => {
     return football.slips.filter(s => {
-      const d = s.roundDate || (s.createdAt || '').slice(0, 10);
+      const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
       return d >= startDate && d <= endDate;
     });
   }, [football.slips, startDate, endDate]);
@@ -533,21 +534,21 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
     try {
       // Delete 3D settled vouchers older than startDate
       const vouchersToDelete3D = lottery3D.vouchers.filter(v => {
-        const d = (v.createdAt || '').slice(0, 10);
+        const d = toLocalDateKey(v.createdAt);
         return d < startDate && v.status === 'settled';
       });
       vouchersToDelete3D.forEach(v => lottery3D.deleteVoucher(v.id));
 
       // Delete 2D settled vouchers older than startDate
       const vouchersToDelete2D = lottery2D.vouchers.filter(v => {
-        const d = (v.createdAt || '').slice(0, 10);
+        const d = toLocalDateKey(v.createdAt);
         return d < startDate && v.status === 'settled';
       });
       vouchersToDelete2D.forEach(v => lottery2D.deleteVoucher(v.id));
 
       // Delete Football settled slips older than startDate
       const slipsToDeleteFB = football.slips.filter(s => {
-        const d = s.roundDate || (s.createdAt || '').slice(0, 10);
+        const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
         return d < startDate && s.status === 'settled';
       });
       slipsToDeleteFB.forEach(s => football.deleteSlip(s.id));

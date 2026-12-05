@@ -25,6 +25,8 @@ import {
   getUplineCommissionRatesByMode,
   getAllRoundUplineCommissions
 } from './commissionUtils';
+import { safeRound, toLocalDateKey } from './moneyUtils';
+import { parseDateFromRoundId } from './orphanCleanupUtils';
 
 export function bookieModeToGameType(mode: BookieMode): GameType {
   if (mode === '2d') return '2D';
@@ -133,13 +135,15 @@ export function buildPeriodCloseReport(
 
   if (mode === '2d') {
     const allRoundIds = new Set(data.lottery2D.rounds.map((r) => r.id));
+    const consumedVoucherIds2D = new Set<string>();
     data.lottery2D.rounds.forEach((round) => {
-      const rDate = (round.drawDate || '').slice(0, 10);
+      const rDate = toLocalDateKey(round.drawDate);
       if (rDate < periodStart || rDate > periodEnd) return;
 
       const vouchers = data.lottery2D.vouchers.filter(
         (v) =>
-          (v.roundId ? v.roundId === round.id : !v.roundId && (v.createdAt || '').slice(0, 10) === rDate) &&
+          !consumedVoucherIds2D.has(v.id) &&
+          (v.roundId ? v.roundId === round.id : !v.roundId && toLocalDateKey(v.createdAt) === rDate) &&
           v.status !== 'cancelled' &&
           !v.deletedAt
       );
@@ -147,9 +151,11 @@ export function buildPeriodCloseReport(
         (f) => f.roundId === round.id && !(f as any).deletedAt
       );
 
-      if (vouchers.length === 0 && forwards.length === 0) return;
+      const hasWinningNum2D = Boolean(round.winningNumber && round.winningNumber.trim() !== '');
+      if (!hasWinningNum2D && vouchers.length === 0 && forwards.length === 0) return;
+      vouchers.forEach((v) => consumedVoucherIds2D.add(v.id));
 
-      if (!round.winningNumber || round.winningNumber.trim() === '') {
+      if (!hasWinningNum2D) {
         unsettledRoundsCount += 1;
       }
 
@@ -170,18 +176,29 @@ export function buildPeriodCloseReport(
       });
     });
 
-    // Orphaned 2D vouchers
+    // Orphaned 2D vouchers & forward slips
     const orphaned = data.lottery2D.vouchers.filter((v) => {
-      const d = (v.createdAt || '').slice(0, 10);
+      if (consumedVoucherIds2D.has(v.id)) return false;
+      const d = parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt);
       return d >= periodStart && d <= periodEnd && v.status !== 'cancelled' && !v.deletedAt && (!v.roundId || !allRoundIds.has(v.roundId));
     });
-    const orphanByDate: Record<string, any[]> = {};
-    orphaned.forEach((v) => {
-      const d = (v.createdAt || '').slice(0, 10);
-      if (!orphanByDate[d]) orphanByDate[d] = [];
-      orphanByDate[d].push(v);
+    const orphanedForwards = data.lottery2D.forwardSlips.filter((f) => {
+      if ((f as any).deletedAt) return false;
+      const d = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt);
+      return d >= periodStart && d <= periodEnd && (!f.roundId || !allRoundIds.has(f.roundId));
     });
-    Object.entries(orphanByDate).forEach(([d, vList]) => {
+    const orphanByDate: Record<string, { vouchers: any[]; forwards: any[] }> = {};
+    orphaned.forEach((v) => {
+      const d = parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt);
+      if (!orphanByDate[d]) orphanByDate[d] = { vouchers: [], forwards: [] };
+      orphanByDate[d].vouchers.push(v);
+    });
+    orphanedForwards.forEach((f) => {
+      const d = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt);
+      if (!orphanByDate[d]) orphanByDate[d] = { vouchers: [], forwards: [] };
+      orphanByDate[d].forwards.push(f);
+    });
+    Object.entries(orphanByDate).forEach(([d, { vouchers: vList, forwards: fList }]) => {
       const dayShort = getMyanmarShortDay(d);
       buckets.push({
         key: `2d-orphaned-${d}`,
@@ -189,7 +206,7 @@ export function buildPeriodCloseReport(
         sortOrder: 9,
         roundLabel: dayShort ? `${dayShort} (အခြား)` : 'အခြား',
         vouchers: vList,
-        forwards: [],
+        forwards: fList,
         roundKey: `2d-orphaned-${d}`
       });
     });
@@ -197,24 +214,25 @@ export function buildPeriodCloseReport(
     const allRoundIds = new Set(data.lottery3D.rounds.map((r) => r.id));
     const consumedVoucherIds3D = new Set<string>();
     data.lottery3D.rounds.forEach((round) => {
-      const rDate = (round.drawDate || '').slice(0, 10);
+      const rDate = toLocalDateKey(round.drawDate);
       if (rDate < periodStart || rDate > periodEnd) return;
 
       const vouchers = data.lottery3D.vouchers.filter(
         (v) =>
           !consumedVoucherIds3D.has(v.id) &&
-          (v.roundId ? v.roundId === round.id : !v.roundId && (v.createdAt || '').slice(0, 10) === rDate) &&
+          (v.roundId ? v.roundId === round.id : !v.roundId && toLocalDateKey(v.createdAt) === rDate) &&
           v.status !== 'cancelled' &&
           !v.deletedAt
       );
-      vouchers.forEach((v) => consumedVoucherIds3D.add(v.id));
       const forwards = data.lottery3D.forwardSlips.filter(
         (f) => f.roundId === round.id && !(f as any).deletedAt
       );
 
-      if (vouchers.length === 0 && forwards.length === 0) return;
+      const hasWinningNum3D = Boolean(round.winningNumber && round.winningNumber.trim() !== '');
+      if (!hasWinningNum3D && vouchers.length === 0 && forwards.length === 0) return;
+      vouchers.forEach((v) => consumedVoucherIds3D.add(v.id));
 
-      if (!round.winningNumber || round.winningNumber.trim() === '') {
+      if (!hasWinningNum3D) {
         unsettledRoundsCount += 1;
       }
 
@@ -233,23 +251,33 @@ export function buildPeriodCloseReport(
 
     const orphaned = data.lottery3D.vouchers.filter((v) => {
       if (consumedVoucherIds3D.has(v.id)) return false;
-      const d = (v.createdAt || '').slice(0, 10);
+      const d = parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt);
       return d >= periodStart && d <= periodEnd && v.status !== 'cancelled' && !v.deletedAt && (!v.roundId || !allRoundIds.has(v.roundId));
     });
-    const orphanByDate: Record<string, any[]> = {};
-    orphaned.forEach((v) => {
-      const d = (v.createdAt || '').slice(0, 10);
-      if (!orphanByDate[d]) orphanByDate[d] = [];
-      orphanByDate[d].push(v);
+    const orphanedForwards3D = data.lottery3D.forwardSlips.filter((f) => {
+      if ((f as any).deletedAt) return false;
+      const d = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt);
+      return d >= periodStart && d <= periodEnd && (!f.roundId || !allRoundIds.has(f.roundId));
     });
-    Object.entries(orphanByDate).forEach(([d, vList]) => {
+    const orphanByDate: Record<string, { vouchers: any[]; forwards: any[] }> = {};
+    orphaned.forEach((v) => {
+      const d = parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt);
+      if (!orphanByDate[d]) orphanByDate[d] = { vouchers: [], forwards: [] };
+      orphanByDate[d].vouchers.push(v);
+    });
+    orphanedForwards3D.forEach((f) => {
+      const d = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt);
+      if (!orphanByDate[d]) orphanByDate[d] = { vouchers: [], forwards: [] };
+      orphanByDate[d].forwards.push(f);
+    });
+    Object.entries(orphanByDate).forEach(([d, { vouchers: vList, forwards: fList }]) => {
       buckets.push({
         key: `3d-orphaned-${d}`,
         date: d,
         sortOrder: 9,
         roundLabel: '3D (အခြား)',
         vouchers: vList,
-        forwards: [],
+        forwards: fList,
         roundKey: `3d-orphaned-${d}`
       });
     });
@@ -258,7 +286,7 @@ export function buildPeriodCloseReport(
     const dateSet = new Set<string>();
     const slipsInRange = data.football.slips.filter((s) => {
       if (s.status === 'cancelled' || s.deletedAt) return false;
-      const d = s.roundDate || (s.createdAt || '').slice(0, 10);
+      const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
       if (d >= periodStart && d <= periodEnd) {
         dateSet.add(d);
         return true;
@@ -267,7 +295,7 @@ export function buildPeriodCloseReport(
     });
     const fwdsInRange = data.football.forwardSlips.filter((f) => {
       if ((f as any).deletedAt) return false;
-      const d = f.roundDate || (f.createdAt || '').slice(0, 10);
+      const d = toLocalDateKey(f.roundDate) || toLocalDateKey(f.createdAt);
       if (d >= periodStart && d <= periodEnd) {
         dateSet.add(d);
         return true;
@@ -278,8 +306,8 @@ export function buildPeriodCloseReport(
     Array.from(dateSet)
       .sort()
       .forEach((d) => {
-        const daySlips = slipsInRange.filter((s) => (s.roundDate || (s.createdAt || '').slice(0, 10)) === d);
-        const dayFwds = fwdsInRange.filter((f) => (f.roundDate || (f.createdAt || '').slice(0, 10)) === d);
+        const daySlips = slipsInRange.filter((s) => (toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt)) === d);
+        const dayFwds = fwdsInRange.filter((f) => (toLocalDateKey(f.roundDate) || toLocalDateKey(f.createdAt)) === d);
         if (daySlips.length === 0 && dayFwds.length === 0) return;
 
         const hasOpenSlips = daySlips.some((s) => s.status !== 'settled');
@@ -512,6 +540,12 @@ export function buildPeriodCloseReport(
               }
             });
             masterPayout = hasItems ? Math.round(exactPayout) : Math.round(exactPayout);
+          } else {
+            agentForwards.forEach((f) => {
+              if (typeof f.actualPayout === 'number' && f.actualPayout > 0) {
+                masterPayout += Math.round(f.actualPayout);
+              }
+            });
           }
         } else if (mode === '3d') {
           const win3D = b.rawRound?.winningNumber ? String(b.rawRound.winningNumber).trim().padStart(3, '0') : undefined;
@@ -524,6 +558,12 @@ export function buildPeriodCloseReport(
             : toddMult3D;
           if (win3D && win3D.length === 3) {
             masterPayout = calculate3DForwardMasterPayout(agentForwards, win3D, rStraightMult3D, rToddMult3D);
+          } else {
+            agentForwards.forEach((f) => {
+              if (typeof f.actualPayout === 'number' && f.actualPayout > 0) {
+                masterPayout += safeRound(f.actualPayout);
+              }
+            });
           }
         } else {
           // Football per-agent master payout: compute per forward slip against its parent slip (matching statementUtils)

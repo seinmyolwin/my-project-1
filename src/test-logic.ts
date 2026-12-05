@@ -13,6 +13,7 @@ import { saveRawClip, readAllRawClips, getRawClips, clearAllRawClips } from './u
 import { setUplineCommissionRates, getUplineCommissionRates } from './utils/commissionUtils';
 import {
   buildEntities,
+  previewRestore,
   applyRestore,
   executeRestoreV2,
   lastImportedKey
@@ -39,6 +40,8 @@ import {
   deleteFootballSlipsAndForwardsBatch
 } from './utils/orphanCleanupUtils';
 import { generateStatementRecords, getLocalDateStr } from './utils/statementUtils';
+import { buildPeriodCloseReport } from './utils/periodCloseReportUtils';
+import { toLocalDateKey } from './utils/moneyUtils';
 
 async function runFullTestSuite() {
   console.log('=== SHWE MINGALAR COMPREHENSIVE TEST SUITE ===\n');
@@ -988,6 +991,240 @@ async function runFullTestSuite() {
       activeRemainingFbFw.length === 1 &&
       activeRemainingFbFw[0].id === 'fbf-keep',
     'deleteFootballSlipsAndForwardsBatch deletes multiple slips and linked forward atomically'
+  );
+
+  // ----------------------------------------------------
+  // SECTION 11: Multi-Session Statement Parity, Timezone Keys & Backup Auto-Shell Merge
+  // ----------------------------------------------------
+  console.log('\n--- 11. Multi-Session Statement Parity & Backup Auto-Shell Merge Tests ---');
+
+  // 11a. Same-day 2D Morning (settled) + Evening (closed/open without winningNumber) both appear; empty shell skipped; unlinked voucher counted once
+  const dec4Morning: any = {
+    id: 'round-2d-2026-12-04-morning',
+    name: '2026-12-04 မနက်ပွဲစဉ် (12:01)',
+    drawDate: '2026-12-04',
+    session: 'morning',
+    status: 'settled',
+    winningNumber: '45',
+    multiplier: 85,
+    createdAt: '2026-12-04T02:00:00.000Z'
+  };
+  const dec4EveningClosedNoWin: any = {
+    id: 'round-2d-2026-12-04-evening',
+    name: '2026-12-04 ညနေပွဲစဉ် (04:30)',
+    drawDate: '2026-12-04',
+    session: 'evening',
+    status: 'closed',
+    multiplier: 85,
+    createdAt: '2026-12-04T06:00:00.000Z'
+  };
+  const dec5EmptyShell: any = {
+    id: 'round-2d-2026-12-05-morning',
+    name: '2026-12-05 မနက်ပွဲစဉ် (12:01)',
+    drawDate: '2026-12-05',
+    session: 'morning',
+    status: 'closed',
+    multiplier: 85,
+    createdAt: '2026-12-05T02:00:00.000Z'
+  };
+  const multiSession2DVouchers: any[] = [
+    {
+      id: 'v-m-1',
+      roundId: dec4Morning.id,
+      voucherNo: '2D-M1',
+      customerName: 'Daw Aye',
+      items: [{ number: '45', amount: 1000, betType: 'straight' }],
+      subtotal: 1000,
+      discountPercent: 0,
+      discountAmount: 0,
+      netPayable: 1000,
+      createdAt: '2026-12-04T04:00:00.000Z',
+      isPaid: true,
+      status: 'settled'
+    },
+    {
+      id: 'v-e-1',
+      roundId: dec4EveningClosedNoWin.id,
+      voucherNo: '2D-E1',
+      customerName: 'Daw Aye',
+      items: [{ number: '12', amount: 2500, betType: 'straight' }],
+      subtotal: 2500,
+      discountPercent: 0,
+      discountAmount: 0,
+      netPayable: 2500,
+      createdAt: '2026-12-04T09:00:00.000Z',
+      isPaid: true,
+      status: 'active'
+    },
+    {
+      id: 'v-unlinked-dec4',
+      roundId: '',
+      voucherNo: '2D-U1',
+      customerName: 'Ko Bo',
+      items: [{ number: '77', amount: 500, betType: 'straight' }],
+      subtotal: 500,
+      discountPercent: 0,
+      discountAmount: 0,
+      netPayable: 500,
+      createdAt: new Date(2026, 11, 4, 12, 0, 0).toISOString(),
+      isPaid: true,
+      status: 'active'
+    }
+  ];
+  const multiSession2DFwds: any[] = [
+    {
+      id: 'f-e-1',
+      roundId: dec4EveningClosedNoWin.id,
+      slipNo: 'FW-E1',
+      masterAgentName: 'UplineZ',
+      items: [{ number: '12', amount: 1000 }],
+      totalAmount: 1000,
+      commissionRate: 10,
+      commissionAmount: 100,
+      netPayable: 900,
+      createdAt: '2026-12-04T09:15:00.000Z'
+    },
+    {
+      id: 'f-orp-1',
+      roundId: 'deleted-2d-round-2026-12-03',
+      slipNo: 'FW-ORP',
+      masterAgentName: 'UplineZ',
+      items: [{ number: '05', amount: 400 }],
+      totalAmount: 400,
+      commissionRate: 0,
+      commissionAmount: 0,
+      netPayable: 400,
+      actualPayout: 2000,
+      createdAt: '2026-12-03T10:00:00.000Z'
+    }
+  ];
+  const multiStmt = generateStatementRecords(
+    {
+      lottery2D: {
+        rounds: [dec4Morning, dec4EveningClosedNoWin, dec5EmptyShell],
+        vouchers: multiSession2DVouchers,
+        forwardSlips: multiSession2DFwds,
+        settings: { defaultCustomerDiscount: 0, defaultCommissionRate: 0, defaultMultiplier: 85 }
+      },
+      lottery3D: { rounds: [], vouchers: [], forwardSlips: [], settings: {} },
+      football: { slips: [], forwardSlips: [], settings: {} }
+    },
+    '2d',
+    '2026-12-01',
+    '2026-12-10'
+  );
+  const stMorning = multiStmt.find((r) => r.rawRoundId === dec4Morning.id);
+  const stEvening = multiStmt.find((r) => r.rawRoundId === dec4EveningClosedNoWin.id);
+  const stEmptyShell = multiStmt.find((r) => r.rawRoundId === dec5EmptyShell.id);
+  const stOrphanFwdOnly = multiStmt.find((r) => r.id === '2d-orphaned-2026-12-03');
+  const total2DTurnover = multiStmt.reduce((sum, r) => sum + r.turnover, 0);
+  assert(
+    Boolean(stMorning) &&
+      Boolean(stEvening) &&
+      stEvening?.winningResult === 'မထွက်သေး' &&
+      stEvening?.turnover === 2500 &&
+      stEvening?.totalForwarded === 1000 &&
+      !stEmptyShell &&
+      total2DTurnover === 4000 &&
+      stOrphanFwdOnly?.totalForwarded === 400 &&
+      stOrphanFwdOnly?.masterPayout === 2000,
+    'Statement includes unsettled evening round with data, skips empty shell, counts unlinked voucher once & includes orphan forwards'
+  );
+  assert(
+    multiStmt[0]?.rawRoundId === dec4EveningClosedNoWin.id &&
+      multiStmt[1]?.rawRoundId === dec4Morning.id,
+    'Statement sorts same-date 2D rounds deterministically (evening before morning)'
+  );
+
+  // 11b. buildPeriodCloseReport reconciles identically (no unlinked double-count, includes orphan forward)
+  const pClose = buildPeriodCloseReport(
+    {
+      lottery2D: {
+        rounds: [dec4Morning, dec4EveningClosedNoWin, dec5EmptyShell],
+        vouchers: multiSession2DVouchers,
+        forwardSlips: multiSession2DFwds,
+        settings: { defaultCustomerDiscount: 0, defaultCommissionRate: 0, defaultMultiplier: 85 }
+      },
+      lottery3D: { rounds: [], vouchers: [], forwardSlips: [], settings: {} },
+      football: { slips: [], forwardSlips: [], settings: {} }
+    },
+    '2d',
+    '2026-12-01',
+    '2026-12-10'
+  );
+  assert(
+    pClose.grandTotals.totalSales === 4000 &&
+      pClose.grandTotals.totalForwarded === 1400 &&
+      pClose.grandTotals.totalMasterPayout === 2000 &&
+      pClose.grandTotals.roundsCount === 3 &&
+      pClose.unsettledRoundsCount === 1,
+    'buildPeriodCloseReport avoids unlinked 2D double-counting and reconciles orphan forwards'
+  );
+
+  // 11c. toLocalDateKey preserves plain YYYY-MM-DD and converts Date-formatted timestamps cleanly
+  const sampleLocalDate = new Date(2026, 11, 4, 23, 55, 0);
+  const expectedLocalKey = getLocalDateStr(sampleLocalDate);
+  assert(
+    toLocalDateKey('2026-12-04') === '2026-12-04' &&
+      toLocalDateKey(sampleLocalDate.toISOString()) === expectedLocalKey &&
+      toLocalDateKey('', 'fallback-date') === 'fallback-date',
+    'toLocalDateKey preserves plain YYYY-MM-DD and converts ISO datetime strings to local YYYY-MM-DD'
+  );
+
+  // 11d. Backup V2 previewRestore & merge: empty startup auto-shells do not mark fresh ledger dirty and do not clobber real backup rounds; deleted rounds reconciled
+  mockStorage.clear();
+  saveStoredData('2d_ledger_rounds_v1', [
+    {
+      id: 'round-2d-2026-12-04-evening',
+      name: '2026-12-04 ညနေပွဲစဉ် (04:30)',
+      drawDate: '2026-12-04',
+      session: 'evening',
+      status: 'closed',
+      multiplier: 85,
+      createdAt: '2026-12-04T15:00:00.000Z'
+    }
+  ]);
+  const incomingRealBackupEntities: Record<string, string> = {
+    '2d_ledger_rounds_v1': JSON.stringify([
+      {
+        id: 'round-2d-2026-12-04-evening',
+        name: '2026-12-04 ညနေပွဲစဉ် (04:30)',
+        drawDate: '2026-12-04',
+        session: 'evening',
+        status: 'settled',
+        winningNumber: '88',
+        multiplier: 85,
+        createdAt: '2026-12-04T06:00:00.000Z'
+      }
+    ]),
+    '2d_ledger_vouchers_v1': JSON.stringify([
+      {
+        id: 'v-bk-ev-1',
+        roundId: 'round-2d-2026-12-04-evening',
+        voucherNo: '2D-BK1',
+        items: [{ number: '88', amount: 500 }],
+        subtotal: 500,
+        createdAt: '2026-12-04T09:00:00.000Z'
+      }
+    ])
+  };
+  const previewShellOnly = previewRestore(incomingRealBackupEntities);
+  assert(
+    previewShellOnly.ledgerNotEmpty === false,
+    'previewRestore treats startup empty auto-shell round without data as clean device (ledgerNotEmpty=false)'
+  );
+  // Now test merge mode when both auto-shell AND stale deleted round ID exist locally
+  saveStoredData('2d_ledger_deleted_rounds_v1', ['round-2d-2026-12-04-evening', 'unrelated-deleted-round']);
+  applyRestore(incomingRealBackupEntities, 'merge');
+  const merged2DRounds = JSON.parse(mockStorage.getItem('2d_ledger_rounds_v1') || '[]');
+  const reconciledDeleted2D = JSON.parse(mockStorage.getItem('2d_ledger_deleted_rounds_v1') || '[]');
+  assert(
+    merged2DRounds.length === 1 &&
+      merged2DRounds[0].status === 'settled' &&
+      merged2DRounds[0].winningNumber === '88' &&
+      !reconciledDeleted2D.includes('round-2d-2026-12-04-evening') &&
+      reconciledDeleted2D.includes('unrelated-deleted-round'),
+    'Backup V2 merge replaces local empty auto-shell with settled backup round and clears restored active ID from deleted rounds list'
   );
 
   console.log(`\n====================================================`);

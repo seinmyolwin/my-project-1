@@ -25,7 +25,7 @@ import { getDeviceShortCode } from '../utils/deviceId';
 
 import { calculateSlipSettlement, exportFootballDataToExcel } from '../utils/footballUtils';
 import { generateSubmissionFingerprint, isDuplicateSubmission } from '../utils/transactionUtils';
-import { getLocalDateString, safeRound } from '../utils/moneyUtils';
+import { getLocalDateString, safeRound, toLocalDateKey } from '../utils/moneyUtils';
 import { assertDateOpen, dateOfRound, isDateClosed } from '../utils/periodGuard';
 import {
   getUplineCommission,
@@ -426,10 +426,11 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     let anyWon = false;
     const evaluatedSlipMap = new Map<string, FootballSlip>();
 
+    const nowIso = new Date().toISOString();
     setSlips(prevSlips =>
       prevSlips.map(slip => {
         // Never settle cancelled tickets or tickets inside a closed period
-        const slipDate = slip.roundDate || (slip.createdAt || '').slice(0, 10);
+        const slipDate = toLocalDateKey(slip.roundDate) || toLocalDateKey(slip.createdAt);
         if (slip.status === 'cancelled' || (slip as any).deletedAt || isDateClosed('FB', slipDate)) {
           return slip;
         }
@@ -444,8 +445,9 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             status: 'settled',
             outcome: res.outcome,
             actualPayout: res.actualPayout,
-            selections: res.evaluatedSelections
-          };
+            selections: res.evaluatedSelections,
+            updatedAt: nowIso
+          } as FootballSlip;
           evaluatedSlipMap.set(slip.id, updatedSlip);
           return updatedSlip;
         }
@@ -456,8 +458,9 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           status: 'active',
           outcome: 'pending',
           actualPayout: undefined,
-          selections: res.evaluatedSelections
-        };
+          selections: res.evaluatedSelections,
+          updatedAt: nowIso
+        } as FootballSlip;
         evaluatedSlipMap.set(slip.id, revertedSlip);
         return revertedSlip;
       })
@@ -486,15 +489,17 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return {
             ...fwd,
             status: 'settled' as const,
-            actualPayout: fwdPayout
-          };
+            actualPayout: fwdPayout,
+            updatedAt: nowIso
+          } as FootballForwardSlip;
         }
 
         return {
           ...fwd,
           status: 'active' as const,
-          actualPayout: undefined
-        };
+          actualPayout: undefined,
+          updatedAt: nowIso
+        } as FootballForwardSlip;
       })
     );
 
@@ -512,17 +517,20 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [matches, slips]);
 
   const createMatch = useCallback((matchData: Omit<FootballMatch, 'id'>) => {
+    const nowIso = new Date().toISOString();
     const newMatch: FootballMatch = {
       ...matchData,
-      id: generateUUID()
-    };
+      id: generateUUID(),
+      updatedAt: nowIso
+    } as FootballMatch;
     setMatches(prev => [newMatch, ...prev]);
     return newMatch;
   }, []);
 
   const updateMatch = useCallback((id: string, data: Partial<FootballMatch>) => {
+    const nowIso = new Date().toISOString();
     setMatches(prev => {
-      const updated = prev.map(m => (m.id === id ? { ...m, ...data } : m));
+      const updated = prev.map(m => (m.id === id ? { ...m, ...data, updatedAt: nowIso } : m));
       settleMatches(updated);
       return updated;
     });
@@ -537,6 +545,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [settleMatches]);
 
   const setMatchScore = useCallback((id: string, homeScore: number, awayScore: number) => {
+    const nowIso = new Date().toISOString();
     setMatches(prev => {
       const updated = prev.map(m =>
         m.id === id
@@ -544,7 +553,8 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               ...m,
               homeScore,
               awayScore,
-              status: 'finished' as const
+              status: 'finished' as const,
+              updatedAt: nowIso
             }
           : m
       );
@@ -595,16 +605,18 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // Never save customerPhone
     const cleanSlipData = { ...slipData } as any;
 
+    const nowIso = new Date().toISOString();
     const newSlip: FootballSlip = {
       ...cleanSlipData,
 
       id: generateUUID(),
       slipNo: `${shortCode}-V-${pad}`,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
       lowerCommissionRate: settings.defaultCustomerDiscount ?? 0,
       payoutOdds: slipData.combinedOdds,
       snapshotSource: 'created'
-    };
+    } as FootballSlip;
     setSlips(prev => [newSlip, ...prev]);
     return newSlip;
   }, [slips, rawSlips, settings.defaultCustomerDiscount]);
@@ -612,7 +624,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const updateSlip = useCallback((id: string, data: Partial<FootballSlip>) => {
     const existingSlip = rawSlips.find(s => s.id === id);
     if (existingSlip) {
-      assertDateOpen('FB', existingSlip.roundDate || (existingSlip.createdAt || '').slice(0, 10), 'ဘောင်ချာပြင်ဆင်ခြင်း');
+      assertDateOpen('FB', toLocalDateKey(existingSlip.roundDate) || toLocalDateKey(existingSlip.createdAt), 'ဘောင်ချာပြင်ဆင်ခြင်း');
     }
     if (existingSlip && data.customerName && data.customerName !== existingSlip.customerName) {
       try {
@@ -634,8 +646,9 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // ignore
       }
     }
+    const nowIso = new Date().toISOString();
     setSlips(prev =>
-      prev.map(s => (s.id === id ? { ...s, ...data } : s))
+      prev.map(s => (s.id === id ? { ...s, ...data, updatedAt: nowIso } : s))
     );
   }, [rawSlips]);
 
@@ -706,6 +719,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       ? slipData.commissionAmount
       : Math.round(((slipData.stakeAmount || 0) * resolvedRate) / 100);
 
+    const nowIso = new Date().toISOString();
     const newSlip: FootballForwardSlip = {
       ...slipData,
       commissionRate: resolvedRate,
@@ -713,10 +727,11 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       slipId: finalSlipId,
       id: generateUUID(),
       slipNo: `${shortCode}-FWDFB-${pad}`,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
       upperCommissionRate: resolvedRate,
       snapshotSource: 'created'
-    };
+    } as FootballForwardSlip;
     setForwardSlips(prev => [newSlip, ...prev]);
     return newSlip;
   }, [forwardSlips, rawForwardSlips, slips, settings.defaultCommissionRate]);
@@ -724,10 +739,10 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const deleteForwardSlip = useCallback((id: string, reason: string = 'user-deleted') => {
     const existingFwd = rawForwardSlips.find(f => f.id === id);
     if (existingFwd) {
-      assertDateOpen('FB', existingFwd.roundDate || (existingFwd.createdAt || '').slice(0, 10), 'ဒိုင်လွှဲဖျက်ခြင်း');
+      assertDateOpen('FB', toLocalDateKey(existingFwd.roundDate) || toLocalDateKey(existingFwd.createdAt), 'ဒိုင်လွှဲဖျက်ခြင်း');
     }
     const nowIso = new Date().toISOString();
-    const updated = rawForwardSlips.map(f => f.id === id ? { ...f, deletedAt: nowIso, deletedReason: reason } as any : f);
+    const updated = rawForwardSlips.map(f => f.id === id ? { ...f, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any : f);
     const saved = saveMultipleAtomic({
       [STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL]: updated
     });

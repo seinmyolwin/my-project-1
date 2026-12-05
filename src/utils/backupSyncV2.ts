@@ -327,11 +327,60 @@ const mergeNestedMap = (localRaw: string | null, incomingRaw: string) => {
   return JSON.stringify(merged);
 };
 
-const ts = (r: Rec) => Date.parse(r.updatedAt || '') || 0;
+const ts = (r: Rec): number => {
+  const candidates = [
+    r.updatedAt,
+    r.lastEditedAt,
+    r.settledAt,
+    r.firstSettledAt,
+    r.deletedAt,
+    r.createdAt
+  ];
+  let best = 0;
+  for (const c of candidates) {
+    if (!c) continue;
+    const parsed = Date.parse(c);
+    if (Number.isFinite(parsed) && parsed > best) best = parsed;
+  }
+  return best;
+};
+
 const isClosedRecord = (r: Rec) => r.status === 'settled' || r.status === 'closed';
 
+const collectLinkedRoundIds = (vouchersRaw: string | null | undefined, forwardsRaw: string | null | undefined): Set<string> => {
+  const linked = new Set<string>();
+  for (const v of parseArr(vouchersRaw)) {
+    if (v && v.roundId && !v.deletedAt && v.status !== 'cancelled') {
+      linked.add(String(v.roundId));
+    }
+  }
+  for (const f of parseArr(forwardsRaw)) {
+    if (f && f.roundId && !f.deletedAt) {
+      linked.add(String(f.roundId));
+    }
+  }
+  return linked;
+};
+
+const isAutoShellRound = (r: Rec, linkedRoundIds?: Set<string>): boolean => {
+  if (!r || !r.id) return false;
+  if (r.deletedAt) return false;
+  if (r.winningNumber && String(r.winningNumber).trim() !== '') return false;
+  if (r.settledAt || r.firstSettledAt || r.lastEditedAt || r.updatedAt || r.reopenedForEdit) return false;
+  if (r.status === 'settled') return false;
+  if (!/^round-(?:2d|3d)-/i.test(String(r.id))) return false;
+  if (linkedRoundIds && linkedRoundIds.has(String(r.id))) return false;
+  return true;
+};
+
+export interface MergeRecordsOptions {
+  isRoundArray?: boolean;
+  localLinkedRoundIds?: Set<string>;
+  incomingLinkedRoundIds?: Set<string>;
+}
+
 /** Merge two record lists by id. Tombstones propagate when they are not older than the other side. */
-export function mergeRecords(local: Rec[], incoming: Rec[]) {
+export function mergeRecords(local: Rec[], incoming: Rec[], options?: MergeRecordsOptions) {
   const map = new Map<string, Rec>();
   const stats = { added: 0, same: 0, updated: 0, protected: 0, tombstoned: 0 };
   for (const r of local) if (r && r.id) map.set(r.id, r);
@@ -340,30 +389,156 @@ export function mergeRecords(local: Rec[], incoming: Rec[]) {
     const l = map.get(b.id);
     if (!l) { map.set(b.id, b); stats.added++; continue; }
     if (JSON.stringify(l) === JSON.stringify(b)) { stats.same++; continue; }
-    if (isClosedRecord(l) && !isClosedRecord(b)) { stats.protected++; continue; }
+
+    const lShell = options?.isRoundArray ? isAutoShellRound(l, options.localLinkedRoundIds) : false;
+    const bShell = options?.isRoundArray ? isAutoShellRound(b, options.incomingLinkedRoundIds) : false;
+
     if (l.deletedAt || b.deletedAt) {
+      if (lShell && b.deletedAt) {
+        map.set(b.id, b);
+        stats.tombstoned++;
+        continue;
+      }
       const winner = ts(b) >= ts(l) ? b : l;
       map.set(b.id, winner);
       if (winner.deletedAt) stats.tombstoned++; else stats.updated++;
       continue;
     }
-    if (ts(b) > ts(l)) { map.set(b.id, b); stats.updated++; }
-    else stats.protected++;
+
+    // Never allow an unplayed startup auto-generated shell to block or overwrite real round state
+    if (lShell && !bShell) {
+      map.set(b.id, b);
+      stats.updated++;
+      continue;
+    }
+    if (bShell && !lShell) {
+      stats.protected++;
+      continue;
+    }
+
+    const tb = ts(b);
+    const tl = ts(l);
+
+    if (isClosedRecord(l) && !isClosedRecord(b)) {
+      if (b.reopenedForEdit && tb > tl) {
+        map.set(b.id, b);
+        stats.updated++;
+      } else {
+        stats.protected++;
+      }
+      continue;
+    }
+
+    if (isClosedRecord(b) && !isClosedRecord(l)) {
+      if (tb >= tl || (Boolean(b.winningNumber) && !l.winningNumber && !l.reopenedForEdit)) {
+        map.set(b.id, b);
+        stats.updated++;
+      } else {
+        stats.protected++;
+      }
+      continue;
+    }
+
+    if (tb > tl) {
+      map.set(b.id, b);
+      stats.updated++;
+    } else if (tb === tl) {
+      const bHasWin = Boolean(b.winningNumber && String(b.winningNumber).trim() !== '');
+      const lHasWin = Boolean(l.winningNumber && String(l.winningNumber).trim() !== '');
+      if (options?.isRoundArray && ((bHasWin && !lHasWin) || (b.status === 'settled' && l.status !== 'settled'))) {
+        map.set(b.id, b);
+        stats.updated++;
+      } else {
+        stats.protected++;
+      }
+    } else {
+      stats.protected++;
+    }
   }
   return { merged: Array.from(map.values()), stats };
 }
 
 export interface RestorePreview { added: number; same: number; updated: number; protectedCount: number; tombstones: number; ledgerNotEmpty: boolean }
 
+const DATA_ACTIVITY_ARRAY_KEYS = [
+  '2d_ledger_vouchers_v1', '2d_ledger_forward_slips_v1',
+  '3d_ledger_vouchers_v1', '3d_ledger_forward_slips_v1',
+  'football_ledger_slips_v1', 'football_ledger_forward_slips_v1',
+  'football_ledger_matches_v1', 'period_closings_v1',
+  DELETED_2D_ROUNDS_KEY,
+];
+
+const DATA_ACTIVITY_MAP_KEYS = [
+  '2d_ledger_limits_v1', '2d_ledger_blocked_v1',
+  '3d_ledger_limits_v1', '3d_ledger_blocked_v1',
+];
+
+function getRoundMergeOptions(k: string, entities: Record<string, string>): MergeRecordsOptions | undefined {
+  if (k === '2d_ledger_rounds_v1') {
+    return {
+      isRoundArray: true,
+      localLinkedRoundIds: collectLinkedRoundIds(
+        readWithBackupFallback('2d_ledger_vouchers_v1'),
+        readWithBackupFallback('2d_ledger_forward_slips_v1')
+      ),
+      incomingLinkedRoundIds: collectLinkedRoundIds(
+        entities['2d_ledger_vouchers_v1'],
+        entities['2d_ledger_forward_slips_v1']
+      )
+    };
+  }
+  if (k === '3d_ledger_rounds_v1') {
+    return {
+      isRoundArray: true,
+      localLinkedRoundIds: collectLinkedRoundIds(
+        readWithBackupFallback('3d_ledger_vouchers_v1'),
+        readWithBackupFallback('3d_ledger_forward_slips_v1')
+      ),
+      incomingLinkedRoundIds: collectLinkedRoundIds(
+        entities['3d_ledger_vouchers_v1'],
+        entities['3d_ledger_forward_slips_v1']
+      )
+    };
+  }
+  return undefined;
+}
+
+function hasMeaningfulLocalLedgerData(): boolean {
+  for (const k of DATA_ACTIVITY_ARRAY_KEYS) {
+    if (k === DELETED_2D_ROUNDS_KEY) {
+      if (parseStringArr(readWithBackupFallback(k)).length > 0) return true;
+      continue;
+    }
+    if (parseArr(readWithBackupFallback(k)).length > 0) return true;
+  }
+  for (const k of DATA_ACTIVITY_MAP_KEYS) {
+    const obj = parseObjectSafe(readWithBackupFallback(k));
+    if (Object.keys(obj).length > 0) return true;
+  }
+  const linked2D = collectLinkedRoundIds(
+    readWithBackupFallback('2d_ledger_vouchers_v1'),
+    readWithBackupFallback('2d_ledger_forward_slips_v1')
+  );
+  if (parseArr(readWithBackupFallback('2d_ledger_rounds_v1')).some(r => !isAutoShellRound(r, linked2D))) {
+    return true;
+  }
+  const linked3D = collectLinkedRoundIds(
+    readWithBackupFallback('3d_ledger_vouchers_v1'),
+    readWithBackupFallback('3d_ledger_forward_slips_v1')
+  );
+  if (parseArr(readWithBackupFallback('3d_ledger_rounds_v1')).some(r => !isAutoShellRound(r, linked3D))) {
+    return true;
+  }
+  return false;
+}
+
 export function previewRestore(entities: Record<string, string>): RestorePreview {
   const p: RestorePreview = { added: 0, same: 0, updated: 0, protectedCount: 0, tombstones: 0, ledgerNotEmpty: false };
-  for (const k of LEDGER_KEYS) {
-    const local = readWithBackupFallback(k);
-    if (local && local !== '[]' && local !== '{}' && local !== 'null') p.ledgerNotEmpty = true;
-  }
+  p.ledgerNotEmpty = hasMeaningfulLocalLedgerData();
   for (const k of Object.keys(entities)) {
     if (RECORD_ARRAY_KEYS.has(k)) {
-      const { stats } = mergeRecords(parseArr(readWithBackupFallback(k)), parseArr(entities[k]));
+      const mergeOpts = getRoundMergeOptions(k, entities);
+      const { stats } = mergeRecords(parseArr(readWithBackupFallback(k)), parseArr(entities[k]), mergeOpts);
       p.added += stats.added; p.same += stats.same; p.updated += stats.updated;
       p.protectedCount += stats.protected; p.tombstones += stats.tombstoned;
     } else if (STRING_ARRAY_KEYS.has(k)) {
@@ -392,7 +567,8 @@ export function applyRestore(entities: Record<string, string>, mode: RestoreMode
 
     const localRaw = readWithBackupFallback(k);
     if (RECORD_ARRAY_KEYS.has(k)) {
-      const { merged } = mergeRecords(parseArr(localRaw), parseArr(incomingVal));
+      const mergeOpts = getRoundMergeOptions(k, entities);
+      const { merged } = mergeRecords(parseArr(localRaw), parseArr(incomingVal), mergeOpts);
       rawUpdates[k] = JSON.stringify(merged);
     } else if (STRING_ARRAY_KEYS.has(k)) {
       const { merged } = mergeStringSet(parseStringArr(localRaw), parseStringArr(incomingVal));
@@ -414,6 +590,26 @@ export function applyRestore(entities: Record<string, string>, mode: RestoreMode
       continue; // settings/limits/blocked/active ids/rules: keep local values in merge mode
     } else {
       rawUpdates[k] = incomingVal;
+    }
+  }
+
+  // Reconcile 2d_ledger_deleted_rounds_v1 in merge mode: if an active (non-deleted) 2D round exists in the
+  // final merged 2d_ledger_rounds_v1, never let a stale entry in 2d_ledger_deleted_rounds_v1 hide it on reload.
+  if (mode === 'merge' && rawUpdates['2d_ledger_rounds_v1']) {
+    const activeMerged2DRoundIds = new Set(
+      parseArr(rawUpdates['2d_ledger_rounds_v1'])
+        .filter((r) => r && r.id && !r.deletedAt)
+        .map((r) => String(r.id))
+    );
+    if (activeMerged2DRoundIds.size > 0) {
+      const existingDeletedRaw = rawUpdates[DELETED_2D_ROUNDS_KEY] ?? readWithBackupFallback(DELETED_2D_ROUNDS_KEY);
+      if (existingDeletedRaw !== null) {
+        const currentDeleted = parseStringArr(existingDeletedRaw);
+        const reconciledDeleted = currentDeleted.filter((id) => !activeMerged2DRoundIds.has(id));
+        if (reconciledDeleted.length !== currentDeleted.length || DELETED_2D_ROUNDS_KEY in rawUpdates) {
+          rawUpdates[DELETED_2D_ROUNDS_KEY] = JSON.stringify(reconciledDeleted);
+        }
+      }
     }
   }
 

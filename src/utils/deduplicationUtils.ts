@@ -5,6 +5,7 @@
  */
 
 import { Voucher, TwoDVoucher, FootballSlip, ForwardSlip, TwoDForwardSlip, FootballForwardSlip } from '../types';
+import { toLocalDateKey } from './moneyUtils';
 
 /**
  * Normalizes 2D items into a canonical sorted string: e.g. "24:1000:straight|42:500:rumble"
@@ -55,17 +56,13 @@ export function normalizeFootballSelections(selections: any[] = []): string {
 }
 
 function extractDateKey(roundId?: string, createdAt?: string, roundDate?: string): string {
-  if (roundDate && /^\d{4}-\d{2}-\d{2}/.test(roundDate)) {
-    return roundDate.slice(0, 10);
-  }
+  const rd = toLocalDateKey(roundDate);
+  if (rd) return rd;
   if (roundId) {
     const match = roundId.match(/\d{4}-\d{2}-\d{2}/);
     if (match) return match[0];
   }
-  if (createdAt) {
-    return createdAt.slice(0, 10);
-  }
-  return '';
+  return toLocalDateKey(createdAt);
 }
 
 /**

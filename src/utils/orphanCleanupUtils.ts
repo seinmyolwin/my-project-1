@@ -11,7 +11,7 @@ import {
 import { STORAGE_KEYS, loadStoredData, saveMultipleAtomic } from './storage';
 import { TELEGRAM_STORAGE_KEYS } from './backupUtils';
 import { assertDateOpen, dateOfRound } from './periodGuard';
-import { getLocalDateString } from './moneyUtils';
+import { getLocalDateString, toLocalDateKey } from './moneyUtils';
 
 export interface OrphanItemSummary {
   id: string;
@@ -162,9 +162,9 @@ export function detectOrphanedRecords(params: {
   const resolve2DInfo = (roundId?: string, createdAt?: string) => {
     const known = roundId ? allKnown2DRounds.get(roundId) : undefined;
     const resolvedDate =
-      known?.drawDate ||
+      toLocalDateKey(known?.drawDate) ||
       parseDateFromRoundId(roundId) ||
-      (createdAt || '').slice(0, 10) ||
+      toLocalDateKey(createdAt) ||
       todayStr;
     return { resolvedDate, roundHint: known?.name };
   };
@@ -172,9 +172,9 @@ export function detectOrphanedRecords(params: {
   const resolve3DInfo = (roundId?: string, createdAt?: string) => {
     const known = roundId ? allKnown3DRounds.get(roundId) : undefined;
     const resolvedDate =
-      known?.drawDate ||
+      toLocalDateKey(known?.drawDate) ||
       parseDateFromRoundId(roundId) ||
-      (createdAt || '').slice(0, 10) ||
+      toLocalDateKey(createdAt) ||
       todayStr;
     return { resolvedDate, roundHint: known?.name };
   };
@@ -325,13 +325,13 @@ export function delete2DVouchersAndForwardsBatch(params: {
 
   const updatedVouchers = params.rawVouchers.map(v =>
     deletedVIdSet.has(v.id)
-      ? ({ ...v, status: 'cancelled', deletedAt: nowIso, deletedReason: reason } as TwoDVoucher)
+      ? ({ ...v, status: 'cancelled', deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as TwoDVoucher)
       : v
   );
 
   const updatedForwardSlips = params.rawForwardSlips.map(f =>
     deletedFIdSet.has(f.id)
-      ? ({ ...f, deletedAt: nowIso, deletedReason: reason } as any)
+      ? ({ ...f, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any)
       : f
   );
 
@@ -357,7 +357,7 @@ export function delete2DVouchersAndForwardsBatch(params: {
         const matchesOrphanRound = Boolean(c.category === '2d' && c.roundId && orphanRoundIdSet.has(c.roundId));
         if (matchesVoucher || matchesOrphanRound) {
           deletedClips += 1;
-          return { ...c, deletedAt: nowIso, deletedReason: reason };
+          return { ...c, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso };
         }
         return c;
       });
@@ -474,13 +474,13 @@ export function delete3DVouchersAndForwardsBatch(params: {
 
   const updatedVouchers = params.rawVouchers.map(v =>
     deletedVIdSet.has(v.id)
-      ? { ...v, status: 'cancelled' as const, deletedAt: nowIso, deletedReason: reason }
+      ? { ...v, status: 'cancelled' as const, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso }
       : v
   );
 
   const updatedForwardSlips = params.rawForwardSlips.map(f =>
     deletedFIdSet.has(f.id)
-      ? ({ ...f, deletedAt: nowIso, deletedReason: reason } as any)
+      ? ({ ...f, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any)
       : f
   );
 
@@ -506,7 +506,7 @@ export function delete3DVouchersAndForwardsBatch(params: {
         const matchesOrphanRound = Boolean(c.category === '3d' && c.roundId && orphanRoundIdSet.has(c.roundId));
         if (matchesVoucher || matchesOrphanRound) {
           deletedClips += 1;
-          return { ...c, deletedAt: nowIso, deletedReason: reason };
+          return { ...c, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso };
         }
         return c;
       });
@@ -604,14 +604,14 @@ export function deleteFootballSlipsAndForwardsBatch(params: {
 
   const checkedDates = new Set<string>();
   targetSlips.forEach(s => {
-    const d = s.roundDate || (s.createdAt || '').slice(0, 10);
+    const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
     if (d && !checkedDates.has(d)) {
       checkedDates.add(d);
       assertDateOpen('FB', d, 'ဘောင်ချာဖျက်ခြင်း');
     }
   });
   targetForwards.forEach(f => {
-    const d = f.roundDate || (f.createdAt || '').slice(0, 10);
+    const d = toLocalDateKey(f.roundDate) || toLocalDateKey(f.createdAt);
     if (d && !checkedDates.has(d)) {
       checkedDates.add(d);
       assertDateOpen('FB', d, 'ဒိုင်လွှဲဖျက်ခြင်း');
@@ -624,12 +624,12 @@ export function deleteFootballSlipsAndForwardsBatch(params: {
 
   const updatedSlips = params.rawSlips.map(s =>
     deletedSIdSet.has(s.id)
-      ? ({ ...s, status: 'cancelled', deletedAt: nowIso, deletedReason: reason } as FootballSlip)
+      ? ({ ...s, status: 'cancelled', deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as FootballSlip)
       : s
   );
   const updatedForwardSlips = params.rawForwardSlips.map(f =>
     deletedFIdSet.has(f.id)
-      ? ({ ...f, deletedAt: nowIso, deletedReason: reason } as any)
+      ? ({ ...f, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any)
       : f
   );
 
@@ -653,7 +653,7 @@ export function deleteFootballSlipsAndForwardsBatch(params: {
           (c.id && deletedSIdSet.has(c.id));
         if (matches) {
           rawClipsChanged = true;
-          return { ...c, deletedAt: nowIso, deletedReason: reason };
+          return { ...c, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso };
         }
         return c;
       });

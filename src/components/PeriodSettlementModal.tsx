@@ -42,6 +42,8 @@ import {
   COMMISSION_UPDATED_EVENT
 } from '../utils/commissionUtils';
 import { printStatementReport } from '../utils/printUtils';
+import { toLocalDateKey } from '../utils/moneyUtils';
+import { parseDateFromRoundId } from '../utils/orphanCleanupUtils';
 
 interface PeriodSettlementModalProps {
   isOpen: boolean;
@@ -158,27 +160,45 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
   const getRoundKeysInRangeForMode = (mode: CommissionBusinessMode): string[] => {
     const keys: string[] = [];
     if (mode === '2d') {
+      const allRoundIds2D = new Set(lottery2D.rounds.map((r) => r.id));
       lottery2D.rounds.forEach((r) => {
-        const d = (r.drawDate || '').slice(0, 10);
+        const d = toLocalDateKey(r.drawDate);
         if (d >= startDate && d <= endDate) keys.push(`2d-${r.id}`);
       });
       lottery2D.vouchers.forEach((v: any) => {
         if (v.deletedAt || v.status === 'cancelled') return;
-        const d = (v.createdAt || '').slice(0, 10);
-        if (d >= startDate && d <= endDate && !v.roundId) {
+        const d = parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt);
+        if (d >= startDate && d <= endDate && (!v.roundId || !allRoundIds2D.has(v.roundId))) {
+          const k = `2d-orphaned-${d}`;
+          if (!keys.includes(k)) keys.push(k);
+        }
+      });
+      lottery2D.forwardSlips.forEach((f: any) => {
+        if (f.deletedAt) return;
+        const d = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt);
+        if (d >= startDate && d <= endDate && (!f.roundId || !allRoundIds2D.has(f.roundId))) {
           const k = `2d-orphaned-${d}`;
           if (!keys.includes(k)) keys.push(k);
         }
       });
     } else if (mode === '3d') {
+      const allRoundIds3D = new Set(lottery3D.rounds.map((r) => r.id));
       lottery3D.rounds.forEach((r) => {
-        const d = (r.drawDate || '').slice(0, 10);
+        const d = toLocalDateKey(r.drawDate);
         if (d >= startDate && d <= endDate) keys.push(`3d-${r.id}`);
       });
       lottery3D.vouchers.forEach((v: any) => {
         if (v.deletedAt || v.status === 'cancelled') return;
-        const d = (v.createdAt || '').slice(0, 10);
-        if (d >= startDate && d <= endDate && !v.roundId) {
+        const d = parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt);
+        if (d >= startDate && d <= endDate && (!v.roundId || !allRoundIds3D.has(v.roundId))) {
+          const k = `3d-orphaned-${d}`;
+          if (!keys.includes(k)) keys.push(k);
+        }
+      });
+      lottery3D.forwardSlips.forEach((f: any) => {
+        if (f.deletedAt) return;
+        const d = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt);
+        if (d >= startDate && d <= endDate && (!f.roundId || !allRoundIds3D.has(f.roundId))) {
           const k = `3d-orphaned-${d}`;
           if (!keys.includes(k)) keys.push(k);
         }
@@ -186,7 +206,7 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
     } else {
       football.slips.forEach((s: any) => {
         if (s.deletedAt || s.status === 'cancelled') return;
-        const d = s.roundDate || (s.createdAt || '').slice(0, 10);
+        const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
         if (d >= startDate && d <= endDate) {
           const k = `football-${d}`;
           if (!keys.includes(k)) keys.push(k);
@@ -194,7 +214,7 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
       });
       football.forwardSlips.forEach((f: any) => {
         if ((f as any).deletedAt) return;
-        const d = f.roundDate || (f.createdAt || '').slice(0, 10);
+        const d = toLocalDateKey(f.roundDate) || toLocalDateKey(f.createdAt);
         if (d >= startDate && d <= endDate) {
           const k = `football-${d}`;
           if (!keys.includes(k)) keys.push(k);
@@ -397,8 +417,7 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
       lottery3D.vouchers.forEach((v: any) => {
         if (v.status === 'cancelled' || v.deletedAt) return;
         const round = lottery3D.rounds.find(r => r.id === v.roundId);
-        if (v.roundId && !round) return;
-        const vDate = round?.drawDate || (v.createdAt || '').slice(0, 10);
+        const vDate = toLocalDateKey(round?.drawDate) || parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt);
         if (vDate >= startDate && vDate <= endDate && v.customerName?.trim() === selectedTarget) {
           activeModesSet.add('3d');
           const roundKey3D = round ? `3d-${round.id}` : `3d-orphaned-${vDate}`;
@@ -457,11 +476,12 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
       lottery2D.vouchers.forEach((v: any) => {
         if (v.status === 'cancelled' || v.deletedAt) return;
         const round = lottery2D.rounds.find(r => r.id === v.roundId);
-        if (v.roundId && !round) return;
-        const vDate = round?.drawDate || (v.createdAt || '').slice(0, 10);
+        const vDate = toLocalDateKey(round?.drawDate) || parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt);
         if (vDate >= startDate && vDate <= endDate && v.customerName?.trim() === selectedTarget) {
           activeModesSet.add('2d');
-          const sessionLabel = round?.session === 'morning' ? 'မနက်' : round?.session === 'evening' ? 'ညနေ' : '၂ လုံး';
+          const sessionLabel = round
+            ? (round.session === 'morning' ? 'မနက်' : round.session === 'evening' ? 'ညနေ' : '၂ လုံး')
+            : 'ကျန်ဘောင်ချာ';
           const roundKey2D = round ? `2d-${round.id}` : `2d-orphaned-${vDate}`;
           const resolvedVouch = getResolvedVoucherCommission({
             voucher: v,
@@ -516,7 +536,7 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
     if (modeFilter === 'all' || modeFilter === 'football') {
       football.slips.forEach((s: any) => {
         if (s.status === 'cancelled' || s.deletedAt) return;
-        const sDate = s.roundDate || (s.createdAt || '').slice(0, 10);
+        const sDate = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
         if (sDate >= startDate && sDate <= endDate && s.customerName?.trim() === selectedTarget) {
           activeModesSet.add('football');
           const roundKeyFB = `football-${sDate}`;
@@ -572,12 +592,22 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
         ? [modeFilter]
         : COMMISSION_BUSINESS_MODES.filter((m) => activeModesSet.has(m));
 
+    const sessionSortRank = (modeLabel: string) =>
+      modeLabel.includes('ညနေ') ? 0 : modeLabel.includes('မနက်') ? 1 : 2;
+    items.sort((a, b) => {
+      const dc = b.date.localeCompare(a.date);
+      if (dc !== 0) return dc;
+      const sc = sessionSortRank(a.mode) - sessionSortRank(b.mode);
+      if (sc !== 0) return sc;
+      return a.mode.localeCompare(b.mode);
+    });
+
     return {
       totalSales,
       totalCommission,
       totalPayout,
       netBalance,
-      items: items.sort((a, b) => b.date.localeCompare(a.date)),
+      items,
       activeModes
     };
   }, [modeFilter, selectedTarget, startDate, endDate, perModeRates, dirtyModes, customerCommissionsByMode, commissionRevision, lottery3D.vouchers, lottery3D.rounds, lottery3D.settings, lottery2D.vouchers, lottery2D.rounds, lottery2D.settings, football.slips, football.settings]);
@@ -638,10 +668,11 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
     const uplineRate2D = typeof lottery2D.settings.defaultCommissionRate === 'number' ? lottery2D.settings.defaultCommissionRate : 0;
     const uplineRateFB = typeof football.settings.defaultCommissionRate === 'number' ? football.settings.defaultCommissionRate : 0;
 
-    // 1. 3D Forward Slips (all rounds in range, settled or open)
+    // 1. 3D Forward Slips (all rounds in range, settled or open, plus orphaned)
     if (modeFilter === 'all' || modeFilter === '3d') {
+      const allRoundIds3D = new Set(lottery3D.rounds.map((r) => r.id));
       lottery3D.rounds.forEach((round3D) => {
-        const rDate = (round3D.drawDate || '').slice(0, 10);
+        const rDate = toLocalDateKey(round3D.drawDate);
         if (rDate < startDate || rDate > endDate) return;
 
         const targetForwards = lottery3D.forwardSlips.filter(
@@ -726,12 +757,59 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
           summary: `ရလဒ်: ${winDisplay} (တင်ကြေး: ${recAgentForwarded}, ပေါက်ကြေးရရန်: ${recAgentPayout})`
         });
       });
+
+      const orphan3DFwdByDate: Record<string, any[]> = {};
+      lottery3D.forwardSlips.forEach((f: any) => {
+        if (f.deletedAt || f.masterAgentName?.trim() !== selectedTarget) return;
+        if (f.roundId && allRoundIds3D.has(f.roundId)) return;
+        const d = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt);
+        if (d >= startDate && d <= endDate) {
+          if (!orphan3DFwdByDate[d]) orphan3DFwdByDate[d] = [];
+          orphan3DFwdByDate[d].push(f);
+        }
+      });
+      Object.entries(orphan3DFwdByDate).forEach(([d, fwds]) => {
+        activeModesSet.add('3d');
+        const roundKey3D = `3d-orphaned-${d}`;
+        let recAgentForwarded = 0;
+        let recAgentCommission = 0;
+        let recAgentPayout = 0;
+        fwds.forEach((f: any) => {
+          const amt = Number(f.totalAmount ?? f.stakeAmount ?? 0) || 0;
+          recAgentForwarded += amt;
+          const resolvedFwd = getResolvedForwardCommission({
+            forwardSlip: f,
+            mode: '3d',
+            roundKey: roundKey3D,
+            defaultUplineRate: uplineRate3D,
+            uplineGlobalRatesByMode: effectiveUplineByMode,
+            uplineRoundRates: effectiveUplineRoundRates
+          });
+          recAgentCommission += resolvedFwd.amount;
+          recAgentPayout += Number(f.actualPayout || 0);
+        });
+        totalForwarded += recAgentForwarded;
+        totalCommission += recAgentCommission;
+        totalPayout += recAgentPayout;
+        items.push({
+          date: d,
+          mode: 'အိုးစည်လေး (ကျန်)',
+          refNo: `${d} 3D (ပွဲစဉ်မရှိ/ကျန်)`,
+          amount: recAgentForwarded,
+          commission: recAgentCommission,
+          payout: recAgentPayout,
+          winningNumbers: [],
+          winningBets: [],
+          summary: `ရလဒ်: မထွက်သေး (တင်ကြေး: ${recAgentForwarded}, ပေါက်ကြေးရရန်: ${recAgentPayout})`
+        });
+      });
     }
 
-    // 2. 2D Forward Slips (all rounds in range, settled or open)
+    // 2. 2D Forward Slips (all rounds in range, settled or open, plus orphaned)
     if (modeFilter === 'all' || modeFilter === '2d') {
+      const allRoundIds2D = new Set(lottery2D.rounds.map((r) => r.id));
       lottery2D.rounds.forEach((round2D) => {
-        const rDate = (round2D.drawDate || '').slice(0, 10);
+        const rDate = toLocalDateKey(round2D.drawDate);
         if (rDate < startDate || rDate > endDate) return;
 
         const targetForwards = lottery2D.forwardSlips.filter(
@@ -817,6 +895,53 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
           summary: `ရလဒ်: ${winDisplay} (တင်ကြေး: ${recAgentForwarded}, ပေါက်ကြေးရရန်: ${recAgentPayout})`
         });
       });
+
+      const orphan2DFwdByDate: Record<string, any[]> = {};
+      lottery2D.forwardSlips.forEach((f: any) => {
+        if (f.deletedAt || f.masterAgentName?.trim() !== selectedTarget) return;
+        if (f.roundId && allRoundIds2D.has(f.roundId)) return;
+        const d = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt);
+        if (d >= startDate && d <= endDate) {
+          if (!orphan2DFwdByDate[d]) orphan2DFwdByDate[d] = [];
+          orphan2DFwdByDate[d].push(f);
+        }
+      });
+      Object.entries(orphan2DFwdByDate).forEach(([d, fwds]) => {
+        activeModesSet.add('2d');
+        const roundKey2D = `2d-orphaned-${d}`;
+        let recAgentForwarded = 0;
+        let recAgentCommission = 0;
+        let recAgentPayout = 0;
+        fwds.forEach((f: any) => {
+          const amt = Number(f.totalAmount ?? f.stakeAmount ?? 0) || 0;
+          recAgentForwarded += amt;
+          const resolvedFwd = getResolvedForwardCommission({
+            forwardSlip: f,
+            mode: '2d',
+            roundKey: roundKey2D,
+            defaultUplineRate: uplineRate2D,
+            uplineGlobalRatesByMode: effectiveUplineByMode,
+            uplineRoundRates: effectiveUplineRoundRates
+          });
+          recAgentCommission += resolvedFwd.amount;
+          recAgentPayout += Number(f.actualPayout || 0);
+        });
+        totalForwarded += recAgentForwarded;
+        totalCommission += recAgentCommission;
+        totalPayout += recAgentPayout;
+        const dayShort = getMyanmarShortDay(d);
+        items.push({
+          date: d,
+          mode: dayShort ? `${dayShort} (ကျန်)` : '၂ လုံး (ကျန်)',
+          refNo: `${d} ဇီးကွက် (ပွဲစဉ်မရှိ/ကျန်)`,
+          amount: recAgentForwarded,
+          commission: recAgentCommission,
+          payout: recAgentPayout,
+          winningNumbers: [],
+          winningBets: [],
+          summary: `ရလဒ်: မထွက်သေး (တင်ကြေး: ${recAgentForwarded}, ပေါက်ကြေးရရန်: ${recAgentPayout})`
+        });
+      });
     }
 
     // 3. Football Forward Slips (grouped by roundDate, exact per-slip parent match)
@@ -824,7 +949,7 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
       const activeDaySlipsMap = new Map<string, any[]>();
       football.slips.forEach((s: any) => {
         if (s.status === 'cancelled' || s.deletedAt) return;
-        const d = s.roundDate || (s.createdAt || '').slice(0, 10);
+        const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
         if (d < startDate || d > endDate) return;
         if (!activeDaySlipsMap.has(d)) activeDaySlipsMap.set(d, []);
         activeDaySlipsMap.get(d)!.push(s);
@@ -834,7 +959,7 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
       const targetDayFwdsMap = new Map<string, any[]>();
       football.forwardSlips.forEach((f: any) => {
         if (f.deletedAt) return;
-        const d = f.roundDate || (f.createdAt || '').slice(0, 10);
+        const d = toLocalDateKey(f.roundDate) || toLocalDateKey(f.createdAt);
         if (d < startDate || d > endDate) return;
         if (!activeDayAllFwdsMap.has(d)) activeDayAllFwdsMap.set(d, []);
         activeDayAllFwdsMap.get(d)!.push(f);
@@ -925,12 +1050,22 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
         ? [modeFilter]
         : COMMISSION_BUSINESS_MODES.filter((m) => activeModesSet.has(m));
 
+    const sessionSortRank = (modeLabel: string) =>
+      modeLabel.includes('ညနေ') ? 0 : modeLabel.includes('မနက်') ? 1 : 2;
+    items.sort((a, b) => {
+      const dc = b.date.localeCompare(a.date);
+      if (dc !== 0) return dc;
+      const sc = sessionSortRank(a.mode) - sessionSortRank(b.mode);
+      if (sc !== 0) return sc;
+      return a.mode.localeCompare(b.mode);
+    });
+
     return {
       totalForwarded,
       totalCommission,
       totalPayout,
       netBalance,
-      items: items.sort((a, b) => b.date.localeCompare(a.date)),
+      items,
       activeModes
     };
   }, [modeFilter, selectedTarget, startDate, endDate, perModeRates, dirtyModes, uplineCommissionsByMode, commissionRevision, lottery2D.rounds, lottery2D.forwardSlips, lottery2D.settings, lottery3D.rounds, lottery3D.forwardSlips, lottery3D.settings, football.slips, football.forwardSlips, football.settings]);

@@ -1,6 +1,7 @@
 import { evaluateTwoDWinnings, normalizeTwoDMultiplier } from './twoDLotteryUtils';
 import { evaluateWinnings, calculate3DForwardMasterPayout } from './lotteryUtils';
-import { safeRound } from './moneyUtils';
+import { safeRound, toLocalDateKey } from './moneyUtils';
+import { parseDateFromRoundId } from './orphanCleanupUtils';
 import { TwoDVoucher, TwoDDrawRound, Voucher, DrawRound, FootballSlip, ForwardSlip } from '../types';
 import {
   CommissionBusinessMode,
@@ -429,23 +430,29 @@ export function generateStatementRecords(
   if (mode === 'all' || mode === '2d') {
     const processedRoundIds = new Set<string>();
     const allRoundIds2D = new Set(data.lottery2D.rounds.map((r) => r.id));
+    const consumedVoucherIds2D = new Set<string>();
 
     data.lottery2D.rounds.forEach((round) => {
-      const roundDate = (round.drawDate || '').slice(0, 10);
-      // ONLY include rounds where winning number has been entered and confirmed/saved!
-      if (roundDate >= startDate && roundDate <= endDate && round.winningNumber && round.winningNumber.trim() !== '') {
+      const roundDate = toLocalDateKey(round.drawDate);
+      if (roundDate < startDate || roundDate > endDate) return;
+
+      const rawRoundVouchers = data.lottery2D.vouchers.filter(
+        (v) =>
+          !consumedVoucherIds2D.has(v.id) &&
+          (v.roundId ? v.roundId === round.id : (!v.roundId && toLocalDateKey(v.createdAt) === roundDate)) &&
+          v.status !== 'cancelled'
+      );
+      const roundVouchers = rawRoundVouchers.filter(v => !v.deletedAt);
+
+      // Forward slips must strictly belong to this specific round only (no cross-round leakage)
+      const roundForwards = data.lottery2D.forwardSlips.filter(
+        (f) => f.roundId === round.id && !(f as any).deletedAt
+      );
+
+      const hasWinningNum = Boolean(round.winningNumber && round.winningNumber.trim() !== '');
+      if (hasWinningNum || roundVouchers.length > 0 || roundForwards.length > 0) {
         processedRoundIds.add(round.id);
-
-        const rawRoundVouchers = data.lottery2D.vouchers.filter(
-          (v) => (v.roundId ? v.roundId === round.id : (!v.roundId && (v.createdAt || '').slice(0, 10) === roundDate)) &&
-                 v.status !== 'cancelled'
-        );
-        const roundVouchers = rawRoundVouchers.filter(v => !v.deletedAt);
-
-        // Forward slips must strictly belong to this specific round only (no cross-round leakage)
-        const roundForwards = data.lottery2D.forwardSlips.filter(
-          (f) => f.roundId === round.id && !(f as any).deletedAt
-        );
+        rawRoundVouchers.forEach((v) => consumedVoucherIds2D.add(v.id));
 
         let totalTurnover = 0;
         let totalAgentCommission = 0;
@@ -568,25 +575,26 @@ export function generateStatementRecords(
 
     // Catch any orphaned 2D vouchers/forwards whose round was deleted or missing
     const rawOrphanedVouchers = data.lottery2D.vouchers.filter(v => {
-      const vDate = (v.createdAt || '').slice(0, 10) || todayStr;
+      if (consumedVoucherIds2D.has(v.id)) return false;
+      const vDate = parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt, todayStr);
       return vDate >= startDate && vDate <= endDate && v.status !== 'cancelled' && (!v.roundId || !allRoundIds2D.has(v.roundId));
     });
     const orphanedVouchers = rawOrphanedVouchers.filter(v => !v.deletedAt);
     const orphanedForwards2D = data.lottery2D.forwardSlips.filter(f => {
       if ((f as any).deletedAt) return false;
-      const fDate = (f.createdAt || '').slice(0, 10) || todayStr;
+      const fDate = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt, todayStr);
       return fDate >= startDate && fDate <= endDate && (!f.roundId || !allRoundIds2D.has(f.roundId));
     });
 
     if (orphanedVouchers.length > 0 || orphanedForwards2D.length > 0) {
       const groupedByDate: { [d: string]: { vouchers: typeof orphanedVouchers; forwards: typeof orphanedForwards2D } } = {};
       orphanedVouchers.forEach(v => {
-        const d = (v.createdAt || '').slice(0, 10) || todayStr;
+        const d = parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt, todayStr);
         if (!groupedByDate[d]) groupedByDate[d] = { vouchers: [], forwards: [] };
         groupedByDate[d].vouchers.push(v);
       });
       orphanedForwards2D.forEach(f => {
-        const d = (f.createdAt || '').slice(0, 10) || todayStr;
+        const d = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt, todayStr);
         if (!groupedByDate[d]) groupedByDate[d] = { vouchers: [], forwards: [] };
         groupedByDate[d].forwards.push(f);
       });
@@ -685,24 +693,26 @@ export function generateStatementRecords(
     const consumedVoucherIds3D = new Set<string>();
 
     data.lottery3D.rounds.forEach((round) => {
-      const roundDate = (round.drawDate || '').slice(0, 10);
-      // ONLY include rounds where winning number has been entered and confirmed/saved!
-      if (roundDate >= startDate && roundDate <= endDate && round.winningNumber && round.winningNumber.trim() !== '') {
+      const roundDate = toLocalDateKey(round.drawDate);
+      if (roundDate < startDate || roundDate > endDate) return;
+
+      const raw3DRoundVouchers = data.lottery3D.vouchers.filter(
+        (v) =>
+          !consumedVoucherIds3D.has(v.id) &&
+          (v.roundId ? v.roundId === round.id : (!v.roundId && toLocalDateKey(v.createdAt) === roundDate)) &&
+          v.status !== 'cancelled'
+      );
+      const roundVouchers = raw3DRoundVouchers.filter(v => !v.deletedAt);
+
+      // 3D Forward slips must strictly belong to this specific round only (no cross-round leakage)
+      const roundForwards = data.lottery3D.forwardSlips.filter(
+        (f) => f.roundId === round.id && !(f as any).deletedAt
+      );
+
+      const hasWinningNum3D = Boolean(round.winningNumber && round.winningNumber.trim() !== '');
+      if (hasWinningNum3D || roundVouchers.length > 0 || roundForwards.length > 0) {
         processed3DRoundIds.add(round.id);
-
-        const raw3DRoundVouchers = data.lottery3D.vouchers.filter(
-          (v) =>
-            !consumedVoucherIds3D.has(v.id) &&
-            (v.roundId ? v.roundId === round.id : (!v.roundId && (v.createdAt || '').slice(0, 10) === roundDate)) &&
-            v.status !== 'cancelled'
-        );
         raw3DRoundVouchers.forEach((v) => consumedVoucherIds3D.add(v.id));
-        const roundVouchers = raw3DRoundVouchers.filter(v => !v.deletedAt);
-
-        // 3D Forward slips must strictly belong to this specific round only (no cross-round leakage)
-        const roundForwards = data.lottery3D.forwardSlips.filter(
-          (f) => f.roundId === round.id && !(f as any).deletedAt
-        );
 
         // Per-round / per-customer commission rate with Settings defaultCustomerDiscount as fallback
         const downlineRate = typeof data.lottery3D.settings?.defaultCustomerDiscount === 'number'
@@ -819,25 +829,25 @@ export function generateStatementRecords(
     // Catch any orphaned 3D vouchers/forwards whose round was deleted or missing (excluding any already matched above)
     const raw3DOrphaned = data.lottery3D.vouchers.filter(v => {
       if (consumedVoucherIds3D.has(v.id)) return false;
-      const vDate = (v.createdAt || '').slice(0, 10) || todayStr;
+      const vDate = parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt, todayStr);
       return vDate >= startDate && vDate <= endDate && v.status !== 'cancelled' && (!v.roundId || !allRoundIds3D.has(v.roundId));
     });
     const orphaned3DVouchers = raw3DOrphaned.filter(v => !v.deletedAt);
     const orphaned3DForwards = data.lottery3D.forwardSlips.filter(f => {
       if ((f as any).deletedAt) return false;
-      const fDate = (f.createdAt || '').slice(0, 10) || todayStr;
+      const fDate = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt, todayStr);
       return fDate >= startDate && fDate <= endDate && (!f.roundId || !allRoundIds3D.has(f.roundId));
     });
 
     if (orphaned3DVouchers.length > 0 || orphaned3DForwards.length > 0) {
       const grouped3DByDate: { [d: string]: { vouchers: typeof orphaned3DVouchers; forwards: typeof orphaned3DForwards } } = {};
       orphaned3DVouchers.forEach(v => {
-        const d = (v.createdAt || '').slice(0, 10) || todayStr;
+        const d = parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt, todayStr);
         if (!grouped3DByDate[d]) grouped3DByDate[d] = { vouchers: [], forwards: [] };
         grouped3DByDate[d].vouchers.push(v);
       });
       orphaned3DForwards.forEach(f => {
-        const d = (f.createdAt || '').slice(0, 10) || todayStr;
+        const d = parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt, todayStr);
         if (!grouped3DByDate[d]) grouped3DByDate[d] = { vouchers: [], forwards: [] };
         grouped3DByDate[d].forwards.push(f);
       });
@@ -937,33 +947,33 @@ export function generateStatementRecords(
   // ====================================================
   if (mode === 'all' || mode === 'football') {
     const rawSlips = data.football.slips.filter((s) => {
-      const slipDate = s.roundDate || (s.createdAt || '').slice(0, 10);
+      const slipDate = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
       return slipDate >= startDate && slipDate <= endDate && s.status !== 'cancelled';
     });
     const slips = rawSlips.filter(s => !s.deletedAt);
 
     const activeForwardsInRange = data.football.forwardSlips.filter((f) => {
       if ((f as any).deletedAt) return false;
-      const fDate = f.roundDate || (f.createdAt || '').slice(0, 10);
+      const fDate = toLocalDateKey(f.roundDate) || toLocalDateKey(f.createdAt);
       return fDate >= startDate && fDate <= endDate;
     });
 
     if (slips.length > 0 || activeForwardsInRange.length > 0) {
       const slipsByDate: { [date: string]: FootballSlip[] } = {};
       slips.forEach((s) => {
-        const d = s.roundDate || (s.createdAt || '').slice(0, 10) || todayStr;
+        const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt, todayStr);
         if (!slipsByDate[d]) slipsByDate[d] = [];
         slipsByDate[d].push(s);
       });
       activeForwardsInRange.forEach((f) => {
-        const d = f.roundDate || (f.createdAt || '').slice(0, 10) || todayStr;
+        const d = toLocalDateKey(f.roundDate) || toLocalDateKey(f.createdAt, todayStr);
         if (!slipsByDate[d]) slipsByDate[d] = [];
       });
 
       Object.keys(slipsByDate).forEach((d) => {
         const daySlips = slipsByDate[d];
         const dayForwards = activeForwardsInRange.filter((f) => {
-          const fDate = f.roundDate || (f.createdAt || '').slice(0, 10) || todayStr;
+          const fDate = toLocalDateKey(f.roundDate) || toLocalDateKey(f.createdAt, todayStr);
           return fDate === d;
         });
 
@@ -1073,8 +1083,19 @@ export function generateStatementRecords(
     }
   }
 
-  // Sort newest first
-  return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  // Sort newest first deterministically (on same date: 2D evening before morning, then mode/name)
+  return list.sort((a, b) => {
+    const dc = b.date.localeCompare(a.date);
+    if (dc !== 0) return dc;
+    const sessionOrder = (s?: string) => (s === 'evening' ? 0 : s === 'special' ? 1 : 2);
+    if (a.mode === '2d' && b.mode === '2d') {
+      const sc = sessionOrder(a.session) - sessionOrder(b.session);
+      if (sc !== 0) return sc;
+    }
+    const mc = a.mode.localeCompare(b.mode);
+    if (mc !== 0) return mc;
+    return a.name.localeCompare(b.name);
+  });
 }
 
 export function computeStatementGrandTotals(records: StatementRecord[]): StatementGrandTotals {

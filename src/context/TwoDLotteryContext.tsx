@@ -27,7 +27,7 @@ import {
 import { evaluateTwoDWinnings, exportTwoDLotteryToExcel, is2DRoundClosed, normalizeTwoDMultiplier } from '../utils/twoDLotteryUtils';
 import { generateUpToDate2DRounds } from '../utils/thaiLotteryApi';
 import { generateSubmissionFingerprint, isDuplicateSubmission } from '../utils/transactionUtils';
-import { getLocalDateString, safeRound } from '../utils/moneyUtils';
+import { getLocalDateString, safeRound, toLocalDateKey } from '../utils/moneyUtils';
 import {
   getUplineCommission,
   getUplineCommissionRates,
@@ -401,13 +401,15 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
       roundData.drawDate < todayStr ||
       (roundData.drawDate === todayStr && !!roundData.closingTime && currentTimeStr >= roundData.closingTime);
 
+    const nowIso = new Date().toISOString();
     const newRound: TwoDDrawRound = {
       ...roundData,
       reopenedForEdit: roundData.reopenedForEdit ?? (roundData.status === 'open' && isPastSchedule ? true : undefined),
       multiplier: roundData.multiplier ?? settings.defaultMultiplier,
       commissionRate: roundData.commissionRate ?? settings.defaultCommissionRate,
-      id: generateUUID()
-    };
+      id: generateUUID(),
+      updatedAt: nowIso
+    } as TwoDDrawRound;
     setRounds(prev => [newRound, ...prev]);
     setActiveRoundIdState(newRound.id);
     return newRound;
@@ -416,6 +418,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const updateRound = useCallback((roundId: string, data: Partial<TwoDDrawRound>) => {
     const todayStr = getLocalDateString();
     const now = new Date();
+    const nowIso = now.toISOString();
     const currentTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
     setRounds(prev =>
@@ -438,7 +441,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
             nextReopened = r.reopenedForEdit;
           }
         }
-        return { ...r, ...data, status: nextStatus, reopenedForEdit: nextReopened };
+        return { ...r, ...data, status: nextStatus, reopenedForEdit: nextReopened, updatedAt: nowIso };
       })
     );
   }, []);
@@ -447,7 +450,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     assertDateOpen('2D', dateOfRound('2D', roundId), 'ပွဲစဉ်ဖျက်ခြင်း');
     const nowIso = new Date().toISOString();
     const todayStr = getLocalDateString();
-    const updatedRoundsRaw = rawRounds.map(r => r.id === roundId ? ({ ...r, deletedAt: nowIso, deletedReason: reason } as any) : r);
+    const updatedRoundsRaw = rawRounds.map(r => r.id === roundId ? ({ ...r, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any) : r);
     const remainingRounds = updatedRoundsRaw.filter(r => !(r as any).deletedAt);
     const updatedDeletedRoundIds = [...deletedRoundIds.filter(id => id !== roundId), roundId];
 
@@ -463,19 +466,19 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     // Tombstone vouchers for this round OR orphaned vouchers created on round drawDate
     const updatedVouchers = rawVouchers.map(v => {
-      const vDate = (v.createdAt || '').slice(0, 10);
+      const vDate = toLocalDateKey(v.createdAt);
       const matchesRoundId = v.roundId === roundId;
       const matchesOrphanDate = roundDate && (!v.roundId || v.roundId === '') && vDate === roundDate;
       if (matchesRoundId || matchesOrphanDate) {
         deletedVoucherIds.add(v.id);
-        return { ...v, status: 'cancelled', deletedAt: nowIso, deletedReason: reason } as any;
+        return { ...v, status: 'cancelled', deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any;
       }
       return v;
     });
 
     // Tombstone forward slips for this round
     const updatedForwardSlips = rawForwardSlips.map(f =>
-      f.roundId === roundId ? ({ ...f, deletedAt: nowIso, deletedReason: reason } as any) : f
+      f.roundId === roundId ? ({ ...f, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any) : f
     );
 
     const toSave: Record<string, any> = {
@@ -603,16 +606,18 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     // Never save customerPhone
     const { customerPhone: _discardPhone, ...cleanVoucherData } = voucherData as any;
 
+    const nowIso = new Date().toISOString();
     const newVoucher: TwoDVoucher = {
       ...cleanVoucherData,
       customerPhone: undefined,
       id: generateUUID(),
       voucherNo: `${shortCode}-V-${pad}`,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
       lowerCommissionRate: settings.defaultCustomerDiscount ?? 0,
       payoutMultiplier: targetRound.multiplier,
       snapshotSource: 'created'
-    };
+    } as TwoDVoucher;
     setVouchers(prev => [newVoucher, ...prev]);
     return newVoucher;
   }, [vouchers, rawVouchers, rounds, settings]);
@@ -670,7 +675,8 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
         }
       }
     }
-    setVouchers(prev => prev.map(v => (v.id === id ? { ...v, ...data } : v)));
+    const nowIso = new Date().toISOString();
+    setVouchers(prev => prev.map(v => (v.id === id ? { ...v, ...data, updatedAt: nowIso } : v)));
   }, [vouchers]);
 
   const deleteVouchersBatch = useCallback((ids: string[], reason: string = 'user-deleted', forwardIds: string[] = []): number => {
@@ -768,6 +774,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const commAmt = safeRound((slipData.totalAmount * commRate) / 100);
     const netPaid = safeRound(slipData.totalAmount - commAmt);
 
+    const nowIso = new Date().toISOString();
     const newSlip: TwoDForwardSlip = {
       ...slipData,
       roundId: resolvedRoundId,
@@ -776,10 +783,11 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
       netPaid,
       id: generateUUID(),
       slipNo: `${shortCode}-FWD2D-${pad}`,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
       upperCommissionRate: commRate,
       snapshotSource: 'created'
-    };
+    } as TwoDForwardSlip;
     setForwardSlips(prev => [newSlip, ...prev]);
     return newSlip;
   }, [forwardSlips, rawForwardSlips, settings.defaultCommissionRate, activeRoundId, rounds]);
@@ -790,7 +798,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
       assertDateOpen('2D', dateOfRound('2D', existingFwd.roundId), 'ဒိုင်လွှဲဖျက်ခြင်း');
     }
     const nowIso = new Date().toISOString();
-    const updated = rawForwardSlips.map(f => f.id === id ? { ...f, deletedAt: nowIso, deletedReason: reason } as any : f);
+    const updated = rawForwardSlips.map(f => f.id === id ? { ...f, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any : f);
     const saved = saveMultipleAtomic({
       [STORAGE_KEYS.FORWARD_SLIPS_2D]: updated
     });
@@ -1070,7 +1078,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setVouchers(prev =>
       prev.map(v => {
         const found = evalResult.settledVouchers.find(sv => sv.id === v.id);
-        return found || v;
+        return found ? ({ ...found, updatedAt: nowIso } as TwoDVoucher) : v;
       })
     );
 
@@ -1082,7 +1090,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
           f.items.forEach(it => {
             if (String(it.number || '').trim().padStart(2, '0') === formattedNum) payout += it.amount * mult;
           });
-          return { ...f, actualPayout: payout };
+          return { ...f, actualPayout: payout, updatedAt: nowIso };
         }
         return f;
       })
@@ -1100,6 +1108,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
               firstSettledAt: r.firstSettledAt || r.settledAt || nowIso,
               settledAt: nowIso,
               lastEditedAt: (r.status === 'settled' || r.reopenedForEdit) ? nowIso : r.lastEditedAt,
+              updatedAt: nowIso,
               reopenedForEdit: false
             }
           : r
@@ -1117,6 +1126,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const resolvedRound = rounds.find(r => r.id === (targetRoundId || activeRound?.id));
     if (!resolvedRound) return;
     assertDateOpen('2D', resolvedRound.drawDate, 'ပေါက်ဂဏန်း ပယ်ဖျက်ခြင်း');
+    const nowIso = new Date().toISOString();
 
     setVouchers(prev =>
       prev.map(v => {
@@ -1125,6 +1135,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
           return {
             ...v,
             status: newStatus,
+            updatedAt: nowIso,
             items: v.items.map(i => ({ ...i, isWon: false, wonAmount: 0 }))
           };
         }
@@ -1136,7 +1147,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setForwardSlips(prev =>
       prev.map(f => {
         if (f.roundId === resolvedRound.id) {
-          return { ...f, actualPayout: undefined };
+          return { ...f, actualPayout: undefined, updatedAt: nowIso };
         }
         return f;
       })
@@ -1151,6 +1162,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
               winningNumber: undefined,
               firstSettledAt: r.firstSettledAt || r.settledAt,
               settledAt: undefined,
+              updatedAt: nowIso,
               reopenedForEdit: true
             }
           : r
@@ -1270,8 +1282,18 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
             }
 
             if (existing) {
-              // Rule: id တူရင် ရှိပြီးသား status (closed/settled) ကို မပြောင်းစေပါနဲ့ (Do not change existing status if it is closed or settled)
-              if (existing.status === 'closed' || existing.status === 'settled') {
+              const existingIsEmptyAutoShell =
+                !(existing as any).deletedAt &&
+                !existing.winningNumber &&
+                !existing.settledAt &&
+                !existing.firstSettledAt &&
+                !existing.lastEditedAt &&
+                !(existing as any).updatedAt &&
+                !existing.reopenedForEdit &&
+                /^round-2d-/i.test(String(existing.id || ''));
+
+              // Protect real closed/settled rounds, but never let an empty auto-generated shell clobber an imported round
+              if (!existingIsEmptyAutoShell && (existing.status === 'settled' || (existing.status === 'closed' && (!r.winningNumber || !!existing.winningNumber)))) {
                 mergedRound.status = existing.status;
                 mergedRound.winningNumber = existing.winningNumber || mergedRound.winningNumber;
                 mergedRound.settledAt = existing.settledAt || mergedRound.settledAt;
@@ -1303,12 +1325,14 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const importRoundWithVouchers = useCallback((roundData: Omit<TwoDDrawRound, 'id'>, importedVouchers: TwoDVoucher[]) => {
     const existingRound = rounds.find(r => r.drawDate === roundData.drawDate && (!roundData.session || r.session === roundData.session));
     const targetRoundId = existingRound ? existingRound.id : generateUUID();
+    const nowIso = new Date().toISOString();
 
     if (!existingRound) {
       const newRound: TwoDDrawRound = {
         ...roundData,
-        id: targetRoundId
-      };
+        id: targetRoundId,
+        updatedAt: nowIso
+      } as TwoDDrawRound;
       setRounds(prev => [newRound, ...prev]);
     }
     setActiveRoundIdState(targetRoundId);
@@ -1316,7 +1340,8 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const stampedVouchers = importedVouchers.map((v) => ({
       ...v,
       id: v.id || generateUUID(),
-      roundId: targetRoundId
+      roundId: targetRoundId,
+      updatedAt: (v as any).updatedAt || nowIso
     }));
 
     setVouchers(prev => merge2DVouchersNoDuplicates(prev, stampedVouchers).merged);

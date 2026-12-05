@@ -213,7 +213,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setRounds(prev => {
         let changed = false;
         const updated = prev.map(r => {
-          if (r.status === 'settled' || r.reopenedForEdit) return r;
+          if (r.status === 'settled' || r.status === 'closed' || !!r.winningNumber || r.reopenedForEdit) return r;
           // Past date rounds (drawDate < today) with no result yet -> status = 'closed'
           if (r.drawDate < todayStr && r.status === 'open') {
             changed = true;
@@ -380,14 +380,16 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       roundData.drawDate < todayStr ||
       (roundData.drawDate === todayStr && !!roundData.closingTime && currentTimeStr >= roundData.closingTime);
 
+    const nowIso = new Date().toISOString();
     const newRound: DrawRound = {
       ...roundData,
       reopenedForEdit: roundData.reopenedForEdit ?? (roundData.status === 'open' && isPastSchedule ? true : undefined),
       multiplier: roundData.multiplier ?? settings.defaultMultiplier,
       toddMultiplier: roundData.toddMultiplier ?? settings.defaultToddMultiplier,
       commissionRate: roundData.commissionRate ?? settings.defaultCommissionRate,
-      id: generateUUID()
-    };
+      id: generateUUID(),
+      updatedAt: nowIso
+    } as DrawRound;
     setRounds(prev => [newRound, ...prev]);
     setActiveRoundIdState(newRound.id);
     return newRound;
@@ -396,6 +398,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updateRound = useCallback((roundId: string, data: Partial<DrawRound>) => {
     const todayStr = getLocalDateString();
     const now = new Date();
+    const nowIso = now.toISOString();
     const currentTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
     setRounds(prev =>
@@ -418,7 +421,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
             nextReopened = r.reopenedForEdit;
           }
         }
-        return { ...r, ...data, status: nextStatus, reopenedForEdit: nextReopened };
+        return { ...r, ...data, status: nextStatus, reopenedForEdit: nextReopened, updatedAt: nowIso };
       })
     );
   }, []);
@@ -429,11 +432,11 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const nowIso = new Date().toISOString();
     // Tombstones only: nothing is physically removed (audit + merge safety)
     const updatedRounds = rawRounds.map(r =>
-      r.id === roundId ? ({ ...r, deletedAt: nowIso, deletedReason: reason } as any) : r);
+      r.id === roundId ? ({ ...r, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any) : r);
     const updatedVouchers = rawVouchers.map(v =>
-      v.roundId === roundId ? ({ ...v, deletedAt: nowIso, deletedReason: reason, deletedBy: 'user' } as any) : v);
+      v.roundId === roundId ? ({ ...v, deletedAt: nowIso, deletedReason: reason, deletedBy: 'user', updatedAt: nowIso } as any) : v);
     const updatedForwards = rawForwardSlips.map(f =>
-      f.roundId === roundId ? ({ ...f, deletedAt: nowIso, deletedReason: reason, deletedBy: 'user' } as any) : f);
+      f.roundId === roundId ? ({ ...f, deletedAt: nowIso, deletedReason: reason, deletedBy: 'user', updatedAt: nowIso } as any) : f);
 
     const roundVouchers = rawVouchers.filter(v => v.roundId === roundId);
     const deletedVoucherIds = new Set(roundVouchers.map(v => v.id));
@@ -588,6 +591,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const discountAmount = effectiveRate > 0 ? safeRound((gross * effectiveRate) / 100) : 0;
     const netPayable = Math.max(0, safeRound(gross - discountAmount));
 
+    const nowIso = new Date().toISOString();
     const newVoucher: Voucher = {
       ...cleanVoucherData,
       customerName: normalizedCustomerName,
@@ -598,11 +602,12 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       netPayable,
       id: generateUUID(),
       voucherNo: `${shortCode}-V-${pad}`,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
       lowerCommissionRate: effectiveRate,
       payoutMultiplier: settings.defaultMultiplier,
       snapshotSource: 'created'
-    };
+    } as Voucher;
 
     setVouchers(prev => [newVoucher, ...prev]);
     return newVoucher;
@@ -671,10 +676,11 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
     }
+    const nowIso = new Date().toISOString();
     setVouchers(prev => {
       return prev.map(v => {
         if (v.id !== id) return v;
-        const merged = { ...v, ...data };
+        const merged = { ...v, ...data, updatedAt: nowIso };
         const shouldRecalcFinancials =
           data.customerName !== undefined ||
           data.items !== undefined ||
@@ -704,7 +710,8 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           discountPercent: effectiveRate,
           discountAmount,
           netPayable,
-          lowerCommissionRate: effectiveRate
+          lowerCommissionRate: effectiveRate,
+          updatedAt: nowIso
         };
       });
     });
@@ -816,6 +823,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const commAmt = commRate > 0 ? safeRound((slipData.totalAmount * commRate) / 100) : 0;
     const netPaid = safeRound(slipData.totalAmount - commAmt);
 
+    const nowIso = new Date().toISOString();
     const newSlip: ForwardSlip = {
       ...slipData,
       roundId: resolvedRoundId,
@@ -824,10 +832,11 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       netPaid,
       id: generateUUID(),
       slipNo: `${shortCode}-FWD3D-${pad}`,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
       upperCommissionRate: commRate,
       snapshotSource: 'created'
-    };
+    } as ForwardSlip;
 
     setForwardSlips(prev => [newSlip, ...prev]);
     return newSlip;
@@ -840,7 +849,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     const nowIso = new Date().toISOString();
     setForwardSlips(prev =>
-      prev.map(f => f.id === id ? { ...f, deletedAt: nowIso, deletedReason: reason } as any : f)
+      prev.map(f => f.id === id ? { ...f, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any : f)
     );
   }, [rawForwardSlips]);
 
@@ -1128,7 +1137,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
           return { ...item, isWon: false, wonAmount: 0 };
         });
-        return { ...v, status: hasWin ? 'settled' : 'active', items: updatedItems };
+        return { ...v, status: hasWin ? 'settled' : 'active', items: updatedItems, updatedAt: nowIso };
       })
     );
 
@@ -1136,7 +1145,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       prev.map(f => {
         if (f.roundId === activeRound.id && !(f as any).deletedAt) {
           const payout = calculate3DForwardMasterPayout([f], formattedNum, mult, toddMult);
-          return { ...f, actualPayout: payout };
+          return { ...f, actualPayout: payout, updatedAt: nowIso };
         }
         return f;
       })
@@ -1155,6 +1164,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
               firstSettledAt: r.firstSettledAt || r.settledAt || nowIso,
               settledAt: nowIso,
               lastEditedAt: (r.status === 'settled' || r.reopenedForEdit) ? nowIso : r.lastEditedAt,
+              updatedAt: nowIso,
               reopenedForEdit: false
             }
           : r
@@ -1172,6 +1182,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const resolvedRound = rounds.find(r => r.id === (targetRoundId || activeRound?.id));
     if (!resolvedRound) return;
     assertDateOpen('3D', resolvedRound.drawDate, 'ပေါက်ဂဏန်း ပယ်ဖျက်ခြင်း');
+    const nowIso = new Date().toISOString();
 
     setVouchers(prev =>
       prev.map(v => {
@@ -1180,6 +1191,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           return {
             ...v,
             status: newStatus,
+            updatedAt: nowIso,
             items: v.items.map(i => ({ ...i, isWon: false, wonAmount: 0 }))
           };
         }
@@ -1190,7 +1202,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setForwardSlips(prev =>
       prev.map(f => {
         if (f.roundId === resolvedRound.id) {
-          return { ...f, actualPayout: undefined };
+          return { ...f, actualPayout: undefined, updatedAt: nowIso };
         }
         return f;
       })
@@ -1205,6 +1217,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
               winningNumber: undefined,
               firstSettledAt: r.firstSettledAt || r.settledAt,
               settledAt: undefined,
+              updatedAt: nowIso,
               reopenedForEdit: true
             }
           : r
@@ -1306,12 +1319,14 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const importRoundWithVouchers = useCallback((roundData: Omit<DrawRound, 'id'>, importedVouchers: Voucher[]) => {
     const existingRound = rounds.find(r => r.drawDate === roundData.drawDate);
     const targetRoundId = existingRound ? existingRound.id : generateUUID();
+    const nowIso = new Date().toISOString();
 
     if (!existingRound) {
       const newRound: DrawRound = {
         ...roundData,
-        id: targetRoundId
-      };
+        id: targetRoundId,
+        updatedAt: nowIso
+      } as DrawRound;
       setRounds(prev => [newRound, ...prev]);
     }
     setActiveRoundIdState(targetRoundId);
@@ -1319,7 +1334,8 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const stampedVouchers = importedVouchers.map((v) => ({
       ...v,
       id: v.id || generateUUID(),
-      roundId: targetRoundId
+      roundId: targetRoundId,
+      updatedAt: (v as any).updatedAt || nowIso
     }));
 
     setVouchers(prev => merge3DVouchersNoDuplicates(prev, stampedVouchers).merged);

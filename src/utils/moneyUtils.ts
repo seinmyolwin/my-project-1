@@ -137,3 +137,23 @@ export function getYesterdayDateString(): string {
   return getLocalDateString(d);
 }
 
+/**
+ * Safely converts an ISO timestamp or date string into a local YYYY-MM-DD key.
+ * Plain YYYY-MM-DD strings are kept as-is to avoid UTC midnight shift, while full
+ * ISO timestamps (with time/offset) are converted to the user's local calendar date.
+ */
+export function toLocalDateKey(value?: string | null, fallback: string = ''): string {
+  if (!value || typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (!trimmed) return fallback;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  if (trimmed.includes('T') || trimmed.includes(':')) {
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      return getLocalDateString(parsed);
+    }
+  }
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+  return match ? match[1] : fallback;
+}
+

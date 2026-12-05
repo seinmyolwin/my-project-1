@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import * as XLSX from 'xlsx';
-import { getLocalDateString } from '../utils/moneyUtils';
+import { getLocalDateString, toLocalDateKey } from '../utils/moneyUtils';
 import {
   X,
   Settings,
@@ -65,6 +65,7 @@ import { DEFAULT_2D_ACTION_BUTTONS, DEFAULT_3D_CUSTOM_BUTTONS, DEFAULT_2D_CUSTOM
 import { formatAmount, getPermutations, evaluateWinnings, getToddWinningNumbers } from '../utils/lotteryUtils';
 import { evaluateTwoDWinnings } from '../utils/twoDLotteryUtils';
 import { exportFootballDataToExcel } from '../utils/footballUtils';
+import { parseDateFromRoundId } from '../utils/orphanCleanupUtils';
 import {
   EnabledModes,
   saveEnabledModes,
@@ -384,12 +385,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           const allRoundIds3D = new Set(lottery3D.rounds.map((r) => r.id));
           const idsFromList = (selectedRecord.vouchersList || []).map((v: any) => v.id).filter(Boolean);
           const idsFromDate = lottery3D.vouchers
-            .filter((v) => ((v.createdAt || '').slice(0, 10) || fallbackDateStr) === orphanDate && (!v.roundId || !allRoundIds3D.has(v.roundId)))
+            .filter((v) => ((parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt, fallbackDateStr)) === orphanDate) && (!v.roundId || !allRoundIds3D.has(v.roundId)))
             .map((v) => v.id);
           const vIdsToDelete = Array.from(new Set([...idsFromList, ...idsFromDate]));
           const fIdsFromList = (selectedRecord.forwardList || []).map((f: any) => f.id).filter(Boolean);
           const fIdsFromDate = lottery3D.forwardSlips
-            .filter((f) => ((f.createdAt || '').slice(0, 10) || fallbackDateStr) === orphanDate && (!f.roundId || !allRoundIds3D.has(f.roundId)))
+            .filter((f) => ((parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt, fallbackDateStr)) === orphanDate) && (!f.roundId || !allRoundIds3D.has(f.roundId)))
             .map((f) => f.id);
           const fIdsToDelete = Array.from(new Set([...fIdsFromList, ...fIdsFromDate]));
           lottery3D.deleteVouchersBatch(vIdsToDelete, 'orphan-statement-deleted', fIdsToDelete);
@@ -403,12 +404,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           const allRoundIds2D = new Set(lottery2D.rounds.map((r) => r.id));
           const idsFromList = (selectedRecord.vouchersList || []).map((v: any) => v.id).filter(Boolean);
           const idsFromDate = lottery2D.vouchers
-            .filter((v) => ((v.createdAt || '').slice(0, 10) || fallbackDateStr) === orphanDate && (!v.roundId || !allRoundIds2D.has(v.roundId)))
+            .filter((v) => ((parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt, fallbackDateStr)) === orphanDate) && (!v.roundId || !allRoundIds2D.has(v.roundId)))
             .map((v) => v.id);
           const vIdsToDelete = Array.from(new Set([...idsFromList, ...idsFromDate]));
           const fIdsFromList = (selectedRecord.forwardList || []).map((f: any) => f.id).filter(Boolean);
           const fIdsFromDate = lottery2D.forwardSlips
-            .filter((f) => ((f.createdAt || '').slice(0, 10) || fallbackDateStr) === orphanDate && (!f.roundId || !allRoundIds2D.has(f.roundId)))
+            .filter((f) => ((parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt, fallbackDateStr)) === orphanDate) && (!f.roundId || !allRoundIds2D.has(f.roundId)))
             .map((f) => f.id);
           const fIdsToDelete = Array.from(new Set([...fIdsFromList, ...fIdsFromDate]));
           lottery2D.deleteVouchersBatch(vIdsToDelete, 'orphan-statement-deleted', fIdsToDelete);
@@ -417,8 +418,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         }
       } else if (mode === 'football') {
         const slipDate = recordId.replace('football-', '').replace('fb-', '');
-        const slipsToDelete = football.slips.filter((s) => (s.roundDate || (s.createdAt || '').slice(0, 10)) === slipDate);
-        const forwardsToDelete = football.forwardSlips.filter((f) => (f.roundDate || (f.createdAt || '').slice(0, 10)) === slipDate);
+        const slipsToDelete = football.slips.filter((s) => (toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt)) === slipDate);
+        const forwardsToDelete = football.forwardSlips.filter((f) => (toLocalDateKey(f.roundDate) || toLocalDateKey(f.createdAt)) === slipDate);
         football.deleteSlipsBatch(
           slipsToDelete.map((s) => s.id),
           forwardsToDelete.map((f) => f.id),
@@ -682,7 +683,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       '၈။ ဒိုင်အသားတင် အမြတ်/အရှုံး (ကျပ်)': (r.isProfit ? '+' : '-') + Math.abs(r.netProfit),
       'ပေါက်သူဦးရေ': r.winnersCount,
       'ဘောင်ချာစောင်ရေ': r.vouchersCount,
-      'အခြေအနေ': r.status === 'settled' ? 'ရှင်းတမ်းပြီး' : 'ဖွင့်လှစ်ဆဲ'
+      'အခြေအနေ': r.status === 'settled' ? 'ရှင်းတမ်းပြီး' : r.status === 'closed' ? 'ပိတ်သိမ်းပြီး' : 'ဖွင့်လှစ်ဆဲ'
     }));
 
     data.push({
@@ -717,11 +718,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     // 2D Vouchers
     if (statementMode === 'all' || statementMode === '2d') {
-      const roundDate2DMap = new Map(lottery2D.rounds.map(r => [r.id, (r.drawDate || '').slice(0, 10)]));
+      const roundDate2DMap = new Map(lottery2D.rounds.map(r => [r.id, toLocalDateKey(r.drawDate)]));
       lottery2D.vouchers
         .filter(v => {
           if (v.deletedAt || v.status === 'cancelled') return false;
-          const d = (v.roundId ? roundDate2DMap.get(v.roundId) : undefined) || (v.createdAt || '').slice(0, 10);
+          const d = (v.roundId ? roundDate2DMap.get(v.roundId) : undefined) || toLocalDateKey(v.createdAt);
           return d >= stmtStartDate && d <= stmtEndDate;
         })
         .forEach(v => {
@@ -747,11 +748,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (statementMode === 'all' || statementMode === '3d') {
       const globalRates3D = getCustomerCommissionRatesByMode()['3d'] || {};
       const roundRates3D = getAllRoundCustomerCommissions();
-      const roundDate3DMap = new Map(lottery3D.rounds.map(r => [r.id, (r.drawDate || '').slice(0, 10)]));
+      const roundDate3DMap = new Map(lottery3D.rounds.map(r => [r.id, toLocalDateKey(r.drawDate)]));
       lottery3D.vouchers
         .filter(v => {
           if (v.deletedAt || v.status === 'cancelled') return false;
-          const d = (v.roundId ? roundDate3DMap.get(v.roundId) : undefined) || (v.createdAt || '').slice(0, 10);
+          const d = (v.roundId ? roundDate3DMap.get(v.roundId) : undefined) || toLocalDateKey(v.createdAt);
           return d >= stmtStartDate && d <= stmtEndDate;
         })
         .forEach(v => {
@@ -785,7 +786,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       football.slips
         .filter(s => {
           if (s.deletedAt || s.status === 'cancelled') return false;
-          const d = s.roundDate || (s.createdAt || '').slice(0, 10);
+          const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
           return d >= stmtStartDate && d <= stmtEndDate;
         })
         .forEach(s => {
@@ -843,21 +844,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const archive2DVouchers = React.useMemo(() => {
     return lottery2D.vouchers.filter(v => {
-      const d = (v.createdAt || '').slice(0, 10);
+      const d = toLocalDateKey(v.createdAt);
       return d >= archiveStartDate && d <= archiveEndDate;
     });
   }, [lottery2D.vouchers, archiveStartDate, archiveEndDate]);
 
   const archive3DVouchers = React.useMemo(() => {
     return lottery3D.vouchers.filter(v => {
-      const d = (v.createdAt || '').slice(0, 10);
+      const d = toLocalDateKey(v.createdAt);
       return d >= archiveStartDate && d <= archiveEndDate;
     });
   }, [lottery3D.vouchers, archiveStartDate, archiveEndDate]);
 
   const archiveFootballSlips = React.useMemo(() => {
     return football.slips.filter(s => {
-      const d = s.roundDate || (s.createdAt || '').slice(0, 10);
+      const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
       return d >= archiveStartDate && d <= archiveEndDate;
     });
   }, [football.slips, archiveStartDate, archiveEndDate]);
@@ -4412,7 +4413,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             {r.isProfit ? '+' : '-'}{formatAmount(Math.abs(r.netProfit), currency)}
                           </span>
                           <span className="text-[10px] text-slate-400 block mt-0.5">
-                            {r.status === 'settled' ? 'ရှင်းတမ်းပြီး ✓' : 'ဖွင့်လှစ်ဆဲ'}
+                            {r.status === 'settled' ? 'ရှင်းတမ်းပြီး ✓' : r.status === 'closed' ? 'ပိတ်သိမ်းပြီး' : 'ဖွင့်လှစ်ဆဲ'}
                           </span>
                         </div>
                       </div>
@@ -4689,19 +4690,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         vouchersToDisplay = lottery2D.vouchers.filter(v =>
                           !v.deletedAt &&
                           v.status !== 'cancelled' &&
-                          (v.roundId === roundId || (!v.roundId && (v.createdAt || '').slice(0, 10) === selectedRecord.date))
+                          (v.roundId === roundId || (!v.roundId && toLocalDateKey(v.createdAt) === selectedRecord.date))
                         );
                       } else if (is3D) {
                         vouchersToDisplay = lottery3D.vouchers.filter(v =>
                           !v.deletedAt &&
                           v.status !== 'cancelled' &&
-                          (v.roundId === roundId || (!v.roundId && (v.createdAt || '').slice(0, 10) === selectedRecord.date))
+                          (v.roundId === roundId || (!v.roundId && toLocalDateKey(v.createdAt) === selectedRecord.date))
                         );
                       } else {
                         vouchersToDisplay = football.slips.filter(s =>
                           !s.deletedAt &&
                           s.status !== 'cancelled' &&
-                          (s.roundDate || (s.createdAt || '').slice(0, 10)) === selectedRecord.date
+                          (toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt)) === selectedRecord.date
                         );
                       }
                     }

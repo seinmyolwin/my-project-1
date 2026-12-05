@@ -448,15 +448,15 @@ export const EmergencyRestoreExplorer: React.FC<EmergencyRestoreExplorerProps> =
                 </div>
               )}
 
-              {/* Unsettled Rounds Notice (present in localStorage, hidden from Statements because winningNumber is empty) */}
+              {/* Unsettled Rounds Notice (present in localStorage with data, awaiting winningNumber) */}
               {liveDiag.unsettledRoundsWithData.length > 0 && (
                 <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 space-y-1.5 text-indigo-950">
                   <div className="font-black flex items-center gap-1.5">
                     <Eye className="w-4 h-4 text-indigo-600 shrink-0" />
-                    <span>ထွက်ဂဏန်း မထည့်ရသေး၍ စာရင်းရှင်းတမ်း (Statements) ထဲ မပေါ်သေးသော ပွဲစဉ်များ ရှိနေပါသည်</span>
+                    <span>ထွက်ဂဏန်း မထည့်ရသေးသော (မထွက်သေး) ပွဲစဉ်များ ရှိနေပါသည်</span>
                   </div>
                   <p className="text-[11px] text-indigo-900">
-                    အောက်ပါပွဲစဉ်များတွင် ဘောင်ချာ/အထက်တင် ဒေတာ ရှိနေသော်လည်း ထွက်ဂဏန်း (Winning Number) မထည့်ရသေးသဖြင့် စာရင်းရှင်းတမ်း (Statements) ထဲတွင် မပေါ်သေးခြင်း ဖြစ်နိုင်ပါသည်။ သက်ဆိုင်ရာ ပွဲစဉ်ကို ရွေးချယ်၍ ထွက်ဂဏန်း ထည့်ပေးပါ။
+                    အောက်ပါပွဲစဉ်များတွင် ဘောင်ချာ/အထက်တင် ဒေတာ ရှိနေပြီး စာရင်းရှင်းတမ်းထဲတွင် 'မထွက်သေး' အဖြစ် ဖော်ပြထားပါသည်။ ပေါက်ကြေးတွက်ချက်မှု အပြီးသတ်ရန် သက်ဆိုင်ရာ ပွဲစဉ်ကို ရွေးချယ်၍ ထွက်ဂဏန်း (Winning Number) ထည့်ပေးပါ။
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {liveDiag.unsettledRoundsWithData.map((r) => (
