@@ -75,6 +75,11 @@ import {
   playDeleteSound
 } from '../../utils/audioUtils';
 import { generateUUID } from '../../utils/restorePoints';
+import {
+  COMMAND_RULES_UPDATED_EVENT,
+  textContainsCustomRule,
+  applyCustomAliasRules
+} from '../../utils/commandRulesUtils';
 
 interface TwoDQuickSaleEntryProps {
   onVoucherCreated: (voucher: TwoDVoucher) => void;
@@ -84,6 +89,8 @@ interface TwoDQuickSaleEntryProps {
   onOpenCommandRules?: () => void;
   onOpenRawClipsModal?: () => void;
   onOpenTelegramHub?: () => void;
+  externalCartBatch?: { nonce: number; items: any[] } | null;
+  onExternalCartConsumed?: () => void;
 }
 
 export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
@@ -93,7 +100,9 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
   onOpenRoundManager,
   onOpenCommandRules,
   onOpenRawClipsModal,
-  onOpenTelegramHub
+  onOpenTelegramHub,
+  externalCartBatch,
+  onExternalCartConsumed
 }) => {
   const {
     settings,
@@ -127,6 +136,14 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
   const [stagedRawSources, setStagedRawSources] = useState<StagedRawSource[]>([]);
   // Tracking unconfirmed/active draft items (Yellow) vs confirmed staged items (Green)
   const [latestDraftIds, setLatestDraftIds] = useState<string[]>([]);
+  const [rulesRevision, setRulesRevision] = useState(0);
+  const lastConsumedExternalNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    const onRulesUpdated = () => setRulesRevision((r) => r + 1);
+    window.addEventListener(COMMAND_RULES_UPDATED_EVENT, onRulesUpdated);
+    return () => window.removeEventListener(COMMAND_RULES_UPDATED_EVENT, onRulesUpdated);
+  }, []);
 
   // Batch text entry modal
   const [isBatchOpen, setIsBatchOpen] = useState(false);
@@ -306,6 +323,84 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     }, 4000);
   };
 
+  // Consume external cart items sent from CommandRulesModal
+  useEffect(() => {
+    if (
+      !externalCartBatch ||
+      externalCartBatch.nonce === lastConsumedExternalNonceRef.current ||
+      !Array.isArray(externalCartBatch.items) ||
+      externalCartBatch.items.length === 0
+    ) {
+      return;
+    }
+    lastConsumedExternalNonceRef.current = externalCartBatch.nonce;
+
+    const allowedItems: TwoDBetItem[] = [];
+    const blockedFound: string[] = [];
+
+    externalCartBatch.items.forEach((rawIt: any) => {
+      const cleanNum = convertMyanmarToEnglishDigits(String(rawIt?.number || ''))
+        .replace(/\D/g, '')
+        .padStart(2, '0')
+        .slice(-2);
+      const amt = Number(rawIt?.amount) || 0;
+      if (!/^\d{2}$/.test(cleanNum) || amt <= 0) return;
+
+      if (isNumberBlocked(cleanNum)) {
+        blockedFound.push(cleanNum);
+      } else {
+        allowedItems.push({
+          id: `item-${generateUUID()}`,
+          number: cleanNum,
+          amount: amt,
+          isRumble: Boolean(rawIt?.isRumble),
+          betType: rawIt?.betType || (rawIt?.isRumble ? 'rumble' : 'straight'),
+          groupId: rawIt?.groupId,
+          originalNumber: rawIt?.originalNumber,
+          originalAmount: rawIt?.originalAmount,
+          permutations: rawIt?.permutations,
+          originalInput: rawIt?.originalInput || cleanNum
+        });
+      }
+    });
+
+    if (blockedFound.length > 0) {
+      playWarningSound();
+      showToast(
+        isMyanmar
+          ? `ဒိုင်ကာဂဏန်း [${Array.from(new Set(blockedFound)).join(', ')}] ကို ပယ်ဖျက်ခဲ့သည်`
+          : `Removed blocked numbers`,
+        'warning'
+      );
+    }
+
+    if (allowedItems.length > 0) {
+      playAddSound();
+      const addedIds = allowedItems.map((i) => i.id);
+      setItems((prev) => [...prev, ...allowedItems]);
+      setLatestDraftIds(addedIds);
+      setStagedRawSources((prev) => [
+        ...prev,
+        {
+          id: `src-${generateUUID()}`,
+          source: 'batch_paste',
+          rawText: allowedItems
+            .map((it) => `${it.number}=${it.amount}${it.isRumble ? 'R' : ''}`)
+            .join(', '),
+          itemIds: addedIds
+        }
+      ]);
+      showToast(
+        isMyanmar
+          ? `လမ်းညွှန်မှ ဂဏန်း ${allowedItems.length} ကွက် ဘောင်ချာထဲ ထည့်သွင်းပြီးပါပြီ`
+          : `Added ${allowedItems.length} bets from Command Rules`,
+        'success'
+      );
+    }
+
+    onExternalCartConsumed?.();
+  }, [externalCartBatch, isNumberBlocked, isMyanmar, onExternalCartConsumed]);
+
   // Check if current input number is blocked
   const isInputBlocked = numberInput.length === 2 && isNumberBlocked(numberInput);
 
@@ -375,11 +470,15 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       }
     }
 
-    // Check if user typed special pattern keywords (Break '3b300', '3b400', '3b', '3ဘရိတ်', Head/Tail '4 ထိပ် 500 ပိတ် 200', Multi-command, etc.)
-    const isSpecialPattern = /[bB]|ဘရိတ်|ထိပ်|ထိတ်|ပိတ်|h|t|အပါ|\bပါ\b|စုံစုံ|မမ|စုံမ|မစုံ|ပါဝါ|နက္ခတ်|ညီကို/i.test(rawInput) ||
-                            (/\s{2,}/.test(rawInput)) ||
-                            (/\d{3,}\s*(?:\/|@|r|R|အာ)\s*\d+/.test(rawInput)) ||
-                            (/(?:r|R|အာ|ပတ်လည်|ပတ်)/i.test(rawInput) && /\d{2}\s+\d{2}/.test(rawInput));
+    // Check if user typed special pattern keywords or active custom rules
+    const aliasedPreviewInput = applyCustomAliasRules(rawInput, '2d');
+    const isSpecialPattern =
+      textContainsCustomRule(rawInput, '2d') ||
+      aliasedPreviewInput !== rawInput ||
+      /[bB]|ဘရိတ်|ထိပ်|ထိတ်|ပိတ်|h|t|အပါ|\bပါ\b|စုံစုံ|မမ|စုံမ|မစုံ|ပါဝါ|နက္ခတ်|ညီကို/i.test(rawInput) ||
+      (/\s{2,}/.test(rawInput)) ||
+      (/\d{3,}\s*(?:\/|@|r|R|အာ)\s*\d+/.test(rawInput)) ||
+      (/(?:r|R|အာ|ပတ်လည်|ပတ်)/i.test(rawInput) && /\d{2}\s+\d{2}/.test(rawInput));
     if (isSpecialPattern) {
       const defAmt = parseFloat(amountInput) || 1;
       const parsedRes = parseTwoDBatchInput(rawInput, defAmt);
@@ -416,7 +515,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       return list;
     }
     return valid2D;
-  }, [numberInput, isRumble, enabledButtons, amountInput]);
+  }, [numberInput, isRumble, enabledButtons, amountInput, rulesRevision]);
 
   // Calculate totals
   const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
@@ -536,14 +635,18 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       }
     }
 
-    // Direct pattern syntax support (Break '3b300', Head/Tail, split '100/200', '100@200', '100R200', '100အာ200', equals chains, etc.)
-    const isSpecialPattern = /[bB]|ဘရိတ်|ထိပ်|ထိတ်|ပိတ်|အပါ|\bပါ\b|စုံစုံ|မမ|စုံမ|မစုံ|ပါဝါ|နက္ခတ်|ညီကို/.test(rawInput) ||
-                            (/\s{2,}/.test(rawInput)) ||
-                            (/\d{3,}\s*(?:\/|@|r|R|အာ)\s*\d+/.test(rawInput)) ||
-                            (/\d{1,2}\s*@\s*\d+/.test(rawInput)) ||
-                            (/=/.test(rawInput)) ||
-                            (/(?:r|R|အာ|ပတ်လည်|ပတ်)/i.test(rawInput) && /\d{2}\s+\d{2}/.test(rawInput)) ||
-                            (/\d{1,2}\s*\/\s*\d{1,2}/.test(rawInput));
+    // Direct pattern syntax & custom command rule support
+    const aliasedAddInput = applyCustomAliasRules(rawInput, '2d');
+    const isSpecialPattern =
+      textContainsCustomRule(rawInput, '2d') ||
+      aliasedAddInput !== rawInput ||
+      /[bB]|ဘရိတ်|ထိပ်|ထိတ်|ပိတ်|အပါ|\bပါ\b|စုံစုံ|မမ|စုံမ|မစုံ|ပါဝါ|နက္ခတ်|ညီကို/.test(rawInput) ||
+      (/\s{2,}/.test(rawInput)) ||
+      (/\d{3,}\s*(?:\/|@|r|R|အာ)\s*\d+/.test(rawInput)) ||
+      (/\d{1,2}\s*@\s*\d+/.test(rawInput)) ||
+      (/=/.test(rawInput)) ||
+      (/(?:r|R|အာ|ပတ်လည်|ပတ်)/i.test(rawInput) && /\d{2}\s+\d{2}/.test(rawInput)) ||
+      (/\d{1,2}\s*\/\s*\d{1,2}/.test(rawInput));
 
     if (isSpecialPattern) {
       const defAmt = parseFloat(convertMyanmarToEnglishDigits(amountInput).trim()) || 0;

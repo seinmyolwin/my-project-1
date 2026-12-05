@@ -17,35 +17,58 @@ const INTENTIONAL_EMPTY_META_KEY = 'shwe_storage_intentional_empty_v1';
 const DELETED_2D_ROUNDS_KEY = '2d_ledger_deleted_rounds_v1';
 const MASTER_AGENTS_KEY = 'shwe_master_agents_list';
 
-/** Every key that carries business, audit, counter, or empty-marker state. Telegram config and security keys are excluded. */
+/** Every key that carries business, UI preference, Telegram (non-secret), commission, audit, counter, or empty-marker state. Secret PINs/passwords are never exported in plaintext entities. */
 export const V2_ENTITY_KEYS: string[] = [
+  // 3D Lottery
   '3d_ledger_rounds_v1', '3d_ledger_vouchers_v1', '3d_ledger_limits_v1', '3d_ledger_blocked_v1',
   '3d_ledger_forward_slips_v1', '3d_ledger_settings_v1', '3d_ledger_active_round_id_v1',
+  // 2D Lottery
   '2d_ledger_rounds_v1', '2d_ledger_vouchers_v1', '2d_ledger_limits_v1', '2d_ledger_blocked_v1',
   '2d_ledger_forward_slips_v1', '2d_ledger_settings_v1', '2d_ledger_active_round_id_v1',
   DELETED_2D_ROUNDS_KEY,
+  // Football Betting
   'football_ledger_matches_v1', 'football_ledger_slips_v1', 'football_ledger_forward_slips_v1',
   'football_ledger_settings_v1', 'football_ledger_active_date_v1', 'football_ledger_leagues_v1',
+  // Period Closings & Audit Logs
   'period_closings_v1',
   'shwe_period_reopen_audit_log',
+  // Enabled Business Modes, Active Mode & UI Preferences
+  'rhmg_enabled_modes_v1',
   'master_bookie_dealer_mode_v1',
+  'active_bookie_mode',
+  'quick_results_banner_visible',
+  'bookie_header_collapsed',
+  'is_2d_rule_confirmed',
+  'is_3d_rule_confirmed',
+  'is_fb_rule_confirmed',
+  // Sequential Counters
   'voucher_counter_v1', 'voucher_counter_2d_v1', 'voucher_counter_fb_v1',
   'forward_counter_v1', 'forward_counter_2d_v1', 'forward_counter_fb_v1',
+  // Master Agents & Commissions
   MASTER_AGENTS_KEY, 'shwe_customer_commissions_v1',
   'shwe_customer_commission_rates', 'shwe_customer_commission_rates_v2', 'shwe_round_customer_commissions_v1',
   'shwe_upline_commission_rates', 'shwe_upline_commission_rates_v2', 'shwe_round_upline_commissions_v1',
-  'shwe_mingalar_copied_raw_texts', 'bookie_custom_command_rules_v2',
+  // Raw Clips, Custom Command Rules & Telegram (secrets scrubbed)
+  'shwe_mingalar_copied_raw_texts',
+  'bookie_custom_command_rules_v2',
+  'shwe_mingalar_telegram_config',
+  'shwe_mingalar_telegram_orders',
+  'shwe_mingalar_shop_id',
+  'shwe_mingalar_chat_id',
+  // Migrations, Retention & Storage Metadata
   'id_migration_map_v1',
+  'forward_all_3d_cleanup_v1',
+  'restore_point_keep_v1',
   INTENTIONAL_EMPTY_META_KEY,
 ];
 
-/** Arrays whose records carry `id` and optional `updatedAt`/`deletedAt`. */
+/** Arrays whose records carry `id` and optional `updatedAt`/`deletedAt`/`timestamp`. */
 const RECORD_ARRAY_KEYS = new Set<string>([
   '3d_ledger_rounds_v1', '3d_ledger_vouchers_v1', '3d_ledger_forward_slips_v1',
   '2d_ledger_rounds_v1', '2d_ledger_vouchers_v1', '2d_ledger_forward_slips_v1',
   'football_ledger_matches_v1', 'football_ledger_slips_v1', 'football_ledger_forward_slips_v1',
   'football_ledger_leagues_v1', 'period_closings_v1', 'shwe_period_reopen_audit_log',
-  'shwe_mingalar_copied_raw_texts',
+  'shwe_mingalar_copied_raw_texts', 'bookie_custom_command_rules_v2', 'shwe_mingalar_telegram_orders',
 ]);
 
 /** String arrays without object `id`s (merged by unique string set union). */
@@ -58,6 +81,7 @@ const COUNTER_KEYS = new Set<string>([
 
 const FLAT_RATE_MAP_KEYS = new Set<string>([
   'shwe_customer_commissions_v1', 'shwe_customer_commission_rates', 'shwe_upline_commission_rates',
+  'id_migration_map_v1',
 ]);
 
 const SCOPED_RATE_MAP_KEYS = new Set<string>([
@@ -67,20 +91,6 @@ const SCOPED_RATE_MAP_KEYS = new Set<string>([
 const ROUND_RATE_MAP_KEYS = new Set<string>([
   'shwe_round_customer_commissions_v1', 'shwe_round_upline_commissions_v1',
 ]);
-
-const NON_LEDGER_CHECK_KEYS = new Set<string>([
-  'shwe_period_reopen_audit_log',
-  'master_bookie_dealer_mode_v1',
-  'voucher_counter_v1', 'voucher_counter_2d_v1', 'voucher_counter_fb_v1',
-  'forward_counter_v1', 'forward_counter_2d_v1', 'forward_counter_fb_v1',
-  'bookie_custom_command_rules_v2',
-  'id_migration_map_v1',
-  INTENTIONAL_EMPTY_META_KEY,
-]);
-
-const LEDGER_KEYS = V2_ENTITY_KEYS.filter(
-  k => !k.startsWith('shwe_') && !NON_LEDGER_CHECK_KEYS.has(k)
-);
 
 /** Remove customer phone numbers and bot tokens from a stored raw value. */
 export function scrubRaw(raw: string): string {
@@ -342,6 +352,9 @@ const ts = (r: Rec): number => {
     const parsed = Date.parse(c);
     if (Number.isFinite(parsed) && parsed > best) best = parsed;
   }
+  if (typeof r.timestamp === 'number' && Number.isFinite(r.timestamp) && r.timestamp > best) {
+    best = r.timestamp;
+  }
   return best;
 };
 
@@ -561,6 +574,14 @@ export function applyRestore(entities: Record<string, string>, mode: RestoreMode
     if (typeof incomingVal !== 'string') continue;
 
     if (mode !== 'merge') {
+      if (k === 'shwe_mingalar_telegram_config') {
+        const localObj = parseObjectSafe(readWithBackupFallback(k));
+        const incomingObj = parseObjectSafe(incomingVal);
+        if (localObj.botToken && !incomingObj.botToken) {
+          rawUpdates[k] = JSON.stringify({ ...incomingObj, botToken: localObj.botToken });
+          continue;
+        }
+      }
       rawUpdates[k] = incomingVal;
       continue;
     }
@@ -773,146 +794,4 @@ export async function restoreV2Flow(json: string, _passphrase: string): Promise<
   }
 
   return executeRestoreV2(json, mode);
-}
-
-// ---------- B2: auto-backup at period close ----------
-
-export const AUTO_DONE_PREFIX = 'auto_backup_done_v1_';
-
-/** Monday (local, 00:00) of the week containing `d`, as YYYY-MM-DD. */
-export function weekKeyOf(d: Date): string {
-  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const day = (x.getDay() + 6) % 7; // Mon=0
-  x.setDate(x.getDate() - day);
-  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-}
-
-export interface DuePeriod { game: '2D' | 'FB' | '3D'; periodKey: string; flag: string }
-
-/**
- * Pure: which periods are due for an automatic backup at `now`.
- *  - 2D: week closes Friday 16:25 (local)
- *  - Football: week closes Sunday 23:00 (local)
- *  - 3D: each round whose status is no longer 'open' (closed/settled)
- */
-export function computeDuePeriods(now: Date, rounds3d: Array<{ id: string; status?: string; drawDate?: string }>, doneFlags: Set<string>): DuePeriod[] {
-  const out: DuePeriod[] = [];
-  const wk = weekKeyOf(now);
-  const day = now.getDay(); // 0 Sun .. 5 Fri
-  const mins = now.getHours() * 60 + now.getMinutes();
-  const isAfterFri = (day === 5 && mins >= 16 * 60 + 25) || day === 6 || day === 0;
-  if (isAfterFri) {
-    const flag2d = `${AUTO_DONE_PREFIX}2D_${wk}`;
-    if (!doneFlags.has(flag2d)) out.push({ game: '2D', periodKey: wk, flag: flag2d });
-  }
-  const isAfterSun = day === 0 && mins >= 23 * 60;
-  if (isAfterSun) {
-    const flagFb = `${AUTO_DONE_PREFIX}FB_${wk}`;
-    if (!doneFlags.has(flagFb)) out.push({ game: 'FB', periodKey: wk, flag: flagFb });
-  }
-  for (const r of rounds3d) {
-    if (!r || !r.id || r.status === 'open' || !r.status) continue;
-    const flag3 = `${AUTO_DONE_PREFIX}3D_${r.id}`;
-    if (!doneFlags.has(flag3)) out.push({ game: '3D', periodKey: `${r.drawDate || 'nodate'}_${r.id}`, flag: flag3 });
-  }
-  return out;
-}
-
-const DIR_DB = 'shwe_backup_settings';
-const openDb = (): Promise<IDBDatabase | null> => new Promise(resolve => {
-  try {
-    if (typeof indexedDB === 'undefined') return resolve(null);
-    const req = indexedDB.open(DIR_DB, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('handles');
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => resolve(null);
-  } catch { resolve(null); }
-});
-
-export async function storeAutoBackupFolder(handle: any): Promise<boolean> {
-  const db = await openDb();
-  if (!db) return false;
-  return new Promise(resolve => {
-    const tx = db.transaction('handles', 'readwrite');
-    tx.objectStore('handles').put(handle, 'auto_dir');
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => resolve(false);
-  });
-}
-
-export async function getAutoBackupFolder(): Promise<any | null> {
-  const db = await openDb();
-  if (!db) return null;
-  return new Promise(resolve => {
-    const tx = db.transaction('handles', 'readonly');
-    const req = tx.objectStore('handles').get('auto_dir');
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => resolve(null);
-  });
-}
-
-/** Run once per tick: create due auto backups (restore point always; file when a folder was granted). */
-export async function runAutoBackupIfDue(pin: string, exportArmored: (pin: string) => Promise<string>): Promise<number> {
-  if (typeof localStorage === 'undefined') return 0;
-  const flags = new Set<string>();
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (k && k.startsWith(AUTO_DONE_PREFIX)) flags.add(k);
-  }
-  const rounds = parseArr(readRaw('3d_ledger_rounds_v1')) as any[];
-  const due = computeDuePeriods(new Date(), rounds, flags);
-  if (due.length === 0) return 0;
-
-  let folder: any = null;
-  try { folder = await getAutoBackupFolder(); } catch { folder = null; }
-  const shortCode = getDeviceShortCode();
-  let done = 0;
-  for (const p of due) {
-    try {
-      await createRestorePoint('auto', { game: p.game, periodKey: p.periodKey });
-      if (folder) {
-        const perm = await folder.queryPermission?.({ mode: 'readwrite' });
-        if (perm !== 'granted') await folder.requestPermission?.({ mode: 'readwrite' });
-        const content = await exportArmored(pin);
-        const seq = readRaw(EXPORT_SEQUENCE_KEY) || '0';
-        const name = `SMG_${p.game}_${p.periodKey}_${shortCode}_${seq}.rhmg`;
-        const fh = await folder.getFileHandle(name, { create: true });
-        const w = await fh.createWritable();
-        await w.write(content);
-        await w.close();
-        pruneOldAutoFiles(folder);
-      }
-      localStorage.setItem(p.flag, new Date().toISOString());
-      done++;
-    } catch (err: any) {
-      localStorage.setItem('auto_backup_last_error', String(err?.message || err));
-    }
-  }
-  return done;
-}
-
-/** Keeps the newest N auto files in the folder when `auto_backup_keep_v1` is configured. No default is applied. */
-async function pruneOldAutoFiles(folder: any) {
-  const keepRaw = readRaw('auto_backup_keep_v1');
-  if (!keepRaw) return;
-  const keep = Number(keepRaw);
-  if (!Number.isFinite(keep) || keep < 1) return;
-  const names: string[] = [];
-  for await (const [name] of folder.entries()) if (String(name).startsWith('SMG_')) names.push(String(name));
-  names.sort();
-  const excess = names.length - keep;
-  for (let i = 0; i < excess; i++) await folder.removeEntry(names[i]);
-}
-
-/** Starts the 60s auto-backup tick. Skipped entirely when no owner PIN is set (no PIN = no encrypted auto file). */
-export function startAutoBackupTimer(getPin: () => string, exportArmored: (pin: string) => Promise<string>): () => void {
-  if (typeof window === 'undefined') return () => {};
-  const tick = async () => {
-    const pin = getPin();
-    if (!pin) return;
-    try { await runAutoBackupIfDue(pin, exportArmored); } catch { /* recorded inside */ }
-  };
-  tick();
-  const id = window.setInterval(tick, 60000);
-  return () => window.clearInterval(id);
 }

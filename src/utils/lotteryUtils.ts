@@ -8,6 +8,7 @@ import {
   getCustomerCommissionRates,
   getAllRoundCustomerCommissions
 } from './commissionUtils';
+import { applyCustomAliasRules, tryExpandCustomNumberSetRule } from './commandRulesUtils';
 
 export { formatAmount, safeRound, getLocalDateString };
 
@@ -116,7 +117,10 @@ export const LOTTERY_PATTERNS = {
  * "123/456/789=2000" (multiple numbers same amount)
  * "123,456=500"
  */
-export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: string[] } {
+export function parseQuickBetText(
+  rawText: string,
+  fallbackAmount: number = 1000
+): { items: BetItem[]; errors: string[] } {
   const items: BetItem[] = [];
   const errors: string[] = [];
   if (!rawText.trim()) return { items, errors };
@@ -130,7 +134,32 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
     const line = rawLine.replace(/[.,]+$/, '').trim();
     if (!line) continue;
     try {
-      const myanmarConverted = convertMyanmarToEnglishDigits(line);
+      const convertedDigits = convertMyanmarToEnglishDigits(line);
+      const myanmarConverted = applyCustomAliasRules(convertedDigits, '3d');
+
+      // Custom 'number_set' Command Rules for 3D
+      const customExpansion = tryExpandCustomNumberSetRule(myanmarConverted, '3d', fallbackAmount);
+      if (customExpansion.matched) {
+        if (customExpansion.warning) {
+          errors.push(customExpansion.warning);
+          continue;
+        }
+        customExpansion.items.forEach((it) => {
+          items.push({
+            id: `item-${generateUUID()}`,
+            number: it.number,
+            amount: it.amount,
+            isRumble: it.isRumble,
+            betType: it.betType,
+            groupId: it.groupId,
+            originalNumber: it.originalNumber,
+            originalAmount: it.originalAmount,
+            permutations: it.permutations,
+            originalInput: it.originalInput
+          });
+        });
+        continue;
+      }
 
       // Check for Head/Tail pattern (e.g., "4 ထိပ် 500 ပိတ် 200" or "4 ထိပ် 500 4 ပိတ် 200")
       const headTailMatch = myanmarConverted.match(/(\d)\s*ထိပ်\s*(\d+)\s*(?:(\d)\s*)?ပိတ်\s*(\d+)/i);
@@ -258,8 +287,8 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
         .trim();
 
       // Check for Rumble / R / ပတ် patterns (supports single "123 R 1000" and multiple "123 456 789 R 1000" / "123,456 R 500")
-      const isRumble = /r|R|အာ|ပတ်လည်|ပတ်/i.test(line);
-      const cleanForTokens = convertMyanmarToEnglishDigits(line)
+      const isRumble = /r|R|အာ|ပတ်လည်|ပတ်/i.test(myanmarConverted);
+      const cleanForTokens = myanmarConverted
         .replace(/r|R|အာ|ပတ်လည်|ပတ်/gi, ' ')
         .replace(/[=:\-_/,*+]/g, ' ')
         .replace(/\s+/g, ' ')
@@ -312,7 +341,8 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
           }
         }
       } else if (parts.length === 1 && parts[0].length === 3) {
-        // Single 3-digit number with default 1000
+        // Single 3-digit number with fallback amount
+        const singleAmt = fallbackAmount > 0 ? fallbackAmount : 1000;
         const cleanNum = parts[0];
         if (isRumble) {
           const perms = getPermutations(cleanNum);
@@ -321,12 +351,12 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
             items.push({
               id: `item-${generateUUID()}`,
               number: p,
-              amount: 1000,
+              amount: singleAmt,
               isRumble: true,
               betType: 'rumble',
               groupId,
               originalNumber: cleanNum,
-              originalAmount: 1000,
+              originalAmount: singleAmt,
               permutations: perms,
               originalInput: `${cleanNum} R (${perms.length} ခွေ)`
             });
@@ -335,7 +365,7 @@ export function parseQuickBetText(rawText: string): { items: BetItem[]; errors: 
           items.push({
             id: `item-${generateUUID()}`,
             number: cleanNum,
-            amount: 1000,
+            amount: singleAmt,
             isRumble: false,
             betType: 'straight',
             originalInput: cleanNum

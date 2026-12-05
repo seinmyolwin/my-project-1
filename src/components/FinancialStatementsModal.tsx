@@ -27,7 +27,7 @@ import {
   Star,
   Lock
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { exportStatementsSummaryExcel } from '../utils/excelExportUtils';
 import { useLottery } from '../context/LotteryContext';
 import { useTwoDLottery } from '../context/TwoDLotteryContext';
 import { useFootball } from '../context/FootballContext';
@@ -489,53 +489,19 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
     });
   }, [allPeriodVouchers, voucherSearch]);
 
-  // Export to Excel handler with complete exact formula columns
+  // Export to Excel handler with complete exact formula columns (shared helper)
   const handleExportExcel = () => {
-    const data = statementRecords.map((r, i) => ({
-      'စဉ်': i + 1,
-      'ရက်စွဲ': r.date,
-      'လုပ်ငန်းလိုင်း': r.modeLabel,
-      'ပွဲစဉ်အမည်': r.name,
-      'ပေါက်ဂဏန်း/ရလဒ်': r.winningResult,
-      '၁။ မူလထိုးကြေး (ကျပ်)': r.turnover,
-      '၂။ အထက်တင်ကြေး (ကျပ်)': r.totalForwarded,
-      '၃။ အောက်လက်ကော်မရှင် (ကျပ်)': r.agentCommission,
-      '၄။ အမှန်ရောင်းငွေ (ကျပ်)': r.netSales,
-      '၅။ အထက်ပေါက်ကြေး (ကျပ်)': r.masterPayout,
-      '၆။ အထက်ကော်မရှင်ခ (ကျပ်)': r.forwardCommission,
-      '၇။ ပေးလျှော်ငွေ (ကျပ်)': r.totalPayout,
-      '၈။ ဒိုင်အသားတင် အမြတ်/အရှုံး (ကျပ်)': (r.isProfit ? '+' : '-') + Math.abs(r.netProfit),
-      'ပေါက်သူဦးရေ': r.winnersCount,
-      'ဘောင်ချာစောင်ရေ': r.vouchersCount,
-      'အခြေအနေ': r.status === 'settled' ? 'ရှင်းတမ်းပြီး' : r.status === 'closed' ? 'ပိတ်သိမ်းပြီး' : 'ဖွင့်လှစ်ဆဲ'
-    }));
-
-    // Add Summary Row
-    data.push({
-      'စဉ်': 0 as any,
-      'ရက်စွဲ': 'စုစုပေါင်း ချုပ်',
-      'လုပ်ငန်းလိုင်း': '-',
-      'ပွဲစဉ်အမည်': `${periodLabel} (${startDate === allTimeStartStr ? 'စတင်ချိန်' : startDate} မှ ${endDate === allTimeEndStr ? 'ယခု' : endDate} အထိ)`,
-      'ပေါက်ဂဏန်း/ရလဒ်': '-',
-      '၁။ မူလထိုးကြေး (ကျပ်)': grandTotals.totalTurnover,
-      '၂။ အထက်တင်ကြေး (ကျပ်)': grandTotals.totalForwarded,
-      '၃။ အောက်လက်ကော်မရှင် (ကျပ်)': grandTotals.totalAgentCommission,
-      '၄။ အမှန်ရောင်းငွေ (ကျပ်)': grandTotals.totalNetSales,
-      '၅။ အထက်ပေါက်ကြေး (ကျပ်)': grandTotals.totalMasterPayout,
-      '၆။ အထက်ကော်မရှင်ခ (ကျပ်)': grandTotals.totalForwardCommission,
-      '၇။ ပေးလျှော်ငွေ (ကျပ်)': grandTotals.totalPayout,
-      '၈။ ဒိုင်အသားတင် အမြတ်/အရှုံး (ကျပ်)': (grandTotals.isProfit ? '+' : '-') + Math.abs(grandTotals.netProfit),
-      'ပေါက်သူဦးရေ': grandTotals.totalWinners,
-      'ဘောင်ချာစောင်ရေ': grandTotals.totalVouchers,
-      'အခြေအနေ': grandTotals.isProfit ? 'အမြတ်' : 'အရှုံး'
+    exportStatementsSummaryExcel({
+      records: statementRecords,
+      grandTotals: {
+        ...grandTotals,
+        netSales: grandTotals.totalNetSales
+      },
+      mode: effectiveMode,
+      startDate,
+      endDate,
+      periodLabel
     });
-
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'စာရင်းရှင်းတမ်း');
-
-    const filename = `စာရင်းရှင်းတမ်း_${effectiveMode}_${startDate}_${endDate}.xlsx`;
-    XLSX.writeFile(wb, filename);
   };
 
   const handleConfirmCleanAllOrphans = () => {

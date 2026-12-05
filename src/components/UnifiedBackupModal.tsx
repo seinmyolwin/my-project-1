@@ -17,7 +17,6 @@ import {
   Sparkles,
   History
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { useLottery } from '../context/LotteryContext';
 import { useTwoDLottery } from '../context/TwoDLotteryContext';
 import { useFootball } from '../context/FootballContext';
@@ -42,6 +41,10 @@ import { cleanDuplicate2DVouchers, cleanDuplicate3DVouchers, cleanDuplicateFootb
 import { importVouchersFromExcel } from '../utils/excelImportUtils';
 import { createRestorePoint } from '../utils/restorePoints';
 import { toLocalDateKey } from '../utils/moneyUtils';
+import {
+  exportPeriodVouchersExcel,
+  filterPeriodDataForExport
+} from '../utils/excelExportUtils';
 
 interface UnifiedBackupModalProps {
   isOpen: boolean;
@@ -77,9 +80,15 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const excelFileInputRef = useRef<HTMLInputElement>(null);
-  const [includePinProtection, setIncludePinProtection] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isImportingExcel, setIsImportingExcel] = useState(false);
+  const [pendingDuplicates, setPendingDuplicates] = useState<{
+    totalDuplicates: number;
+    details: string[];
+    updated2D: typeof lottery2D.vouchers;
+    updated3D: typeof lottery3D.vouchers;
+    updatedFB: typeof football.slips;
+  } | null>(null);
 
   // Restore Password Prompt & Interactive V2/Snapshot Explorer State
   const [pendingFileContent, setPendingFileContent] = useState<string | null>(null);
@@ -151,32 +160,44 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
     }
   }, [retentionPeriod, customStartDate, customEndDate, todayStr]);
 
-  // Filter Vouchers by Period
-  const filtered3DVouchers = useMemo(() => {
-    return lottery3D.vouchers.filter(v => {
-      const d = toLocalDateKey(v.createdAt);
-      return d >= startDate && d <= endDate;
+  // Filter Vouchers, Rounds, Forwards & Football Fixtures by Period (Single Source of Truth)
+  const periodData = useMemo(() => {
+    return filterPeriodDataForExport({
+      mode: 'all',
+      startDate,
+      endDate,
+      rounds3D: lottery3D.rounds,
+      vouchers3D: lottery3D.vouchers,
+      forwardSlips3D: lottery3D.forwardSlips,
+      rounds2D: lottery2D.rounds,
+      vouchers2D: lottery2D.vouchers,
+      forwardSlips2D: lottery2D.forwardSlips,
+      slipsFB: football.slips,
+      forwardSlipsFB: football.forwardSlips,
+      matchesFB: football.matches,
+      leaguesFB: football.leagues
     });
-  }, [lottery3D.vouchers, startDate, endDate]);
-
-  const filtered2DVouchers = useMemo(() => {
-    return lottery2D.vouchers.filter(v => {
-      const d = toLocalDateKey(v.createdAt);
-      return d >= startDate && d <= endDate;
-    });
-  }, [lottery2D.vouchers, startDate, endDate]);
-
-  const filteredFootballSlips = useMemo(() => {
-    return football.slips.filter(s => {
-      const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
-      return d >= startDate && d <= endDate;
-    });
-  }, [football.slips, startDate, endDate]);
+  }, [
+    startDate,
+    endDate,
+    lottery3D.rounds,
+    lottery3D.vouchers,
+    lottery3D.forwardSlips,
+    lottery2D.rounds,
+    lottery2D.vouchers,
+    lottery2D.forwardSlips,
+    football.slips,
+    football.forwardSlips,
+    football.matches,
+    football.leagues
+  ]);
 
   if (!isOpen) return null;
-  console.log('UnifiedBackupModal opened, activeTab:', activeTab);
 
-  const totalFilteredCount = filtered3DVouchers.length + filtered2DVouchers.length + filteredFootballSlips.length;
+  const filtered3DVouchers = periodData.vouchers3D;
+  const filtered2DVouchers = periodData.vouchers2D;
+  const filteredFootballSlips = periodData.slipsFB;
+  const totalFilteredCount = periodData.totalCount;
 
   // Master Full Backup Export with Location Picker
   const previewFilename = getBackupFileName(appName, 'rhmg');
@@ -184,7 +205,7 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
   const handleExportWithLocationPicker = async () => {
     setIsSaving(true);
     try {
-      const pin = includePinProtection ? getStoredOwnerPin() : '';
+      const pin = getStoredOwnerPin();
       const armoredEncrypted = await exportSecureMasterBackup(pin);
       const filename = getBackupFileName(appName, 'rhmg');
       
@@ -204,7 +225,7 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
   const handleShareFile = async () => {
     setIsSaving(true);
     try {
-      const pin = includePinProtection ? getStoredOwnerPin() : '';
+      const pin = getStoredOwnerPin();
       const armoredEncrypted = await exportSecureMasterBackup(pin);
       const filename = getBackupFileName(appName, 'rhmg');
 
@@ -222,7 +243,7 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
   };
 
   const handleDirectDownload = async () => {
-    const pin = includePinProtection ? getStoredOwnerPin() : '';
+    const pin = getStoredOwnerPin();
     const armoredEncrypted = await exportSecureMasterBackup(pin);
     const filename = getBackupFileName(appName, 'rhmg');
     downloadFile(armoredEncrypted, filename, 'text/plain;charset=utf-8');
@@ -274,6 +295,11 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
         setPendingFileContent(null);
         if (!hasOwnerPassword() && isValidSixDigitPin(effectivePin)) {
           saveOwnerPassword(effectivePin);
+        }
+        try {
+          sessionStorage.setItem('rhmg_session_authenticated', 'true');
+        } catch {
+          // ignore
         }
         showMsg(`${result.message}။ ဒေတာများ Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...`);
         setTimeout(() => window.location.reload(), 1500);
@@ -334,6 +360,11 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
         if (!hasOwnerPassword() && v2Pending.usedPin && isValidSixDigitPin(v2Pending.usedPin)) {
           saveOwnerPassword(v2Pending.usedPin);
         }
+        try {
+          sessionStorage.setItem('rhmg_session_authenticated', 'true');
+        } catch {
+          // ignore
+        }
         setV2Pending(null);
         showMsg(`${res.message}။ ဒေတာများ Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...`);
         setTimeout(() => window.location.reload(), 1500);
@@ -377,8 +408,8 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
     }
   };
 
-  // Manual Cleanup of existing duplicate vouchers
-  const handleCleanDuplicates = async () => {
+  // Manual Cleanup of existing duplicate vouchers (inline confirmation, no window.confirm)
+  const handleCleanDuplicates = () => {
     const res2D = cleanDuplicate2DVouchers(lottery2D.vouchers);
     const res3D = cleanDuplicate3DVouchers(lottery3D.vouchers);
     const resFB = cleanDuplicateFootballSlips(football.slips);
@@ -397,111 +428,60 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
         dupeDetails.push(`[Football] ${s.slipNo || s.id} - ${s.customerName || 'အမည်မရှိ'} (${s.stakeAmount} Ks)`);
       });
 
-      const confirmText = `ထပ်နေသော ဘောင်ချာ စုစုပေါင်း (${totalDuplicates}) စောင်ကို ဖုံးထားရန် သေချာပါသလား?\n\n` + dupeDetails.slice(0, 10).join('\n') + (dupeDetails.length > 10 ? `\n... နှင့် အခြား ${dupeDetails.length - 10} ခု` : '');
-
-      if (window.confirm(confirmText)) {
-        try {
-          await createRestorePoint('manual', { action: 'clean-duplicates', count: totalDuplicates });
-        } catch (rpErr) {
-          console.warn('Restore point creation failed before clean duplicates:', rpErr);
-        }
-
-        // Save tombstones atomically (res.updated contains tombstones with deletedAt, deletedReason)
-        const saved = saveBatchTransactional({
-          [STORAGE_KEYS.VOUCHERS_2D]: res2D.updated,
-          [STORAGE_KEYS.VOUCHERS]: res3D.updated,
-          [STORAGE_KEYS.SLIPS_FOOTBALL]: resFB.updated
-        });
-        if (!saved) {
-          showMsg('ထပ်နေသော ဘောင်ချာများ ဖုံးထားမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ', 'error');
-          return;
-        }
-
-        showMsg(`ထပ်နေသော ဘောင်ချာ စုစုပေါင်း (${totalDuplicates}) စောင်ကို အောင်မြင်စွာ ဖုံးထားပြီးပါပြီ။`);
-        setTimeout(() => window.location.reload(), 1500);
-      }
+      setPendingDuplicates({
+        totalDuplicates,
+        details: dupeDetails,
+        updated2D: res2D.updated,
+        updated3D: res3D.updated,
+        updatedFB: resFB.updated
+      });
     } else {
+      setPendingDuplicates(null);
       showMsg('ထပ်နေသော ဘောင်ချာမရှိပါ (စာရင်းအားလုံး သန့်ရှင်းမှန်ကန်ပါသည်)', 'success');
     }
+  };
+
+  const handleConfirmCleanDuplicates = async () => {
+    if (!pendingDuplicates) return;
+    try {
+      await createRestorePoint('manual', { action: 'clean-duplicates', count: pendingDuplicates.totalDuplicates });
+    } catch (rpErr) {
+      console.warn('Restore point creation failed before clean duplicates:', rpErr);
+    }
+
+    const saved = saveBatchTransactional({
+      [STORAGE_KEYS.VOUCHERS_2D]: pendingDuplicates.updated2D,
+      [STORAGE_KEYS.VOUCHERS]: pendingDuplicates.updated3D,
+      [STORAGE_KEYS.SLIPS_FOOTBALL]: pendingDuplicates.updatedFB
+    });
+    if (!saved) {
+      showMsg('ထပ်နေသော ဘောင်ချာများ ဖုံးထားမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ', 'error');
+      return;
+    }
+
+    const count = pendingDuplicates.totalDuplicates;
+    setPendingDuplicates(null);
+    showMsg(`ထပ်နေသော ဘောင်ချာ စုစုပေါင်း (${count}) စောင်ကို အောင်မြင်စွာ ဖုံးထားပြီးပါပြီ။`);
+    setTimeout(() => window.location.reload(), 1500);
   };
 
   // ====================================================
   // Period-based Voucher Exports (Excel & Encrypted .rhmg)
   // ====================================================
   const handleExportPeriodVouchersExcel = () => {
-    if (totalFilteredCount === 0) {
-      showMsg('ရွေးချယ်ထားသော ကာလအတွင်း ဘောင်ချာမှတ်တမ်း မရှိပါ', 'error');
-      return;
-    }
-
-    const rows: any[] = [];
-    let idx = 1;
-
-    // 2D Vouchers
-    filtered2DVouchers.forEach(v => {
-      const itemsStr = v.items?.map(it => `${it.number}=${it.amount}`).join(', ') || '-';
-      const hasWon = v.items?.some(it => it.isWon);
-      rows.push({
-        'စဉ်': idx++,
-        'လုပ်ငန်း': 'ဇီးကွက် (2D)',
-        'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
-        'ရက်စွဲ/အချိန်': v.createdAt ? new Date(v.createdAt).toLocaleString('en-GB') : '-',
-        'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
-        'ဖုန်းနံပါတ်': ((v) as { customerPhone?: string }).customerPhone || '-',
-        'ထိုးဂဏန်းများ': itemsStr,
-        'မူလထိုးကြေး (ကျပ်)': v.subtotal ?? v.items?.reduce((s, it) => s + (it.amount || 0), 0) ?? 0,
-        'အောက်လက်ကော်မရှင် (ကျပ်)': v.discountAmount || 0,
-        'အမှန်ပေးငွေ (ကျပ်)': v.netPayable || 0,
-        'ငွေရှင်းပြီးမှု': v.isPaid ? 'ရှင်းပြီး' : 'ကြွေးကျန်',
-        'ပေါက်မဲ': hasWon ? 'ပေါက်မဲရှိ' : '-'
-      });
+    const res = exportPeriodVouchersExcel({
+      mode: 'all',
+      startDate,
+      endDate,
+      rounds3D: lottery3D.rounds,
+      vouchers3D: lottery3D.vouchers,
+      rounds2D: lottery2D.rounds,
+      vouchers2D: lottery2D.vouchers,
+      slipsFB: football.slips,
+      defaultCustomerDiscount3D: lottery3D.settings.defaultCustomerDiscount ?? 0,
+      filenameLabel: periodLabel
     });
-
-    // 3D Vouchers
-    filtered3DVouchers.forEach(v => {
-      const itemsStr = v.items?.map(it => `${it.number}=${it.amount}${it.betType === 'rumble' ? 'R' : ''}`).join(', ') || '-';
-      const hasWon = v.items?.some(it => it.isWon);
-      rows.push({
-        'စဉ်': idx++,
-        'လုပ်ငန်း': 'အိုးစည်လေး (3D)',
-        'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
-        'ရက်စွဲ/အချိန်': v.createdAt ? new Date(v.createdAt).toLocaleString('en-GB') : '-',
-        'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
-        'ဖုန်းနံပါတ်': ((v) as { customerPhone?: string }).customerPhone || '-',
-        'ထိုးဂဏန်းများ': itemsStr,
-        'မူလထိုးကြေး (ကျပ်)': v.subtotal ?? v.items?.reduce((s, it) => s + (it.amount || 0), 0) ?? 0,
-        'အောက်လက်ကော်မရှင် (ကျပ်)': v.discountAmount || 0,
-        'အမှန်ပေးငွေ (ကျပ်)': v.netPayable || 0,
-        'ငွေရှင်းပြီးမှု': v.isPaid ? 'ရှင်းပြီး' : 'ကြွေးကျန်',
-        'ပေါက်မဲ': hasWon ? 'ပေါက်မဲရှိ' : '-'
-      });
-    });
-
-    // Football Slips
-    filteredFootballSlips.forEach(s => {
-      const itemsStr = s.selections?.map(sel => `${sel.matchSummary || sel.matchId} (${sel.choiceLabel})`).join(' | ') || '-';
-      rows.push({
-        'စဉ်': idx++,
-        'လုပ်ငန်း': 'ပစ်တိုင်းထောင် (ဘောလုံး)',
-        'ဘောင်ချာအမှတ်': s.slipNo || s.id,
-        'ရက်စွဲ/အချိန်': s.createdAt ? new Date(s.createdAt).toLocaleString('en-GB') : '-',
-        'ဝယ်သူအမည်': s.customerName || 'အထွေထွေ',
-        'ဖုန်းနံပါတ်': ((s) as { customerPhone?: string }).customerPhone || '-',
-        'ထိုးဂဏန်းများ': itemsStr,
-        'မူလထိုးကြေး (ကျပ်)': s.stakeAmount || 0,
-        'အောက်လက်ကော်မရှင် (ကျပ်)': s.discountAmount || 0,
-        'အမှန်ပေးငွေ (ကျပ်)': s.netPayable || 0,
-        'ငွေရှင်းပြီးမှု': s.status === 'settled' ? 'ရှင်းပြီး' : 'ဖွင့်လှစ်ဆဲ',
-        'ပေါက်မဲ': s.outcome === 'won' || s.outcome === 'half_won' ? 'ပေါက်မဲရှိ' : '-'
-      });
-    });
-
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'ဘောင်ချာမှတ်တမ်းများ');
-    const filename = `ဘောင်ချာမှတ်တမ်း_${periodLabel.replace(/[/\\?%*:|"<>]/g, '_')}_${todayStr}.xlsx`;
-    XLSX.writeFile(wb, filename);
-    showMsg(`"${filename}" အား Excel ဖိုင်အဖြစ် အောင်မြင်စွာ ဒေါင်းလုဒ်ထုတ်ယူပြီးပါပြီ`);
+    showMsg(res.message, res.success ? 'success' : 'error');
   };
 
   const handleExportPeriodVouchersArchive = async () => {
@@ -510,17 +490,33 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
       return;
     }
 
-    const pin = getStoredOwnerPin();
-    const encryptedContent = await exportPeriodVouchersBackup(
-      filtered3DVouchers,
-      filtered2DVouchers,
-      filteredFootballSlips,
-      periodLabel,
-      pin
-    );
-    const filename = `${appName}_ဘောင်ချာ_${periodLabel.replace(/[/\\?%*:|"<>]/g, '_')}_${todayStr}.rhmg`;
-    downloadFile(encryptedContent, filename, 'text/plain;charset=utf-8');
-    showMsg(`"${filename}" ဘောင်ချာ Backup ဖိုင် ဒေါင်းလုဒ်ဆွဲပြီးပါပြီ`);
+    setIsSaving(true);
+    try {
+      const pin = getStoredOwnerPin();
+      const encryptedContent = await exportPeriodVouchersBackup(
+        filtered3DVouchers,
+        filtered2DVouchers,
+        filteredFootballSlips,
+        periodLabel,
+        pin,
+        {
+          rounds3D: periodData.rounds3D,
+          rounds2D: periodData.rounds2D,
+          forwards3D: periodData.forwards3D,
+          forwards2D: periodData.forwards2D,
+          forwardsFB: periodData.forwardsFB,
+          matchesFB: periodData.matchesFB,
+          leaguesFB: periodData.leaguesFB
+        }
+      );
+      const filename = `${appName}_ဘောင်ချာ_${periodLabel.replace(/[/\\?%*:|"<>]/g, '_')}_${todayStr}.rhmg`;
+      const res = await saveFileWithCustomLocation(encryptedContent, filename, 'text/plain;charset=utf-8');
+      showMsg(res.message, res.success ? 'success' : 'error');
+    } catch {
+      showMsg('ဘောင်ချာ Backup ဖိုင်သိမ်းဆည်းရာတွင် အမှားအယွင်းရှိပါသည်', 'error');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   // Safe PIN-Protected Pruning of Old Settled Vouchers
@@ -777,6 +773,37 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
                   <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
                   <span>ထပ်နေသော ဘောင်ချာများ ရှာဖွေဖယ်ရှားမည် (Auto Clean Duplicates)</span>
                 </button>
+                {pendingDuplicates && (
+                  <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2 animate-in fade-in">
+                    <div className="font-bold text-amber-950 text-xs">
+                      ထပ်နေသော ဘောင်ချာ စုစုပေါင်း ({pendingDuplicates.totalDuplicates}) စောင်ကို ဖယ်ရှားရန် သေချာပါသလား?
+                    </div>
+                    <div className="bg-white/80 border border-amber-200 rounded-lg p-2 max-h-28 overflow-y-auto text-[10px] font-mono text-slate-700 space-y-0.5">
+                      {pendingDuplicates.details.slice(0, 10).map((line, i) => (
+                        <div key={i}>{line}</div>
+                      ))}
+                      {pendingDuplicates.details.length > 10 && (
+                        <div className="text-amber-700 font-bold">... နှင့် အခြား {pendingDuplicates.details.length - 10} ခု</div>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPendingDuplicates(null)}
+                        className="px-3 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-lg text-xs cursor-pointer"
+                      >
+                        မလုပ်တော့ပါ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConfirmCleanDuplicates}
+                        className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-xs cursor-pointer shadow-xs"
+                      >
+                        အတည်ပြု ဖယ်ရှားမည်
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <p className="text-[10px] text-slate-500">
                   * ဖိုင်သွင်းမိ၍ ဘောင်ချာနှစ်ခါဖြစ်ပြီး ရှင်းတမ်းတွင် ထပ်နေပါက ဤခလုတ်ဖြင့် ချက်ချင်း ဖယ်ရှားရှင်းလင်းနိုင်ပါသည်
                 </p>

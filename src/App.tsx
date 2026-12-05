@@ -216,6 +216,11 @@ function AppContent() {
   const [isTitleModalOpen, setIsTitleModalOpen] = useState(false);
   const [isTelegramHubOpen, setIsTelegramHubOpen] = useState(false);
   const [isCommandRulesOpen, setIsCommandRulesOpen] = useState(false);
+  const [externalCartInjection, setExternalCartInjection] = useState<{
+    nonce: number;
+    mode: BookieMode;
+    items: any[];
+  } | null>(null);
   const [isRawClipsModalOpen, setIsRawClipsModalOpen] = useState(false);
   const [focusedVoucherTarget, setFocusedVoucherTarget] = useState<{
     category: '3d' | '2d' | 'football';
@@ -454,7 +459,6 @@ function AppContent() {
         onOpenRoundManager={handleOpenRoundManager}
         onOpenLimitsManager={() => handleOpenLimitsModal()}
         onOpenForwardModal={() => handleOpenForwardModal()}
-        onOpenBackupModal={() => setIsBackupModalOpen(true)}
         onOpenHelp={() => setIsHelpOpen(true)}
         onOpenStatements={() => handleOpenStatements(dealerMode)}
         onOpenPreviousResults={() => setIsPreviousResultsOpen(true)}
@@ -493,6 +497,10 @@ function AppContent() {
                   setIsRawClipsModalOpen(true);
                 }}
                 onOpenTelegramHub={() => setIsTelegramHubOpen(true)}
+                externalCartBatch={externalCartInjection?.mode === '3d' ? externalCartInjection : null}
+                onExternalCartConsumed={() =>
+                  setExternalCartInjection((prev) => (prev?.mode === '3d' ? null : prev))
+                }
               />
             )}
 
@@ -548,6 +556,10 @@ function AppContent() {
                   setIsRawClipsModalOpen(true);
                 }}
                 onOpenTelegramHub={() => setIsTelegramHubOpen(true)}
+                externalCartBatch={externalCartInjection?.mode === '2d' ? externalCartInjection : null}
+                onExternalCartConsumed={() =>
+                  setExternalCartInjection((prev) => (prev?.mode === '2d' ? null : prev))
+                }
               />
             )}
 
@@ -600,6 +612,10 @@ function AppContent() {
               <FootballSlipEntryView
                 onSlipCreated={() => setActiveTabFB('slips_list')}
                 onOpenCommandRules={() => setIsCommandRulesOpen(true)}
+                externalCartBatch={externalCartInjection?.mode === 'football' ? externalCartInjection : null}
+                onExternalCartConsumed={() =>
+                  setExternalCartInjection((prev) => (prev?.mode === 'football' ? null : prev))
+                }
               />
             )}
 
@@ -733,6 +749,7 @@ function AppContent() {
         enabledModes={enabledModes}
         onUpdateEnabledModes={(modes) => setEnabledModes(modes)}
         onOpenMasterStatement={() => handleOpenStatements('all')}
+        onOpenBackupModal={() => setIsBackupModalOpen(true)}
       />
 
       {/* First-Time PIN & Business Setup Modal */}
@@ -859,6 +876,14 @@ function AppContent() {
           onClose={() => setIsCommandRulesOpen(false)}
           activeMode={dealerMode}
           onApplyToActiveCart={(mode, items) => {
+            if (Array.isArray(items) && items.length > 0) {
+              setExternalCartInjection({
+                nonce: Date.now(),
+                mode,
+                items
+              });
+            }
+            setDealerMode(mode);
             if (mode === '2d') {
               setActiveTab2D('sales');
             } else if (mode === '3d') {

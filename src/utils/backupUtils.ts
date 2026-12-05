@@ -24,6 +24,7 @@ import {
   restoreV2Flow,
   inspectBackupV2,
   executeRestoreV2,
+  mergeRecords,
   type BackupV2Inspection,
   type RestoreMode
 } from './backupSyncV2';
@@ -163,19 +164,6 @@ export async function saveFileWithCustomLocation(
   mimeType: string = 'text/plain;charset=utf-8'
 ): Promise<{ success: boolean; method: 'picker' | 'share' | 'download'; message: string }> {
   const blob = new Blob([content], { type: mimeType });
-
-  // One-time offer of an automatic-backup folder (uses the user gesture of this export)
-  try {
-    const { getAutoBackupFolder, storeAutoBackupFolder } = await import('./backupSyncV2');
-    if ('showDirectoryPicker' in window && !(await getAutoBackupFolder())) {
-      if (window.confirm('အလိုအလျောက် backup (ကာလပိတ်ချိန်) သိမ်းမည့် ဖိုင်တွဲ ရွေးမလား?')) {
-        const dir = await (window as any).showDirectoryPicker({ mode: 'readwrite' });
-        await storeAutoBackupFolder(dir);
-      }
-    }
-  } catch {
-    // folder offer is optional
-  }
 
   // 1. Try Native File System Access API (Native save directory picker)
   if ('showSaveFilePicker' in window) {
@@ -652,12 +640,20 @@ export async function restoreSecureMasterBackup(rawFileContent: string, ownerPin
       console.error('[Restore] Failed to create before-import restore point:', rpErr);
     }
 
-    // Handle Period Vouchers Archive (.rhmg) merge-restore without wiping rounds/settings
+    // Handle Period Vouchers Archive (.rhmg) merge-restore without wiping existing rounds/settings
     if (parsed.format === 'SHWE_MINGALAR_VOUCHERS_ARCHIVE' && parsed.payload) {
       const pArchive = parsed.payload;
       const incoming3D = Array.isArray(pArchive['3d_vouchers']) ? pArchive['3d_vouchers'] : [];
       const incoming2D = Array.isArray(pArchive['2d_vouchers']) ? pArchive['2d_vouchers'] : [];
       const incomingFB = Array.isArray(pArchive['football_slips']) ? pArchive['football_slips'] : [];
+
+      const incoming3DRounds = Array.isArray(pArchive['3d_rounds']) ? pArchive['3d_rounds'] : [];
+      const incoming2DRounds = Array.isArray(pArchive['2d_rounds']) ? pArchive['2d_rounds'] : [];
+      const incoming3DForwards = Array.isArray(pArchive['3d_forwards']) ? pArchive['3d_forwards'] : [];
+      const incoming2DForwards = Array.isArray(pArchive['2d_forwards']) ? pArchive['2d_forwards'] : [];
+      const incomingFBForwards = Array.isArray(pArchive['football_forwards']) ? pArchive['football_forwards'] : [];
+      const incomingFBMatches = Array.isArray(pArchive['football_matches']) ? pArchive['football_matches'] : [];
+      const incomingFBLeagues = Array.isArray(pArchive['football_leagues']) ? pArchive['football_leagues'] : [];
 
       const existing3D = loadStoredData<any[]>(STORAGE_KEYS.VOUCHERS, []);
       const existing2D = loadStoredData<any[]>(STORAGE_KEYS.VOUCHERS_2D, []);
@@ -671,6 +667,35 @@ export async function restoreSecureMasterBackup(rawFileContent: string, ownerPin
       if (incoming3D.length > 0) archiveUpdates[STORAGE_KEYS.VOUCHERS] = JSON.stringify(merged3D.merged);
       if (incoming2D.length > 0) archiveUpdates[STORAGE_KEYS.VOUCHERS_2D] = JSON.stringify(merged2D.merged);
       if (incomingFB.length > 0) archiveUpdates[STORAGE_KEYS.SLIPS_FOOTBALL] = JSON.stringify(mergedFB.merged);
+
+      if (incoming3DRounds.length > 0) {
+        const existing = loadStoredData<any[]>(STORAGE_KEYS.ROUNDS, []);
+        archiveUpdates[STORAGE_KEYS.ROUNDS] = JSON.stringify(mergeRecords(existing, incoming3DRounds, { isRoundArray: true }).merged);
+      }
+      if (incoming2DRounds.length > 0) {
+        const existing = loadStoredData<any[]>(STORAGE_KEYS.ROUNDS_2D, []);
+        archiveUpdates[STORAGE_KEYS.ROUNDS_2D] = JSON.stringify(mergeRecords(existing, incoming2DRounds, { isRoundArray: true }).merged);
+      }
+      if (incoming3DForwards.length > 0) {
+        const existing = loadStoredData<any[]>(STORAGE_KEYS.FORWARD_SLIPS, []);
+        archiveUpdates[STORAGE_KEYS.FORWARD_SLIPS] = JSON.stringify(mergeRecords(existing, incoming3DForwards).merged);
+      }
+      if (incoming2DForwards.length > 0) {
+        const existing = loadStoredData<any[]>(STORAGE_KEYS.FORWARD_SLIPS_2D, []);
+        archiveUpdates[STORAGE_KEYS.FORWARD_SLIPS_2D] = JSON.stringify(mergeRecords(existing, incoming2DForwards).merged);
+      }
+      if (incomingFBForwards.length > 0) {
+        const existing = loadStoredData<any[]>(STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL, []);
+        archiveUpdates[STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL] = JSON.stringify(mergeRecords(existing, incomingFBForwards).merged);
+      }
+      if (incomingFBMatches.length > 0) {
+        const existing = loadStoredData<any[]>(STORAGE_KEYS.MATCHES_FOOTBALL, []);
+        archiveUpdates[STORAGE_KEYS.MATCHES_FOOTBALL] = JSON.stringify(mergeRecords(existing, incomingFBMatches).merged);
+      }
+      if (incomingFBLeagues.length > 0) {
+        const existing = loadStoredData<any[]>(STORAGE_KEYS.LEAGUES_FOOTBALL, []);
+        archiveUpdates[STORAGE_KEYS.LEAGUES_FOOTBALL] = JSON.stringify(mergeRecords(existing, incomingFBLeagues).merged);
+      }
 
       if (Object.keys(archiveUpdates).length === 0) {
         return { success: false, message: 'Voucher Archive ဖိုင်ထဲတွင် ပြန်သွင်းနိုင်သော ဘောင်ချာမတွေ့ပါ' };
@@ -921,26 +946,45 @@ export async function restoreUnifiedMasterBackup(jsonString: string): Promise<bo
   }
 }
 
+export interface PeriodVouchersArchiveExtras {
+  rounds3D?: any[];
+  rounds2D?: any[];
+  forwards3D?: any[];
+  forwards2D?: any[];
+  forwardsFB?: any[];
+  matchesFB?: any[];
+  leaguesFB?: any[];
+}
+
 /**
- * Exports period-filtered vouchers across 3D, 2D, and Football into an encrypted .rhmg archive
+ * Exports period-filtered vouchers (plus their matching rounds, forward slips, matches & leagues)
+ * across 3D, 2D, and Football into an encrypted .rhmg archive.
  */
 export async function exportPeriodVouchersBackup(
   vouchers3D: any[],
   vouchers2D: any[],
   slipsFB: any[],
   periodLabel: string,
-  ownerPin: string = ''
+  ownerPin: string = '',
+  extras?: PeriodVouchersArchiveExtras
 ): Promise<string> {
   const data = {
     app: 'ရွှေမင်္ဂလာ စာရင်းစီမံခန့်ခွဲမှုစနစ် (Voucher Archive)',
-    version: '3.0',
+    version: '3.1',
     exportTimestamp: new Date().toISOString(),
     format: 'SHWE_MINGALAR_VOUCHERS_ARCHIVE',
     period: periodLabel,
     payload: {
       '3d_vouchers': vouchers3D,
       '2d_vouchers': vouchers2D,
-      'football_slips': slipsFB
+      'football_slips': slipsFB,
+      ...(extras?.rounds3D ? { '3d_rounds': extras.rounds3D } : {}),
+      ...(extras?.rounds2D ? { '2d_rounds': extras.rounds2D } : {}),
+      ...(extras?.forwards3D ? { '3d_forwards': extras.forwards3D } : {}),
+      ...(extras?.forwards2D ? { '2d_forwards': extras.forwards2D } : {}),
+      ...(extras?.forwardsFB ? { 'football_forwards': extras.forwardsFB } : {}),
+      ...(extras?.matchesFB ? { 'football_matches': extras.matchesFB } : {}),
+      ...(extras?.leaguesFB ? { 'football_leagues': extras.leaguesFB } : {})
     }
   };
   const rawJson = JSON.stringify(scrubForBackup(data));

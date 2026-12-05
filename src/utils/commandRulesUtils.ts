@@ -3,9 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { convertMyanmarToEnglishDigits } from './lotteryUtils';
+import { convertMyanmarToEnglishDigits, getPermutations } from './lotteryUtils';
+import { getTwoDReversal } from './twoDLotteryUtils';
+import { generateUUID } from './restorePoints';
 
 export type CommandRuleModule = '2d' | '3d' | 'football' | 'all';
+export type CustomRuleActionType = 'number_set' | 'alias_replace';
 
 export interface CommandRule {
   id: string;
@@ -19,9 +22,22 @@ export interface CommandRule {
   isEnabled: boolean;
   category: 'ratio' | 'combination' | 'special_set' | 'football' | 'custom';
   createdAt?: string;
+  /** Executable behavior for custom rules */
+  ruleAction?: CustomRuleActionType;
+  /** Keyword or shorthand token that triggers this custom rule */
+  triggerKeyword?: string;
+  /** Numbers expanded when ruleAction === 'number_set' */
+  targetNumbers?: string[];
+  /** Replacement command/team text when ruleAction === 'alias_replace' */
+  replacementText?: string;
+  /** Optional default amount when user omits amount while invoking this rule */
+  defaultAmount?: number;
+  /** Expand reversals (2D) or permutations (3D) by default for number_set rules */
+  isRumble?: boolean;
 }
 
 export const STORAGE_KEY_COMMAND_RULES = 'bookie_custom_command_rules_v2';
+export const COMMAND_RULES_UPDATED_EVENT = 'shwe_command_rules_updated';
 
 // Default standard rules for 2D, 3D, and Football (အမြဲတမ်းအတည် ဂဏန်းယူနည်း စည်းမျဉ်းများ)
 export const DEFAULT_COMMAND_RULES: CommandRule[] = [
@@ -57,7 +73,7 @@ export const DEFAULT_COMMAND_RULES: CommandRule[] = [
     module: '2d',
     name: 'ရိတ် / ဘရိတ် (Break ပေါင်းခြင်း ၁၀ ကွက်)',
     syntaxPattern: '[ဂဏန်း] ရိတ် [ကြေး] သို့မဟုတ် [ဂဏန်း] ဘရိတ် [ကြေး]',
-    exampleInput: '၅ ရိတ် ၁၀၀၀ သို့ ၅ ဘရိတ် ၁၀၀၀',
+    exampleInput: '၅ ဘရိတ် ၁၀၀၀ သို့ 5b1000',
     exampleOutput: '05, 14, 23, 32, 41, 50, 69, 78, 87, 96 (၁၀ ကွက်) ၁၀၀၀ စီ',
     description: 'ဂဏန်းတစ်လုံးရိုက်ပြီး "ရိတ်" နှိပ်ပါက ပေါင်းခြင်းဘရိတ် ၁၀ ကွက် ဂဏန်းကွက်ထဲ တိုက်ရိုက်ပေါ်လာပါသည် (ဥပမာ: ၅ -> ၁၀ ကွက်)',
     isCustom: false,
@@ -105,7 +121,7 @@ export const DEFAULT_COMMAND_RULES: CommandRule[] = [
     module: '2d',
     name: 'ပူး / အပူး (Doubles ၁၀ ကွက်)',
     syntaxPattern: 'ပူး [ကြေး] သို့မဟုတ် အပူး [ကြေး]',
-    exampleInput: 'အပူး ၁၀၀၀ သို့ ပူး ၁၀၀၀',
+    exampleInput: 'အပူး ၁၀၀၀',
     exampleOutput: '00, 11, 22, 33, 44, 55, 66, 77, 88, 99 (၁၀ ကွက်) ၁၀၀၀ စီ',
     description: '"ပူး" နှိပ်လိုက်သည်နှင့် အပူး ၁၀ ကွက် ဂဏန်းကွက်ထဲ တိုက်ရိုက်ပေါ်လာပါသည်',
     isCustom: false,
@@ -288,6 +304,7 @@ export const DEFAULT_COMMAND_RULES: CommandRule[] = [
 
 export function loadCommandRules(): CommandRule[] {
   try {
+    if (typeof localStorage === 'undefined') return DEFAULT_COMMAND_RULES;
     const raw = localStorage.getItem(STORAGE_KEY_COMMAND_RULES);
     if (!raw) return DEFAULT_COMMAND_RULES;
     const parsed = JSON.parse(raw);
@@ -309,7 +326,12 @@ export function loadCommandRules(): CommandRule[] {
 
 export function saveCommandRules(rules: CommandRule[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY_COMMAND_RULES, JSON.stringify(rules));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY_COMMAND_RULES, JSON.stringify(rules));
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(COMMAND_RULES_UPDATED_EVENT));
+    }
   } catch (err) {
     console.error('Failed to save command rules to localStorage:', err);
   }
@@ -317,7 +339,354 @@ export function saveCommandRules(rules: CommandRule[]): void {
 
 export function resetCommandRulesToDefault(): CommandRule[] {
   try {
-    localStorage.removeItem(STORAGE_KEY_COMMAND_RULES);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(STORAGE_KEY_COMMAND_RULES);
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(COMMAND_RULES_UPDATED_EVENT));
+    }
   } catch {}
   return DEFAULT_COMMAND_RULES;
+}
+
+// ====================================================
+// EXECUTABLE CUSTOM COMMAND RULES ENGINE
+// ====================================================
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Extracts a usable trigger keyword for a custom rule, falling back gracefully for legacy custom rules.
+ */
+export function extractCustomRuleTrigger(rule: CommandRule): string {
+  const explicit = (rule.triggerKeyword || '').trim();
+  if (explicit) return convertMyanmarToEnglishDigits(explicit);
+
+  // Fallback for older custom rules created before triggerKeyword was added
+  const rawPattern = convertMyanmarToEnglishDigits((rule.syntaxPattern || '').trim());
+  if (!rawPattern) return '';
+  // Take first non-bracket token if pattern is e.g. "မွေးဂဏန်း [ကြေး]" or plain "မွေးဂဏန်း"
+  const stripped = rawPattern.replace(/\[[^\]]*\]/g, ' ').replace(/[=:/,\-]/g, ' ').trim();
+  const firstToken = stripped.split(/\s+/).filter(Boolean)[0] || '';
+  if (!firstToken || /^\d+$/.test(firstToken)) return '';
+  return firstToken;
+}
+
+/**
+ * Normalizes target numbers string/array into padded 2D or 3D numbers.
+ */
+export function parseTargetNumbersForModule(
+  raw: string | string[] | undefined,
+  module: '2d' | '3d'
+): string[] {
+  const tokens = Array.isArray(raw)
+    ? raw
+    : convertMyanmarToEnglishDigits(String(raw || ''))
+        .replace(/[,;:\-/\s]+/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+
+  const digitLen = module === '3d' ? 3 : 2;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const tok of tokens) {
+    const clean = convertMyanmarToEnglishDigits(String(tok)).replace(/\D/g, '');
+    if (!clean || clean.length > digitLen) continue;
+    const padded = clean.padStart(digitLen, '0');
+    if (padded.length === digitLen && !seen.has(padded)) {
+      seen.add(padded);
+      out.push(padded);
+    }
+  }
+  return out;
+}
+
+function buildTriggerRegex(keyword: string): RegExp {
+  const escaped = escapeRegExp(keyword);
+  const isPureAsciiLetters = /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(keyword);
+  if (isPureAsciiLetters) {
+    return new RegExp(`(?<![a-zA-Z])${escaped}(?![a-zA-Z])`, 'gi');
+  }
+  return new RegExp(escaped, 'gi');
+}
+
+export function getActiveCustomRules(
+  mode: '2d' | '3d' | 'football',
+  overrideRules?: CommandRule[]
+): CommandRule[] {
+  const all = overrideRules || loadCommandRules();
+  return all.filter(
+    (r) =>
+      r &&
+      r.isCustom &&
+      r.isEnabled &&
+      (r.module === mode || r.module === 'all')
+  );
+}
+
+/**
+ * Checks whether a text snippet mentions any active custom rule trigger keyword for the given module.
+ */
+export function textContainsCustomRule(
+  text: string,
+  mode: '2d' | '3d' | 'football',
+  overrideRules?: CommandRule[]
+): boolean {
+  const clean = convertMyanmarToEnglishDigits(text || '').trim();
+  if (!clean) return false;
+  const rules = getActiveCustomRules(mode, overrideRules);
+  for (const rule of rules) {
+    const trigger = extractCustomRuleTrigger(rule);
+    if (!trigger || /^\d+$/.test(trigger)) continue;
+    const regex = buildTriggerRegex(trigger);
+    if (regex.test(clean)) return true;
+  }
+  return false;
+}
+
+/**
+ * Rewrites matching custom 'alias_replace' keywords in a line into standard parser syntax.
+ * Runs longest triggers first to avoid partial shadowing.
+ */
+export function applyCustomAliasRules(
+  line: string,
+  mode: '2d' | '3d' | 'football',
+  overrideRules?: CommandRule[]
+): string {
+  if (!line || !line.trim()) return line;
+  const rules = getActiveCustomRules(mode, overrideRules)
+    .map((r) => {
+      const action: CustomRuleActionType =
+        r.ruleAction ||
+        (r.targetNumbers && r.targetNumbers.length > 0 ? 'number_set' : 'alias_replace');
+      const trigger = extractCustomRuleTrigger(r);
+      const replacement = (r.replacementText || '').trim();
+      return { rule: r, action, trigger, replacement };
+    })
+    .filter((x) => x.action === 'alias_replace' && x.trigger && x.replacement)
+    .sort((a, b) => b.trigger.length - a.trigger.length);
+
+  let out = line;
+  for (const { trigger, replacement } of rules) {
+    const regex = buildTriggerRegex(trigger);
+    out = out.replace(regex, ` ${replacement} `);
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+export interface ExpandedCustomRuleItem {
+  number: string;
+  amount: number;
+  isRumble: boolean;
+  betType: 'straight' | 'rumble';
+  originalInput: string;
+  groupId?: string;
+  originalNumber?: string;
+  originalAmount?: number;
+  permutations?: string[];
+}
+
+export interface CustomNumberSetExpansionResult {
+  matched: boolean;
+  items: ExpandedCustomRuleItem[];
+  warning?: string;
+}
+
+/**
+ * Expands a line matching an active custom 'number_set' rule (or legacy custom rule with targetNumbers/numbers in output).
+ */
+export function tryExpandCustomNumberSetRule(
+  rawLine: string,
+  mode: '2d' | '3d',
+  defaultAmount: number = 0,
+  overrideRules?: CommandRule[]
+): CustomNumberSetExpansionResult {
+  const line = convertMyanmarToEnglishDigits(rawLine || '').trim();
+  if (!line) return { matched: false, items: [] };
+
+  const candidates = getActiveCustomRules(mode, overrideRules)
+    .map((r) => {
+      const trigger = extractCustomRuleTrigger(r);
+      const explicitNums = parseTargetNumbersForModule(r.targetNumbers, mode);
+      const fallbackNums =
+        explicitNums.length > 0
+          ? explicitNums
+          : r.ruleAction === 'number_set'
+          ? parseTargetNumbersForModule(r.exampleOutput, mode)
+          : [];
+      const action: CustomRuleActionType =
+        r.ruleAction || (fallbackNums.length > 0 ? 'number_set' : 'alias_replace');
+      return { rule: r, trigger, numbers: fallbackNums, action };
+    })
+    .filter((c) => c.action === 'number_set' && c.trigger && c.numbers.length > 0)
+    .sort((a, b) => b.trigger.length - a.trigger.length);
+
+  for (const { rule, trigger, numbers } of candidates) {
+    const triggerRegex = buildTriggerRegex(trigger);
+    if (!triggerRegex.test(line)) continue;
+
+    // Strip the matched keyword to inspect modifiers & amounts cleanly
+    const remainder = line
+      .replace(buildTriggerRegex(trigger), ' ')
+      .replace(/[=:,]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // 1. Check split straight/rumble ratio e.g. "1000/200", "1000@200", "1000r200"
+    const ratioMatch = remainder.match(/^(\d{2,})\s*(?:\/|@|r|R|အာ)\s*(\d+)$/);
+    if (ratioMatch) {
+      const straightAmt = parseInt(ratioMatch[1], 10);
+      const rumbleAmt = parseInt(ratioMatch[2], 10);
+      if (straightAmt > 0 && rumbleAmt > 0) {
+        const items: ExpandedCustomRuleItem[] = [];
+        for (const num of numbers) {
+          items.push({
+            number: num,
+            amount: straightAmt,
+            isRumble: false,
+            betType: 'straight',
+            originalInput: `${rule.name} (${num})`
+          });
+          if (mode === '2d') {
+            const revs = getTwoDReversal(num);
+            const revNum = revs.length > 1 ? revs[1] : revs[0];
+            items.push({
+              number: revNum,
+              amount: rumbleAmt,
+              isRumble: true,
+              betType: 'rumble',
+              originalInput: `${rule.name} အာ (${num})`
+            });
+          } else {
+            const perms = getPermutations(num);
+            const groupId = `r3d-custom-${generateUUID()}`;
+            perms.forEach((p) => {
+              items.push({
+                number: p,
+                amount: rumbleAmt,
+                isRumble: true,
+                betType: 'rumble',
+                groupId,
+                originalNumber: num,
+                originalAmount: rumbleAmt,
+                permutations: perms,
+                originalInput: `${rule.name} R (${num})`
+              });
+            });
+          }
+        }
+        return { matched: true, items };
+      }
+    }
+
+    // 2. Determine amount (inline digit token -> caller defaultAmount -> rule.defaultAmount)
+    const digitTokens = remainder.match(/\d+/g);
+    const inlineAmt = digitTokens && digitTokens.length > 0 ? parseInt(digitTokens[digitTokens.length - 1], 10) : 0;
+    const amt =
+      inlineAmt > 0
+        ? inlineAmt
+        : defaultAmount > 0
+        ? defaultAmount
+        : rule.defaultAmount && rule.defaultAmount > 0
+        ? rule.defaultAmount
+        : 0;
+
+    if (!amt || isNaN(amt) || amt <= 0) {
+      return {
+        matched: true,
+        items: [],
+        warning: `[${rawLine}] ထိုးကြေးပမာဏ မပါရှိပါ`
+      };
+    }
+
+    // 3. Straight vs Rumble
+    const forceStraight = /ဒဲ့|တဲ့|တည့်/i.test(remainder);
+    const hasRumbleMod = /r|R|အာ|ပတ်လည်|ပတ်/i.test(remainder);
+    const useRumble = !forceStraight && (Boolean(rule.isRumble) || hasRumbleMod);
+
+    const items: ExpandedCustomRuleItem[] = [];
+    if (useRumble) {
+      const seen = new Set<string>();
+      for (const num of numbers) {
+        if (mode === '2d') {
+          const revs = getTwoDReversal(num);
+          const groupId = `r2d-custom-${generateUUID()}`;
+          for (const r of revs) {
+            if (!seen.has(r)) {
+              seen.add(r);
+              items.push({
+                number: r,
+                amount: amt,
+                isRumble: true,
+                betType: 'rumble',
+                groupId,
+                originalNumber: num,
+                originalAmount: amt,
+                permutations: revs,
+                originalInput: `${rule.name} R (${num})`
+              });
+            }
+          }
+        } else {
+          const perms = getPermutations(num);
+          const groupId = `r3d-custom-${generateUUID()}`;
+          for (const p of perms) {
+            if (!seen.has(p)) {
+              seen.add(p);
+              items.push({
+                number: p,
+                amount: amt,
+                isRumble: true,
+                betType: 'rumble',
+                groupId,
+                originalNumber: num,
+                originalAmount: amt,
+                permutations: perms,
+                originalInput: `${rule.name} R (${num})`
+              });
+            }
+          }
+        }
+      }
+    } else {
+      for (const num of numbers) {
+        items.push({
+          number: num,
+          amount: amt,
+          isRumble: false,
+          betType: 'straight',
+          originalInput: `${rule.name} (${num})`
+        });
+      }
+    }
+
+    return { matched: true, items };
+  }
+
+  return { matched: false, items: [] };
+}
+
+/**
+ * Generates a clean, immediately runnable test string for the Playground from any rule card.
+ */
+export function getRuleQuickTestInput(rule: CommandRule): string {
+  if (rule.isCustom) {
+    const trigger = extractCustomRuleTrigger(rule);
+    if (rule.ruleAction === 'number_set' && trigger) {
+      const amt = rule.defaultAmount && rule.defaultAmount > 0 ? rule.defaultAmount : (rule.module === '3d' ? 1000 : 500);
+      return `${trigger} ${amt}`;
+    }
+    if (rule.exampleInput && rule.exampleInput.trim()) {
+      return rule.exampleInput.split(/\s+သို့\s+/)[0].trim();
+    }
+    if (trigger && rule.replacementText) {
+      return rule.module === 'football' ? `${trigger} 5000` : `${trigger} 500`;
+    }
+  }
+  const ex = (rule.exampleInput || '').trim();
+  if (!ex) return '';
+  return ex.split(/\s+သို့\s+/)[0].trim();
 }

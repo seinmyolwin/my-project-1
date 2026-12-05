@@ -56,6 +56,11 @@ import {
   playDeleteSound
 } from '../utils/audioUtils';
 import { generateUUID } from '../utils/restorePoints';
+import {
+  COMMAND_RULES_UPDATED_EVENT,
+  textContainsCustomRule,
+  applyCustomAliasRules
+} from '../utils/commandRulesUtils';
 
 interface QuickSaleEntryProps {
   onVoucherCreated: (voucher: Voucher) => void;
@@ -64,6 +69,8 @@ interface QuickSaleEntryProps {
   onOpenCommandRules?: () => void;
   onOpenRawClipsModal?: () => void;
   onOpenTelegramHub?: () => void;
+  externalCartBatch?: { nonce: number; items: any[] } | null;
+  onExternalCartConsumed?: () => void;
 }
 
 export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
@@ -72,7 +79,9 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
   onOpenRoundManager,
   onOpenCommandRules,
   onOpenRawClipsModal,
-  onOpenTelegramHub
+  onOpenTelegramHub,
+  externalCartBatch,
+  onExternalCartConsumed
 }) => {
   const {
     activeRound,
@@ -251,6 +260,15 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
   const lastSubmitTimeRef = useRef<number>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const [rulesRevision, setRulesRevision] = useState(0);
+  const lastConsumedExternalNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    const onRulesUpdated = () => setRulesRevision((r) => r + 1);
+    window.addEventListener(COMMAND_RULES_UPDATED_EVENT, onRulesUpdated);
+    return () => window.removeEventListener(COMMAND_RULES_UPDATED_EVENT, onRulesUpdated);
+  }, []);
+
   // Floating Toast / Feedback notification
   const [toastNotification, setToastNotification] = useState<{
     type: 'error' | 'warning' | 'success';
@@ -265,6 +283,82 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       return () => clearTimeout(timer);
     }
   }, [toastNotification]);
+
+  // Consume external cart items sent from CommandRulesModal
+  useEffect(() => {
+    if (
+      !externalCartBatch ||
+      externalCartBatch.nonce === lastConsumedExternalNonceRef.current ||
+      !Array.isArray(externalCartBatch.items) ||
+      externalCartBatch.items.length === 0
+    ) {
+      return;
+    }
+    lastConsumedExternalNonceRef.current = externalCartBatch.nonce;
+
+    const allowedItems: BetItem[] = [];
+    const blockedNums: string[] = [];
+
+    externalCartBatch.items.forEach((rawIt: any) => {
+      const cleanNum = convertMyanmarToEnglishDigits(String(rawIt?.number || ''))
+        .replace(/\D/g, '')
+        .padStart(3, '0')
+        .slice(-3);
+      const amt = Number(rawIt?.amount) || 0;
+      if (!/^\d{3}$/.test(cleanNum) || amt <= 0) return;
+
+      if (isNumberBlocked(cleanNum)) {
+        blockedNums.push(cleanNum);
+      } else {
+        allowedItems.push({
+          id: `item-${generateUUID()}`,
+          number: cleanNum,
+          amount: amt,
+          isRumble: Boolean(rawIt?.isRumble),
+          betType: rawIt?.betType || (rawIt?.isRumble ? 'rumble' : 'straight'),
+          groupId: rawIt?.groupId,
+          originalNumber: rawIt?.originalNumber,
+          originalAmount: rawIt?.originalAmount,
+          permutations: rawIt?.permutations,
+          originalInput: rawIt?.originalInput || cleanNum
+        });
+      }
+    });
+
+    if (blockedNums.length > 0) {
+      playWarningSound();
+      setToastNotification({
+        type: 'warning',
+        message: `ဒိုင်ကာဂဏန်း [${Array.from(new Set(blockedNums)).join(', ')}] များအား ထိုးကြေးလက်မခံဘဲ ပယ်ဖျက်ထားပါသည်`
+      });
+    }
+
+    if (allowedItems.length > 0) {
+      const addedIds = allowedItems.map((i) => i.id);
+      playAddSound();
+      setStagedItems((prev) => [...prev, ...allowedItems]);
+      setLatestDraftIds(addedIds);
+      setStagedRawSources((prev) => [
+        ...prev,
+        {
+          id: `src-${generateUUID()}`,
+          source: 'batch_paste',
+          rawText: allowedItems
+            .map((it) => `${it.number}=${it.amount}${it.isRumble ? 'R' : ''}`)
+            .join(', '),
+          itemIds: addedIds
+        }
+      ]);
+      setToastNotification({
+        type: 'success',
+        message: isMyanmar
+          ? `လမ်းညွှန်မှ ဂဏန်း ${allowedItems.length} ကွက် ဘောင်ချာထဲ ထည့်သွင်းပြီးပါပြီ`
+          : `Added ${allowedItems.length} bets from Command Rules`
+      });
+    }
+
+    onExternalCartConsumed?.();
+  }, [externalCartBatch, isNumberBlocked, isMyanmar, onExternalCartConsumed]);
 
   const handleApplyInlineScannedText = async (
     editedText: string,
@@ -358,6 +452,22 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
     const rawInput = convertMyanmarToEnglishDigits(numberInput).trim();
     if (!rawInput) return [];
 
+    const aliased3D = applyCustomAliasRules(rawInput, '3d');
+    const isCustomOrCommand3D =
+      textContainsCustomRule(rawInput, '3d') ||
+      aliased3D !== rawInput ||
+      /\d\s*(?:ဘရိတ်|ထိပ်|ပိတ်)/i.test(aliased3D) ||
+      /\b\d\s*[bB]\s*\d+/.test(aliased3D) ||
+      /\d{3}\s*(?:=|:|-|\s)\s*\d{3,}\s*(?:\/|[rR@])\s*\d+/.test(aliased3D);
+
+    if (isCustomOrCommand3D) {
+      const previewAmt = Math.max(1, parseInt(convertMyanmarToEnglishDigits(amountInput).trim(), 10) || 1);
+      const parsedRes = parseQuickBetText(rawInput, previewAmt);
+      if (parsedRes.items.length > 0) {
+        return Array.from(new Set(parsedRes.items.map((it) => it.number)));
+      }
+    }
+
     const hasStraightKeyword = /ဒဲ့|တဲ့|တည့်/i.test(rawInput);
     const hasRInInput = /r|R|အာ|ပတ်လည်|ပတ်/i.test(rawInput);
     const hasR = !hasStraightKeyword && (isRumble || hasRInInput);
@@ -385,7 +495,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       return list;
     }
     return valid3D;
-  }, [numberInput, isRumble]);
+  }, [numberInput, isRumble, amountInput, rulesRevision]);
 
   // Current number limit check
   const isInputBlocked = useMemo(() => {
@@ -458,6 +568,81 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       playWarningSound();
       numberInputRef.current?.focus();
       return;
+    }
+
+    // Support custom command rules and multi-syntax 3D commands directly in quick input
+    const aliased3D = applyCustomAliasRules(rawInput, '3d');
+    const isCustomOrCommand3D =
+      textContainsCustomRule(rawInput, '3d') ||
+      aliased3D !== rawInput ||
+      /\d\s*(?:ဘရိတ်|ထိပ်|ပိတ်)/i.test(aliased3D) ||
+      /\b\d\s*[bB]\s*\d+/.test(aliased3D) ||
+      /\d{3}\s*(?:=|:|-|\s)\s*\d{3,}\s*(?:\/|[rR@])\s*\d+/.test(aliased3D);
+
+    if (isCustomOrCommand3D) {
+      const fallbackAmt = parseInt(convertMyanmarToEnglishDigits(amountInput).trim(), 10) || 0;
+      const { items: parsedItems, errors: parsedErrors } = parseQuickBetText(rawInput, fallbackAmt);
+
+      if (parsedItems.length > 0) {
+        const allowedItems: BetItem[] = [];
+        const blockedFound: string[] = [];
+        parsedItems.forEach((it) => {
+          if (isNumberBlocked(it.number)) {
+            blockedFound.push(it.number);
+          } else {
+            allowedItems.push({
+              ...it,
+              id: `item-${generateUUID()}`
+            });
+          }
+        });
+
+        if (blockedFound.length > 0) {
+          playWarningSound();
+          setToastNotification({
+            type: 'warning',
+            message: `ဒိုင်ကာဂဏန်း [${Array.from(new Set(blockedFound)).join(', ')}] ကို ပယ်ဖျက်ခဲ့သည်`
+          });
+        }
+
+        if (allowedItems.length > 0) {
+          playAddSound();
+          const newIds = allowedItems.map((i) => i.id);
+          const totalEnteredAmt = allowedItems.reduce((s, it) => s + it.amount, 0);
+          setStagedItems((prev) => [...prev, ...allowedItems]);
+          setLatestDraftIds(newIds);
+          setStagedRawSources((prev) => [
+            ...prev,
+            {
+              id: `src-${generateUUID()}`,
+              source: 'manual',
+              rawText: fallbackAmt > 0 ? `${rawInput}=${fallbackAmt}` : rawInput,
+              itemIds: newIds
+            }
+          ]);
+          setNumberInput('');
+          setAmountInput('');
+          setIsRumble(false);
+          numberInputRef.current?.focus();
+          setToastNotification({
+            type: 'success',
+            message: isMyanmar
+              ? `ဂဏန်း [${allowedItems.length} ကွက်] ${formatAmount(totalEnteredAmt, settings.currency)} ထည့်ပြီးပါပြီ`
+              : `Added ${allowedItems.length} items to voucher`
+          });
+        }
+        return;
+      }
+
+      if (parsedErrors.length > 0) {
+        playWarningSound();
+        setToastNotification({
+          type: 'warning',
+          message: parsedErrors[0]
+        });
+        amountInputRef.current?.focus();
+        return;
+      }
     }
 
     const hasStraightKeyword = /ဒဲ့|တဲ့|တည့်/i.test(rawInput);

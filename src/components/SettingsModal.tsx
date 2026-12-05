@@ -1,10 +1,7 @@
 import React, { useState, useRef } from 'react';
-import * as XLSX from 'xlsx';
-import { getLocalDateString, toLocalDateKey } from '../utils/moneyUtils';
 import {
   X,
   Settings,
-  Store,
   Database,
   RotateCcw,
   Trash2,
@@ -17,10 +14,7 @@ import {
   KeyRound,
   CheckCircle2,
   Lock,
-  Download,
   Upload,
-  HardDrive,
-  FileCheck2,
   Sliders,
   ShieldAlert,
   Search,
@@ -28,78 +22,61 @@ import {
   Ban,
   Percent,
   TrendingUp,
-  FolderDown,
-  Share2,
   FileSpreadsheet,
-  Printer,
-  AlertCircle,
   Calendar,
-  Edit3,
-  Star,
-  History
+  Edit3
 } from 'lucide-react';
-import { verifyOwnerPassword } from '../utils/securityUtils';
 import { CustomerCommissionManager } from './CustomerCommissionManager';
 import { useLottery } from '../context/LotteryContext';
-import { printStatementReport } from '../utils/printUtils';
 import { useTwoDLottery } from '../context/TwoDLotteryContext';
 import { useFootball } from '../context/FootballContext';
 import {
-  StatementRecord,
   generateStatementRecords,
   computeStatementGrandTotals,
   getStatementDateRange,
   getStatementPeriodLabel,
   StatementPeriodPreset,
-  resolveThreeDVoucherTotals
+  getLocalDateStr,
+  getDaysAgoStr
 } from '../utils/statementUtils';
 import {
-  COMMISSION_UPDATED_EVENT,
   getCustomerCommissionRatesByMode,
   getAllRoundCustomerCommissions,
   getUplineCommissionRatesByMode,
   getAllRoundUplineCommissions
 } from '../utils/commissionUtils';
-import { BookieMode, TwoDNumberAggregate, NumberAggregate, TwoDQuickActionButtonsConfig, ThreeDQuickActionButtonsConfig, ThreeDQuickButtonItem, TwoDQuickButtonItem } from '../types';
+import { TwoDQuickActionButtonsConfig, ThreeDQuickActionButtonsConfig, ThreeDQuickButtonItem, TwoDQuickButtonItem } from '../types';
 import { DEFAULT_2D_ACTION_BUTTONS, DEFAULT_3D_CUSTOM_BUTTONS, DEFAULT_2D_CUSTOM_BUTTONS } from '../utils/storage';
-import { formatAmount, getPermutations, evaluateWinnings, getToddWinningNumbers } from '../utils/lotteryUtils';
-import { evaluateTwoDWinnings } from '../utils/twoDLotteryUtils';
+import { formatAmount, getPermutations } from '../utils/lotteryUtils';
 import { exportFootballDataToExcel } from '../utils/footballUtils';
-import { parseDateFromRoundId } from '../utils/orphanCleanupUtils';
 import {
   EnabledModes,
   saveEnabledModes,
   saveOwnerPin,
   verifyOwnerPin,
-  getStoredOwnerPin,
   hasOwnerPassword,
   isValidSixDigitPin
 } from '../utils/securityUtils';
-import {
-  exportSecureMasterBackup,
-  restoreSecureMasterBackup,
-  inspectSecureMasterBackup,
-  executeSecureMasterRestoreV2,
-  exportPeriodVouchersBackup,
-  saveFileWithCustomLocation,
-  shareFileDirectly,
-  getBackupFileName
-} from '../utils/backupUtils';
-import type { BackupV2Inspection, RestoreMode } from '../utils/backupSyncV2';
-import { EmergencyRestoreExplorer } from './EmergencyRestoreExplorer';
-import { V2RestoreConfirmModal } from './V2RestoreConfirmModal';
 import { useSwipeGesture } from '../hooks/useSwipeGesture';
 import { importVouchersFromExcel } from '../utils/excelImportUtils';
 import { createRestorePoint } from '../utils/restorePoints';
-import { detectOrphanedRecords } from '../utils/orphanCleanupUtils';
+import {
+  exportModeVouchersExcel,
+  exportLedgerMatrixExcel,
+  exportStatementsSummaryExcel,
+  exportPeriodVouchersExcel
+} from '../utils/excelExportUtils';
+
+type SettingsTab = '3d' | '2d' | 'football' | 'general' | 'excel';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  initialTab?: '3d' | '2d' | 'football' | 'general' | 'backup' | 'statements' | 'excel';
+  initialTab?: SettingsTab;
   enabledModes: EnabledModes;
   onUpdateEnabledModes: (modes: EnabledModes) => void;
   onOpenMasterStatement?: () => void;
+  onOpenBackupModal?: () => void;
 }
 
 const BUTTON_DEFINITIONS_2D: Array<{
@@ -233,79 +210,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialTab = '3d',
   enabledModes,
   onUpdateEnabledModes,
-  onOpenMasterStatement
+  onOpenMasterStatement,
+  onOpenBackupModal
 }) => {
   const lottery3D = useLottery();
   const lottery2D = useTwoDLottery();
   const football = useFootball();
 
-  const [activeTab, setActiveTab] = useState<'3d' | '2d' | 'football' | 'general' | 'backup' | 'statements' | 'excel'>(initialTab);
+  const safeInitialTab: SettingsTab =
+    initialTab === '3d' || initialTab === '2d' || initialTab === 'football' || initialTab === 'general' || initialTab === 'excel'
+      ? initialTab
+      : 'general';
+  const [activeTab, setActiveTab] = useState<SettingsTab>(safeInitialTab);
   const [subTab3D, setSubTab3D] = useState<'rates' | 'limits' | 'blocked' | 'buttons'>('rates');
   const [subTab2D, setSubTab2D] = useState<'rates' | 'limits' | 'blocked' | 'buttons'>('rates');
 
   const [savedSuccess, setSavedSuccess] = useState(false);
-  const [backupMsg, setBackupMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const backupFileInputRef = useRef<HTMLInputElement>(null);
+  const [excelNotice, setExcelNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const excelFileInputRef = useRef<HTMLInputElement>(null);
   const [isImportingExcel, setIsImportingExcel] = useState(false);
 
-  // Restore Password Prompt & Interactive V2/Snapshot Explorer State in SettingsModal
-  const [pendingBackupContent, setPendingBackupContent] = useState<string | null>(null);
-  const [isRestorePinModalOpen, setIsRestorePinModalOpen] = useState(false);
-  const [restorePinInput, setRestorePinInput] = useState('');
-  const [restorePinError, setRestorePinError] = useState<string | null>(null);
-  const [isDecryptingBackup, setIsDecryptingBackup] = useState(false);
-  const [isRestoreExplorerOpen, setIsRestoreExplorerOpen] = useState(false);
-  const [v2Pending, setV2Pending] = useState<{ json: string; inspection: BackupV2Inspection; usedPin?: string } | null>(null);
-  const [isExecutingV2Restore, setIsExecutingV2Restore] = useState(false);
-  const [v2RestoreError, setV2RestoreError] = useState<string | null>(null);
+  const showExcelNotice = (text: string, type: 'success' | 'error' = 'success') => {
+    setExcelNotice({ type, text });
+    setTimeout(() => setExcelNotice(null), 4000);
+  };
 
-  // Excel Export Handlers
+  // Excel Period & Mode Filters (self-contained in Excel tab)
+  const todayStr = getLocalDateStr();
+  const [excelPeriod, setExcelPeriod] = useState<StatementPeriodPreset>('five_days');
+  const [excelMode, setExcelMode] = useState<'all' | '3d' | '2d' | 'football'>('all');
+  const [excelCustomStart, setExcelCustomStart] = useState(getDaysAgoStr(4));
+  const [excelCustomEnd, setExcelCustomEnd] = useState(todayStr);
+
+  const { startDate: excelStartDate, endDate: excelEndDate } = React.useMemo(() => {
+    return getStatementDateRange(excelPeriod, excelCustomStart, excelCustomEnd);
+  }, [excelPeriod, excelCustomStart, excelCustomEnd]);
+
+  // Excel Export Handlers (Single Source of Truth via excelExportUtils)
   const handleExport3DExcel = () => {
-    const globalRates3D = getCustomerCommissionRatesByMode()['3d'] || {};
-    const roundRates3D = getAllRoundCustomerCommissions();
-    const data = lottery3D.vouchers
-      .filter(v => !v.deletedAt && v.status !== 'cancelled')
-      .map((v, i) => {
-        const totals = resolveThreeDVoucherTotals({
-          voucher: v,
-          roundId: v.roundId,
-          defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
-          globalRates: globalRates3D,
-          roundRates: roundRates3D
-        });
-        return {
-          'စဉ်': i + 1,
-          'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
-          'ဝယ်သူအမည်': v.customerName,
-          'ဖုန်း': ((v) as { customerPhone?: string }).customerPhone || '-',
-          'စုစုပေါင်းထိုးငွေ': totals.gross,
-          'ကော်မရှင်': totals.discountAmount,
-          'ပေးငွေ': totals.netPayable,
-          'ရက်စွဲ': new Date(v.createdAt).toLocaleString()
-        };
-      });
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, '3D Sales');
-    XLSX.writeFile(wb, `3D_Sales_Ledger_${getLocalDateString()}.xlsx`);
+    const res = exportModeVouchersExcel('3d', lottery3D.vouchers, lottery3D.settings.defaultCustomerDiscount ?? 0);
+    showExcelNotice(res.message, res.success ? 'success' : 'error');
   };
 
   const handleExport2DExcel = () => {
-    const data = lottery2D.vouchers.map((v, i) => ({
-      'စဉ်': i + 1,
-      'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
-      'ဝယ်သူအမည်': v.customerName,
-      'ဖုန်း': ((v) as { customerPhone?: string }).customerPhone || '-',
-      'စုစုပေါင်းထိုးငွေ': v.subtotal,
-      'ကော်မရှင်': v.discountAmount,
-      'ပေးငွေ': v.netPayable,
-      'ရက်စွဲ': new Date(v.createdAt).toLocaleString()
-    }));
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, '2D Sales');
-    XLSX.writeFile(wb, `2D_Sales_Ledger_${getLocalDateString()}.xlsx`);
+    const res = exportModeVouchersExcel('2d', lottery2D.vouchers);
+    showExcelNotice(res.message, res.success ? 'success' : 'error');
   };
 
   const handleExportFootballExcel = () => {
@@ -317,163 +266,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       football.summary,
       football.settings.shopName
     );
+    showExcelNotice('ပစ်တိုင်းထောင် (Football) Excel ဖိုင်အား ထုတ်ယူပြီးပါပြီ');
   };
 
-  // 2D Master Ledger Matrix Export
   const handleExport2DLedgerMatrix = () => {
-    const aggs = Object.values(lottery2D.aggregates) as TwoDNumberAggregate[];
-    const data = aggs.map((a, i) => ({
-      'စဉ်': i + 1,
-      'ဂဏန်း': a.number,
-      'စုစုပေါင်းအရောင်း (ကျပ်)': a.totalSold,
-      'ဒိုင်လက်ကျန်ယူငွေ (ကျပ်)': a.retainedAmount,
-      'ဒိုင်ကြီးဆီလွှဲငွေ (ကျပ်)': a.forwardedAmount,
-      'ကန့်သတ်ငွေ (Limit)': a.limit,
-      'ဒိုင်ကာ/အခြေအနေ': a.isBlocked ? 'ဒိုင်ကာ (Blocked)' : a.totalSold >= a.limit && a.limit > 0 ? 'ဘရိတ်ပြည့် (Full)' : 'ပုံမှန် (Safe)'
-    }));
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, '2D Master Ledger');
-    XLSX.writeFile(wb, `2D_Master_Ledger_Matrix_${getLocalDateString()}.xlsx`);
+    const filename = exportLedgerMatrixExcel('2d', lottery2D.aggregates);
+    showExcelNotice(`"${filename}" အား ဒေါင်းလုဒ်သိမ်းဆည်းပြီးပါပြီ`);
   };
 
-  // 3D Master Ledger Matrix Export
   const handleExport3DLedgerMatrix = () => {
-    const aggs = Object.values(lottery3D.aggregates) as NumberAggregate[];
-    const data = aggs.map((a, i) => ({
-      'စဉ်': i + 1,
-      'ဂဏန်း': a.number,
-      'စုစုပေါင်းအရောင်း (ကျပ်)': a.totalSold,
-      'ဒိုင်လက်ကျန်ယူငွေ (ကျပ်)': a.retainedAmount,
-      'ဒိုင်ကြီးဆီလွှဲငွေ (ကျပ်)': a.forwardedAmount,
-      'ကန့်သတ်ငွေ (Limit)': a.limit,
-      'ဒိုင်ကာ/အခြေအနေ': a.isBlocked ? 'ဒိုင်ကာ (Blocked)' : a.totalSold >= a.limit && a.limit > 0 ? 'ဘရိတ်ပြည့် (Full)' : 'ပုံမှန် (Safe)'
-    }));
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, '3D Master Ledger');
-    XLSX.writeFile(wb, `3D_Master_Ledger_Matrix_${getLocalDateString()}.xlsx`);
+    const filename = exportLedgerMatrixExcel('3d', lottery3D.aggregates);
+    showExcelNotice(`"${filename}" အား ဒေါင်းလုဒ်သိမ်းဆည်းပြီးပါပြီ`);
   };
 
-  // Financial Statements State & Calculations
-  const [statementPeriod, setStatementPeriod] = useState<StatementPeriodPreset>('all');
-  const [statementMode, setStatementMode] = useState<'all' | '3d' | '2d' | 'football'>('all');
-  
-  const [selectedRecord, setSelectedRecord] = useState<any | null>(null);
-  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
-  const [deletePassword, setDeletePassword] = useState('');
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [statementNotice, setStatementNotice] = useState<string | null>(null);
-  const [isCleaningOrphans, setIsCleaningOrphans] = useState(false);
-  const [orphanCleanupPassword, setOrphanCleanupPassword] = useState('');
-  const [orphanCleanupError, setOrphanCleanupError] = useState<string | null>(null);
-
-  const handleDeleteRecord = () => {
-    if (!selectedRecord) return;
-    if (!verifyOwnerPassword(deletePassword)) {
-      setDeleteError('လျှို့ဝှက်နံပါတ် (Password) မှားယွင်းနေပါသည်!');
-      return;
-    }
-    const recordId = selectedRecord.id;
-    const mode = selectedRecord.mode;
-    const fallbackDateStr = getLocalISODate();
-    try {
-      if (mode === '3d') {
-        const roundId = recordId.replace('3d-', '');
-        if (selectedRecord.isOrphaned || roundId.startsWith('orphaned-')) {
-          const orphanDate = roundId.replace('orphaned-', '');
-          const allRoundIds3D = new Set(lottery3D.rounds.map((r) => r.id));
-          const idsFromList = (selectedRecord.vouchersList || []).map((v: any) => v.id).filter(Boolean);
-          const idsFromDate = lottery3D.vouchers
-            .filter((v) => ((parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt, fallbackDateStr)) === orphanDate) && (!v.roundId || !allRoundIds3D.has(v.roundId)))
-            .map((v) => v.id);
-          const vIdsToDelete = Array.from(new Set([...idsFromList, ...idsFromDate]));
-          const fIdsFromList = (selectedRecord.forwardList || []).map((f: any) => f.id).filter(Boolean);
-          const fIdsFromDate = lottery3D.forwardSlips
-            .filter((f) => ((parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt, fallbackDateStr)) === orphanDate) && (!f.roundId || !allRoundIds3D.has(f.roundId)))
-            .map((f) => f.id);
-          const fIdsToDelete = Array.from(new Set([...fIdsFromList, ...fIdsFromDate]));
-          lottery3D.deleteVouchersBatch(vIdsToDelete, 'orphan-statement-deleted', fIdsToDelete);
-        } else {
-          lottery3D.deleteRound(roundId);
-        }
-      } else if (mode === '2d') {
-        const roundId = recordId.replace('2d-', '');
-        if (selectedRecord.isOrphaned || roundId.startsWith('orphaned-')) {
-          const orphanDate = roundId.replace('orphaned-', '');
-          const allRoundIds2D = new Set(lottery2D.rounds.map((r) => r.id));
-          const idsFromList = (selectedRecord.vouchersList || []).map((v: any) => v.id).filter(Boolean);
-          const idsFromDate = lottery2D.vouchers
-            .filter((v) => ((parseDateFromRoundId(v.roundId) || toLocalDateKey(v.createdAt, fallbackDateStr)) === orphanDate) && (!v.roundId || !allRoundIds2D.has(v.roundId)))
-            .map((v) => v.id);
-          const vIdsToDelete = Array.from(new Set([...idsFromList, ...idsFromDate]));
-          const fIdsFromList = (selectedRecord.forwardList || []).map((f: any) => f.id).filter(Boolean);
-          const fIdsFromDate = lottery2D.forwardSlips
-            .filter((f) => ((parseDateFromRoundId(f.roundId) || toLocalDateKey(f.createdAt, fallbackDateStr)) === orphanDate) && (!f.roundId || !allRoundIds2D.has(f.roundId)))
-            .map((f) => f.id);
-          const fIdsToDelete = Array.from(new Set([...fIdsFromList, ...fIdsFromDate]));
-          lottery2D.deleteVouchersBatch(vIdsToDelete, 'orphan-statement-deleted', fIdsToDelete);
-        } else {
-          lottery2D.deleteRound(roundId);
-        }
-      } else if (mode === 'football') {
-        const slipDate = recordId.replace('football-', '').replace('fb-', '');
-        const slipsToDelete = football.slips.filter((s) => (toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt)) === slipDate);
-        const forwardsToDelete = football.forwardSlips.filter((f) => (toLocalDateKey(f.roundDate) || toLocalDateKey(f.createdAt)) === slipDate);
-        football.deleteSlipsBatch(
-          slipsToDelete.map((s) => s.id),
-          forwardsToDelete.map((f) => f.id),
-          'statement-record-deleted'
-        );
-      }
-      setSelectedRecord(null);
-      setIsConfirmingDelete(false);
-      setDeletePassword('');
-      setDeleteError(null);
-      setStatementNotice('စာရင်းရှင်းတမ်းမှတ်တမ်းအား အပြီးတိုင် ဖျက်သိမ်းပြီးပါပြီ!');
-    } catch (err: any) {
-      console.error(err);
-      setDeleteError(err?.message || 'ဖျက်သိမ်းစဉ် ချို့ယွင်းချက်ရှိပါသည်');
-    }
-  };
-
-  const getLocalISODate = (date: Date = new Date()): string => {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, '0');
-    const d = String(date.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  };
-
-  const getDaysAgo = (days: number) => {
-    const d = new Date();
-    d.setDate(d.getDate() - days);
-    return getLocalISODate(d);
-  };
-  const todayStr = getLocalISODate();
-  const threeDaysAgoStr = getDaysAgo(2);
-  const fiveDaysAgoStr = getDaysAgo(4);
-  const oneWeekAgoStr = getDaysAgo(6);
-  const oneMonthAgoStr = getDaysAgo(29);
-  const allTimeStartStr = '2020-01-01';
-  const allTimeEndStr = '2099-12-31';
-
-  const [stmtCustomStart, setStmtCustomStart] = useState(fiveDaysAgoStr);
-  const [stmtCustomEnd, setStmtCustomEnd] = useState(todayStr);
-
-  const { startDate: stmtStartDate, endDate: stmtEndDate } = React.useMemo(() => {
-    return getStatementDateRange(statementPeriod as any, stmtCustomStart, stmtCustomEnd);
-  }, [statementPeriod, stmtCustomStart, stmtCustomEnd]);
-
-  const [commissionRevision, setCommissionRevision] = useState(0);
-  React.useEffect(() => {
-    const onCommUpdated = () => setCommissionRevision((r) => r + 1);
-    window.addEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
-    return () => window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
-  }, []);
-
-  // Aggregate Statement Records using Single Source of Truth
-  const stmtRecords: StatementRecord[] = React.useMemo(() => {
-    return generateStatementRecords(
+  const handleExportStatementsExcel = () => {
+    const records = generateStatementRecords(
       {
         lottery2D: {
           rounds: lottery2D.rounds,
@@ -493,9 +300,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           settings: football.settings
         }
       },
-      statementMode,
-      stmtStartDate,
-      stmtEndDate,
+      excelMode,
+      excelStartDate,
+      excelEndDate,
       {
         globalRatesByMode: getCustomerCommissionRatesByMode(),
         roundRates: getAllRoundCustomerCommissions(),
@@ -503,489 +310,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         uplineRoundRates: getAllRoundUplineCommissions()
       }
     );
-  }, [
-    statementMode,
-    stmtStartDate,
-    stmtEndDate,
-    commissionRevision,
-    isOpen,
-    lottery2D.rounds,
-    lottery2D.vouchers,
-    lottery2D.forwardSlips,
-    lottery2D.settings,
-    lottery3D.rounds,
-    lottery3D.vouchers,
-    lottery3D.forwardSlips,
-    lottery3D.settings,
-    football.slips,
-    football.forwardSlips,
-    football.settings
-  ]);
+    const grandTotals = computeStatementGrandTotals(records);
+    const filename = exportStatementsSummaryExcel({
+      records,
+      grandTotals,
+      mode: excelMode,
+      startDate: excelStartDate,
+      endDate: excelEndDate,
+      periodLabel: getStatementPeriodLabel(excelPeriod)
+    });
+    showExcelNotice(`"${filename}" အား ဒေါင်းလုဒ်သိမ်းဆည်းပြီးပါပြီ`);
+  };
 
-  const stmtOrphanReport = React.useMemo(() => {
-    const full = detectOrphanedRecords({
-      rounds2D: lottery2D.rounds,
-      vouchers2D: lottery2D.vouchers,
-      forwards2D: lottery2D.forwardSlips,
+  const handleExportPeriodAllVouchersExcel = () => {
+    const res = exportPeriodVouchersExcel({
+      mode: excelMode,
+      startDate: excelStartDate,
+      endDate: excelEndDate,
       rounds3D: lottery3D.rounds,
       vouchers3D: lottery3D.vouchers,
-      forwards3D: lottery3D.forwardSlips
+      rounds2D: lottery2D.rounds,
+      vouchers2D: lottery2D.vouchers,
+      slipsFB: football.slips,
+      defaultCustomerDiscount3D: lottery3D.settings.defaultCustomerDiscount ?? 0
     });
-    if (statementMode === '2d') {
-      const dates = Array.from(new Set(full.items.filter(i => i.mode === '2d').map(i => i.resolvedDate))).sort((a, b) => b.localeCompare(a));
-      return {
-        ...full,
-        vouchers3D: [],
-        forwards3D: [],
-        items: full.items.filter(i => i.mode === '2d'),
-        totalVouchersCount: full.vouchers2D.length,
-        totalForwardsCount: full.forwards2D.length,
-        totalAmount3D: 0,
-        affectedDates: dates
-      };
-    }
-    if (statementMode === '3d') {
-      const dates = Array.from(new Set(full.items.filter(i => i.mode === '3d').map(i => i.resolvedDate))).sort((a, b) => b.localeCompare(a));
-      return {
-        ...full,
-        vouchers2D: [],
-        forwards2D: [],
-        items: full.items.filter(i => i.mode === '3d'),
-        totalVouchersCount: full.vouchers3D.length,
-        totalForwardsCount: full.forwards3D.length,
-        totalAmount2D: 0,
-        affectedDates: dates
-      };
-    }
-    if (statementMode === 'football') {
-      return {
-        ...full,
-        vouchers2D: [],
-        forwards2D: [],
-        vouchers3D: [],
-        forwards3D: [],
-        items: [],
-        totalVouchersCount: 0,
-        totalForwardsCount: 0,
-        totalAmount2D: 0,
-        totalAmount3D: 0,
-        affectedDates: []
-      };
-    }
-    return full;
-  }, [
-    statementMode,
-    lottery2D.rounds,
-    lottery2D.vouchers,
-    lottery2D.forwardSlips,
-    lottery3D.rounds,
-    lottery3D.vouchers,
-    lottery3D.forwardSlips
-  ]);
-
-  const handleConfirmCleanAllOrphans = () => {
-    if (!verifyOwnerPassword(orphanCleanupPassword)) {
-      setOrphanCleanupError('လျှို့ဝှက်နံပါတ် (Password) မှားယွင်းနေပါသည်!');
-      return;
-    }
-    try {
-      let deletedV = 0;
-      let deletedF = 0;
-      if (statementMode === 'all' || statementMode === '2d') {
-        const res2D = lottery2D.deleteAllOrphaned('orphan-cleanup');
-        deletedV += res2D.deletedVouchers;
-        deletedF += res2D.deletedForwards;
-      }
-      if (statementMode === 'all' || statementMode === '3d') {
-        const res3D = lottery3D.deleteAllOrphaned('orphan-cleanup');
-        deletedV += res3D.deletedVouchers;
-        deletedF += res3D.deletedForwards;
-      }
-      setIsCleaningOrphans(false);
-      setOrphanCleanupPassword('');
-      setOrphanCleanupError(null);
-      setSelectedRecord(null);
-      setStatementNotice(
-        `ပွဲစဉ်ဖျက်ပြီးသား ကျန်ဘောင်ချာ ${deletedV} စောင်${deletedF > 0 ? ` နှင့် ဒိုင်လွှဲ ${deletedF} စောင်` : ''} အား အပြီးတိုင် ဖျက်သိမ်းပြီးပါပြီ!`
-      );
-    } catch (err: any) {
-      setOrphanCleanupError(err?.message || 'ကျန်ဘောင်ချာများ ဖျက်သိမ်းစဉ် ချို့ယွင်းချက်ရှိပါသည်');
-    }
-  };
-
-  // Grand Totals for Statements using Single Source of Truth
-  const stmtGrandTotals = React.useMemo(() => {
-    const totals = computeStatementGrandTotals(stmtRecords);
-    const profitMargin = totals.totalTurnover > 0 ? ((totals.totalNetProfit / totals.totalTurnover) * 100).toFixed(1) : '0.0';
-
-    return {
-      totalTurnover: totals.totalTurnover,
-      totalForwarded: totals.totalForwarded,
-      totalAgentCommission: totals.totalAgentCommission,
-      netSales: totals.netSales,
-      totalMasterPayout: totals.totalMasterPayout,
-      totalForwardCommission: totals.totalForwardCommission,
-      totalPayout: totals.totalPayout,
-      retainedPayout: totals.retainedPayout,
-      totalNetPaid: totals.totalNetPaid,
-      netProfit: totals.totalNetProfit,
-      isProfit: totals.isProfit,
-      profitMargin,
-      totalVouchers: totals.totalVouchers,
-      totalWinners: totals.totalWinners
-    };
-  }, [stmtRecords]);
-
-  // Reset Settings statement filter to 'all' whenever Settings opens so all 3 businesses show together
-  React.useEffect(() => {
-    if (isOpen) {
-      setStatementMode('all');
-    }
-  }, [isOpen]);
-
-  // Per-business breakdown across all 3 businesses in Settings Statements
-  const stmtPerBusinessBreakdown = React.useMemo(() => {
-    const modes: Array<{ key: '3d' | '2d' | 'football'; label: string; tone: string }> = [
-      { key: '3d', label: 'အိုးစည်လေး (3D)', tone: 'indigo' },
-      { key: '2d', label: 'ဇီးကွက် (2D)', tone: 'teal' },
-      { key: 'football', label: 'ပစ်တိုင်းထောင် (ဘောလုံး)', tone: 'emerald' }
-    ];
-    return modes.map((m) => {
-      const subset = stmtRecords.filter((r) => r.mode === m.key);
-      const totals = computeStatementGrandTotals(subset);
-      return {
-        ...m,
-        recordsCount: subset.length,
-        vouchers: totals.totalVouchers,
-        turnover: totals.totalTurnover,
-        payout: totals.totalPayout,
-        netProfit: totals.totalNetProfit,
-        isProfit: totals.isProfit
-      };
-    });
-  }, [stmtRecords]);
-
-  // Export Statements to Excel
-  const handleExportStatementsExcel = () => {
-    const data = stmtRecords.map((r, i) => ({
-      'စဉ်': i + 1,
-      'ရက်စွဲ': r.date,
-      'လုပ်ငန်းလိုင်း': r.modeLabel,
-      'ပွဲစဉ်အမည်': r.name,
-      'ပေါက်ဂဏန်း/ရလဒ်': r.winningResult,
-      '၁။ မူလထိုးကြေး (ကျပ်)': r.turnover,
-      '၂။ အထက်တင်ကြေး (ကျပ်)': r.totalForwarded,
-      '၃။ အောက်လက်ကော်မရှင် (ကျပ်)': r.agentCommission,
-      '၄။ အမှန်ရောင်းငွေ (ကျပ်)': r.netSales,
-      '၅။ အထက်ပေါက်ကြေး (ကျပ်)': r.masterPayout,
-      '၆။ အထက်ကော်မရှင်ခ (ကျပ်)': r.forwardCommission,
-      '၇။ ပေးလျှော်ငွေ (ကျပ်)': r.totalPayout,
-      '၈။ ဒိုင်အသားတင် အမြတ်/အရှုံး (ကျပ်)': (r.isProfit ? '+' : '-') + Math.abs(r.netProfit),
-      'ပေါက်သူဦးရေ': r.winnersCount,
-      'ဘောင်ချာစောင်ရေ': r.vouchersCount,
-      'အခြေအနေ': r.status === 'settled' ? 'ရှင်းတမ်းပြီး' : r.status === 'closed' ? 'ပိတ်သိမ်းပြီး' : 'ဖွင့်လှစ်ဆဲ'
-    }));
-
-    data.push({
-      'စဉ်': 0 as any,
-      'ရက်စွဲ': 'စုစုပေါင်း ချုပ်',
-      'လုပ်ငန်းလိုင်း': '-',
-      'ပွဲစဉ်အမည်': `${stmtStartDate} မှ ${stmtEndDate} အထိ`,
-      'ပေါက်ဂဏန်း/ရလဒ်': '-',
-      '၁။ မူလထိုးကြေး (ကျပ်)': stmtGrandTotals.totalTurnover,
-      '၂။ အထက်တင်ကြေး (ကျပ်)': stmtGrandTotals.totalForwarded,
-      '၃။ အောက်လက်ကော်မရှင် (ကျပ်)': stmtGrandTotals.totalAgentCommission,
-      '၄။ အမှန်ရောင်းငွေ (ကျပ်)': stmtGrandTotals.netSales,
-      '၅။ အထက်ပေါက်ကြေး (ကျပ်)': stmtGrandTotals.totalMasterPayout,
-      '၆။ အထက်ကော်မရှင်ခ (ကျပ်)': stmtGrandTotals.totalForwardCommission,
-      '၇။ ပေးလျှော်ငွေ (ကျပ်)': stmtGrandTotals.totalPayout,
-      '၈။ ဒိုင်အသားတင် အမြတ်/အရှုံး (ကျပ်)': (stmtGrandTotals.isProfit ? '+' : '-') + Math.abs(stmtGrandTotals.netProfit),
-      'ပေါက်သူဦးရေ': stmtGrandTotals.totalWinners,
-      'ဘောင်ချာစောင်ရေ': stmtGrandTotals.totalVouchers,
-      'အခြေအနေ': stmtGrandTotals.isProfit ? 'အမြတ်' : 'အရှုံး'
-    });
-
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'စာရင်းရှင်းတမ်း');
-    XLSX.writeFile(wb, `စာရင်းရှင်းတမ်း_${statementMode}_${stmtStartDate}_${stmtEndDate}.xlsx`);
-  };
-
-  // Export All Vouchers for Selected Period to Excel
-  const handleExportPeriodAllVouchersExcel = () => {
-    const rows: any[] = [];
-    let idx = 1;
-
-    // 2D Vouchers
-    if (statementMode === 'all' || statementMode === '2d') {
-      const roundDate2DMap = new Map(lottery2D.rounds.map(r => [r.id, toLocalDateKey(r.drawDate)]));
-      lottery2D.vouchers
-        .filter(v => {
-          if (v.deletedAt || v.status === 'cancelled') return false;
-          const d = (v.roundId ? roundDate2DMap.get(v.roundId) : undefined) || toLocalDateKey(v.createdAt);
-          return d >= stmtStartDate && d <= stmtEndDate;
-        })
-        .forEach(v => {
-          const itemsStr = v.items?.map(it => `${it.number}=${it.amount}`).join(', ') || '-';
-          rows.push({
-            'စဉ်': idx++,
-            'လုပ်ငန်း': 'ဇီးကွက် (2D)',
-            'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
-            'ရက်စွဲ/အချိန်': v.createdAt ? new Date(v.createdAt).toLocaleString('en-GB') : '-',
-            'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
-            'ဖုန်းနံပါတ်': ((v) as { customerPhone?: string }).customerPhone || '-',
-            'ထိုးဂဏန်းများ': itemsStr,
-            'မူလထိုးကြေး (ကျပ်)': v.subtotal ?? v.items?.reduce((s, it) => s + (it.amount || 0), 0) ?? 0,
-            'အောက်လက်ကော်မရှင် (ကျပ်)': v.discountAmount || 0,
-            'အမှန်ပေးငွေ (ကျပ်)': v.netPayable || 0,
-            'ငွေရှင်းပြီးမှု': v.isPaid ? 'ရှင်းပြီး' : 'ကြွေးကျန်',
-            'ပေါက်မဲ': v.items?.some(it => it.isWon) ? 'ပေါက်မဲရှိ' : '-'
-          });
-        });
-    }
-
-    // 3D Vouchers
-    if (statementMode === 'all' || statementMode === '3d') {
-      const globalRates3D = getCustomerCommissionRatesByMode()['3d'] || {};
-      const roundRates3D = getAllRoundCustomerCommissions();
-      const roundDate3DMap = new Map(lottery3D.rounds.map(r => [r.id, toLocalDateKey(r.drawDate)]));
-      lottery3D.vouchers
-        .filter(v => {
-          if (v.deletedAt || v.status === 'cancelled') return false;
-          const d = (v.roundId ? roundDate3DMap.get(v.roundId) : undefined) || toLocalDateKey(v.createdAt);
-          return d >= stmtStartDate && d <= stmtEndDate;
-        })
-        .forEach(v => {
-          const totals = resolveThreeDVoucherTotals({
-            voucher: v,
-            roundId: v.roundId,
-            defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
-            globalRates: globalRates3D,
-            roundRates: roundRates3D
-          });
-          const itemsStr = v.items?.map(it => `${it.number}=${it.amount}${it.betType === 'rumble' ? 'R' : ''}`).join(', ') || '-';
-          rows.push({
-            'စဉ်': idx++,
-            'လုပ်ငန်း': 'အိုးစည်လေး (3D)',
-            'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
-            'ရက်စွဲ/အချိန်': v.createdAt ? new Date(v.createdAt).toLocaleString('en-GB') : '-',
-            'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
-            'ဖုန်းနံပါတ်': ((v) as { customerPhone?: string }).customerPhone || '-',
-            'ထိုးဂဏန်းများ': itemsStr,
-            'မူလထိုးကြေး (ကျပ်)': totals.gross,
-            'အောက်လက်ကော်မရှင် (ကျပ်)': totals.discountAmount,
-            'အမှန်ပေးငွေ (ကျပ်)': totals.netPayable,
-            'ငွေရှင်းပြီးမှု': v.isPaid ? 'ရှင်းပြီး' : 'ကြွေးကျန်',
-            'ပေါက်မဲ': v.items?.some(it => it.isWon) ? 'ပေါက်မဲရှိ' : '-'
-          });
-        });
-    }
-
-    // Football Slips
-    if (statementMode === 'all' || statementMode === 'football') {
-      football.slips
-        .filter(s => {
-          if (s.deletedAt || s.status === 'cancelled') return false;
-          const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
-          return d >= stmtStartDate && d <= stmtEndDate;
-        })
-        .forEach(s => {
-          const itemsStr = s.selections?.map(sel => `${sel.matchSummary || sel.matchId} (${sel.choiceLabel})`).join(' | ') || '-';
-          rows.push({
-            'စဉ်': idx++,
-            'လုပ်ငန်း': 'ပစ်တိုင်းထောင် (ဘောလုံး)',
-            'ဘောင်ချာအမှတ်': s.slipNo || s.id,
-            'ရက်စွဲ/အချိန်': s.createdAt ? new Date(s.createdAt).toLocaleString('en-GB') : '-',
-            'ဝယ်သူအမည်': s.customerName || 'အထွေထွေ',
-            'ဖုန်းနံပါတ်': ((s) as { customerPhone?: string }).customerPhone || '-',
-            'ထိုးဂဏန်းများ': itemsStr,
-            'မူလထိုးကြေး (ကျပ်)': s.stakeAmount || 0,
-            'အောက်လက်ကော်မရှင် (ကျပ်)': s.discountAmount || 0,
-            'အမှန်ပေးငွေ (ကျပ်)': s.netPayable || 0,
-            'ငွေရှင်းပြီးမှု': s.status === 'settled' ? 'ရှင်းပြီး' : 'ဖွင့်လှစ်ဆဲ',
-            'ပေါက်မဲ': s.outcome === 'won' || s.outcome === 'half_won' ? 'ပေါက်မဲရှိ' : '-'
-          });
-        });
-    }
-
-    if (rows.length === 0) {
-      alert('ရွေးချယ်ထားသော ကာလအတွင်း ဘောင်ချာမှတ်တမ်း မရှိပါ');
-      return;
-    }
-
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'ဘောင်ချာများ');
-    XLSX.writeFile(wb, `ဘောင်ချာမှတ်တမ်းများ_${statementMode}_${stmtStartDate}_${stmtEndDate}.xlsx`);
-  };
-
-  // Tab 5 Period-based Voucher Archive State
-  const [archivePeriod, setArchivePeriod] = useState<'week' | 'two_weeks' | 'month' | 'three_months' | 'custom' | 'all'>('month');
-  const [archiveStart, setArchiveStart] = useState(getDaysAgo(29));
-  const [archiveEnd, setArchiveEnd] = useState(todayStr);
-
-  const { archiveStartDate, archiveEndDate, archiveLabel } = React.useMemo(() => {
-    switch (archivePeriod) {
-      case 'week':
-        return { archiveStartDate: getDaysAgo(6), archiveEndDate: todayStr, archiveLabel: '၁ ပတ်စာ (၇ ရက်)' };
-      case 'two_weeks':
-        return { archiveStartDate: getDaysAgo(13), archiveEndDate: todayStr, archiveLabel: '၂ ပတ်စာ (၁၄ ရက်)' };
-      case 'month':
-        return { archiveStartDate: getDaysAgo(29), archiveEndDate: todayStr, archiveLabel: '၁ လစာ (၃၀ ရက်)' };
-      case 'three_months':
-        return { archiveStartDate: getDaysAgo(89), archiveEndDate: todayStr, archiveLabel: '၃ လစာ (၉၀ ရက်)' };
-      case 'custom':
-        return { archiveStartDate: archiveStart || getDaysAgo(29), archiveEndDate: archiveEnd || todayStr, archiveLabel: `စိတ်ကြိုက်ရက် (${archiveStart} မှ ${archiveEnd})` };
-      case 'all':
-      default:
-        return { archiveStartDate: '2020-01-01', archiveEndDate: '2099-12-31', archiveLabel: 'ကာလအားလုံး (All Vouchers)' };
-    }
-  }, [archivePeriod, archiveStart, archiveEnd, todayStr]);
-
-  const archive2DVouchers = React.useMemo(() => {
-    return lottery2D.vouchers.filter(v => {
-      const d = toLocalDateKey(v.createdAt);
-      return d >= archiveStartDate && d <= archiveEndDate;
-    });
-  }, [lottery2D.vouchers, archiveStartDate, archiveEndDate]);
-
-  const archive3DVouchers = React.useMemo(() => {
-    return lottery3D.vouchers.filter(v => {
-      const d = toLocalDateKey(v.createdAt);
-      return d >= archiveStartDate && d <= archiveEndDate;
-    });
-  }, [lottery3D.vouchers, archiveStartDate, archiveEndDate]);
-
-  const archiveFootballSlips = React.useMemo(() => {
-    return football.slips.filter(s => {
-      const d = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
-      return d >= archiveStartDate && d <= archiveEndDate;
-    });
-  }, [football.slips, archiveStartDate, archiveEndDate]);
-
-  const archiveTotalCount = archive2DVouchers.length + archive3DVouchers.length + archiveFootballSlips.length;
-
-  const handleExportArchiveExcel = () => {
-    if (archiveTotalCount === 0) {
-      setBackupMsg({ type: 'error', text: 'ရွေးချယ်ထားသော ကာလအတွင်း ဘောင်ချာမှတ်တမ်း မရှိပါ' });
-      return;
-    }
-
-    const rows: any[] = [];
-    let idx = 1;
-
-    // 2D
-    archive2DVouchers.forEach(v => {
-      const itemsStr = v.items?.map(it => `${it.number}=${it.amount}`).join(', ') || '-';
-      rows.push({
-        'စဉ်': idx++,
-        'လုပ်ငန်း': 'ဇီးကွက် (2D)',
-        'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
-        'ရက်စွဲ/အချိန်': v.createdAt ? new Date(v.createdAt).toLocaleString('en-GB') : '-',
-        'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
-        'ဖုန်းနံပါတ်': ((v) as { customerPhone?: string }).customerPhone || '-',
-        'ထိုးဂဏန်းများ': itemsStr,
-        'မူလထိုးကြေး (ကျပ်)': v.subtotal ?? v.items?.reduce((s, it) => s + (it.amount || 0), 0) ?? 0,
-        'အောက်လက်ကော်မရှင် (ကျပ်)': v.discountAmount || 0,
-        'အမှန်ပေးငွေ (ကျပ်)': v.netPayable || 0,
-        'ငွေရှင်းပြီးမှု': v.isPaid ? 'ရှင်းပြီး' : 'ကြွေးကျန်',
-        'ပေါက်မဲ': v.items?.some(it => it.isWon) ? 'ပေါက်မဲရှိ' : '-'
-      });
-    });
-
-    // 3D
-    const globalRates3DArchive = getCustomerCommissionRatesByMode()['3d'] || {};
-    const roundRates3DArchive = getAllRoundCustomerCommissions();
-    archive3DVouchers
-      .filter(v => !v.deletedAt && v.status !== 'cancelled')
-      .forEach(v => {
-        const totals = resolveThreeDVoucherTotals({
-          voucher: v,
-          roundId: v.roundId,
-          defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
-          globalRates: globalRates3DArchive,
-          roundRates: roundRates3DArchive
-        });
-        const itemsStr = v.items?.map(it => `${it.number}=${it.amount}${it.betType === 'rumble' ? 'R' : ''}`).join(', ') || '-';
-        rows.push({
-          'စဉ်': idx++,
-          'လုပ်ငန်း': 'အိုးစည်လေး (3D)',
-          'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
-          'ရက်စွဲ/အချိန်': v.createdAt ? new Date(v.createdAt).toLocaleString('en-GB') : '-',
-          'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
-          'ဖုန်းနံပါတ်': ((v) as { customerPhone?: string }).customerPhone || '-',
-          'ထိုးဂဏန်းများ': itemsStr,
-          'မူလထိုးကြေး (ကျပ်)': totals.gross,
-          'အောက်လက်ကော်မရှင် (ကျပ်)': totals.discountAmount,
-          'အမှန်ပေးငွေ (ကျပ်)': totals.netPayable,
-          'ငွေရှင်းပြီးမှု': v.isPaid ? 'ရှင်းပြီး' : 'ကြွေးကျန်',
-          'ပေါက်မဲ': v.items?.some(it => it.isWon) ? 'ပေါက်မဲရှိ' : '-'
-        });
-      });
-
-    // Football
-    archiveFootballSlips.forEach(s => {
-      const itemsStr = s.selections?.map(sel => `${sel.matchSummary || sel.matchId} (${sel.choiceLabel})`).join(' | ') || '-';
-      rows.push({
-        'စဉ်': idx++,
-        'လုပ်ငန်း': 'ပစ်တိုင်းထောင် (ဘောလုံး)',
-        'ဘောင်ချာအမှတ်': s.slipNo || s.id,
-        'ရက်စွဲ/အချိန်': s.createdAt ? new Date(s.createdAt).toLocaleString('en-GB') : '-',
-        'ဝယ်သူအမည်': s.customerName || 'အထွေထွေ',
-        'ဖုန်းနံပါတ်': ((s) as { customerPhone?: string }).customerPhone || '-',
-        'ထိုးဂဏန်းများ': itemsStr,
-        'မူလထိုးကြေး (ကျပ်)': s.stakeAmount || 0,
-        'အောက်လက်ကော်မရှင် (ကျပ်)': s.discountAmount || 0,
-        'အမှန်ပေးငွေ (ကျပ်)': s.netPayable || 0,
-        'ငွေရှင်းပြီးမှု': s.status === 'settled' ? 'ရှင်းပြီး' : 'ဖွင့်လှစ်ဆဲ',
-        'ပေါက်မဲ': s.outcome === 'won' || s.outcome === 'half_won' ? 'ပေါက်မဲရှိ' : '-'
-      });
-    });
-
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'ဘောင်ချာများ');
-    const filename = `ဘောင်ချာမှတ်တမ်း_${archiveLabel.replace(/[/\\?%*:|"<>]/g, '_')}_${todayStr}.xlsx`;
-    XLSX.writeFile(wb, filename);
-    setBackupMsg({ type: 'success', text: `"${filename}" အား ဒေါင်းလုဒ်သိမ်းဆည်းပြီးပါပြီ` });
-    setTimeout(() => setBackupMsg(null), 4000);
-  };
-
-  const handleExportArchiveRhmg = async () => {
-    if (archiveTotalCount === 0) {
-      setBackupMsg({ type: 'error', text: 'ရွေးချယ်ထားသော ကာလအတွင်း ဘောင်ချာမှတ်တမ်း မရှိပါ' });
-      return;
-    }
-    const pin = getStoredOwnerPin();
-    const encryptedContent = await exportPeriodVouchersBackup(
-      archive3DVouchers,
-      archive2DVouchers,
-      archiveFootballSlips,
-      archiveLabel,
-      pin
-    );
-    const appName = name3D || name2D || nameFB || 'ရွှေမင်္ဂလာ';
-    const filename = `${appName}_ဘောင်ချာ_${archiveLabel.replace(/[/\\?%*:|"<>]/g, '_')}_${todayStr}.rhmg`;
-    const res = await saveFileWithCustomLocation(encryptedContent, filename, 'text/plain;charset=utf-8');
-    if (res.success) {
-      setBackupMsg({ type: 'success', text: res.message });
-    } else {
-      setBackupMsg({ type: 'error', text: res.message });
-    }
-    setTimeout(() => setBackupMsg(null), 4000);
+    showExcelNotice(res.message, res.success ? 'success' : 'error');
   };
 
   // Enabled Modes State
   const [localModes, setLocalModes] = useState<EnabledModes>(enabledModes);
 
   // Settings Tabs List for Swiping
-  const settingsTabList: ('3d' | '2d' | 'football' | 'general' | 'backup' | 'statements' | 'excel')[] = [
+  const settingsTabList: SettingsTab[] = [
     ...(localModes['3d'] ? ['3d' as const] : []),
     ...(localModes['2d'] ? ['2d' as const] : []),
     ...(localModes['football'] ? ['football' as const] : []),
     'general',
-    'backup',
-    'statements',
     'excel'
   ];
 
@@ -1592,138 +952,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  // Backup Export Handlers
-  const handleExportBackup = async () => {
-    const pin = getStoredOwnerPin();
-    const armored = await exportSecureMasterBackup(pin);
-    const appName = name3D || name2D || nameFB || 'ရွှေမင်္ဂလာ';
-    const filename = getBackupFileName(appName, 'rhmg');
-    const res = await saveFileWithCustomLocation(armored, filename, 'text/plain;charset=utf-8');
-    if (res.success) {
-      setBackupMsg({ type: 'success', text: res.message });
-    } else {
-      setBackupMsg({ type: 'error', text: res.message });
-    }
-    setTimeout(() => setBackupMsg(null), 4000);
-  };
-
-  const processSettingsBackupContent = async (content: string, pinToTry: string, isRetryFromPrompt: boolean = false) => {
-    setIsDecryptingBackup(true);
-    try {
-      const inspected = await inspectSecureMasterBackup(content, pinToTry);
-      if (inspected.requiresPin) {
-        setPendingBackupContent(content);
-        if (!isRetryFromPrompt) {
-          setRestorePinInput('');
-          setRestorePinError(null);
-        } else {
-          setRestorePinError(inspected.message);
-        }
-        setIsRestorePinModalOpen(true);
-        return;
-      }
-      if (!inspected.success) {
-        if (isRetryFromPrompt) {
-          setRestorePinError(inspected.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ');
-        } else {
-          setBackupMsg({ type: 'error', text: inspected.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ' });
-        }
-        return;
-      }
-
-      if (inspected.isV2 && inspected.v2Json && inspected.v2Inspection) {
-        setIsRestorePinModalOpen(false);
-        setPendingBackupContent(null);
-        setV2RestoreError(null);
-        setV2Pending({
-          json: inspected.v2Json,
-          inspection: inspected.v2Inspection,
-          usedPin: inspected.usedPin ?? pinToTry
-        });
-        return;
-      }
-
-      const payloadToRestore = inspected.legacyJson || content;
-      const effectivePin = inspected.usedPin ?? pinToTry;
-      const result = await restoreSecureMasterBackup(payloadToRestore, effectivePin);
-      if (result.success) {
-        setIsRestorePinModalOpen(false);
-        setPendingBackupContent(null);
-        setBackupMsg({ type: 'success', text: `${result.message}။ အက်ပ်အား Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...` });
-        setTimeout(() => window.location.reload(), 1500);
-      } else if (result.requiresPin) {
-        setPendingBackupContent(content);
-        setRestorePinError(result.message);
-        setIsRestorePinModalOpen(true);
-      } else {
-        if (isRetryFromPrompt) {
-          setRestorePinError(result.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ');
-        } else {
-          setBackupMsg({ type: 'error', text: result.message || 'ဖိုင်ဖတ်ရှုမှု မအောင်မြင်ပါ' });
-        }
-      }
-    } finally {
-      setIsDecryptingBackup(false);
-    }
-  };
-
-  // Direct file restore button (no window.confirm blocking)
-  const handleRestoreButtonClick = () => {
-    backupFileInputRef.current?.click();
-  };
-
-  // Backup File Restore Handler
-  const handleFileRestore = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const content = event.target?.result as string;
-        const currentPin = getStoredOwnerPin();
-        await processSettingsBackupContent(content, currentPin, false);
-      } catch {
-        setBackupMsg({ type: 'error', text: 'ဖိုင်ဖတ်ရှုရာတွင် အမှားအယွင်း ဖြစ်ပေါ်ပါသည်' });
-      }
-    };
-    reader.readAsText(file);
-    if (backupFileInputRef.current) backupFileInputRef.current.value = '';
-  };
-
-  const handleConfirmRestorePin = async () => {
-    if (!pendingBackupContent || isDecryptingBackup) return;
-    const trimmedPin = restorePinInput.trim();
-    if (!trimmedPin) {
-      setRestorePinError('Backup Password ရိုက်ထည့်ပါ');
-      return;
-    }
-    await processSettingsBackupContent(pendingBackupContent, trimmedPin, true);
-  };
-
-  const handleConfirmSettingsV2Restore = async (mode: RestoreMode) => {
-    if (!v2Pending) return;
-    setIsExecutingV2Restore(true);
-    setV2RestoreError(null);
-    try {
-      const res = await executeSecureMasterRestoreV2(v2Pending.json, mode);
-      if (res.success) {
-        setV2Pending(null);
-        setBackupMsg({ type: 'success', text: `${res.message}။ အက်ပ်အား Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...` });
-        setTimeout(() => window.location.reload(), 1500);
-      } else {
-        setV2RestoreError(res.message || 'Restore ပြုလုပ်မှု မအောင်မြင်ပါ');
-        setBackupMsg({ type: 'error', text: res.message });
-        setIsExecutingV2Restore(false);
-      }
-    } catch (err: any) {
-      const msg = err?.message || 'Restore error';
-      setV2RestoreError(msg);
-      setBackupMsg({ type: 'error', text: msg });
-      setIsExecutingV2Restore(false);
-    }
-  };
-
   const handleExcelImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1737,13 +965,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       const res = await importVouchersFromExcel(file);
       if (res.success) {
-        setBackupMsg({ type: 'success', text: `${res.message}။ စာရင်းများ Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...` });
+        showExcelNotice(`${res.message}။ စာရင်းများ Update ပြုလုပ်ရန် ခေတ္တစောင့်ပါ...`);
         setTimeout(() => window.location.reload(), 1500);
       } else {
-        setBackupMsg({ type: 'error', text: res.message });
+        showExcelNotice(res.message, 'error');
       }
     } catch (err: any) {
-      setBackupMsg({ type: 'error', text: `Excel ဖတ်ရှုမှု မအောင်မြင်ပါ: ${err?.message || ''}` });
+      showExcelNotice(`Excel ဖတ်ရှုမှု မအောင်မြင်ပါ: ${err?.message || ''}`, 'error');
     } finally {
       setIsImportingExcel(false);
       if (excelFileInputRef.current) excelFileInputRef.current.value = '';
@@ -1853,31 +1081,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <span>လုံခြုံရေး PIN & လိုင်းများ</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('backup')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              activeTab === 'backup'
-                ? 'bg-slate-800 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200'
-            }`}
-          >
-            <Database className="w-3.5 h-3.5 text-teal-400" />
-            <span>ဖိုင်သိမ်းဆည်းမှု</span>
-          </button>
+          {onOpenBackupModal && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenBackupModal();
+              }}
+              className="px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200"
+              title="Backup & Restore စာမျက်နှာ ဖွင့်မည်"
+            >
+              <Database className="w-3.5 h-3.5 text-teal-600" />
+              <span>ဖိုင်သိမ်းဆည်းမှု (Backup)</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('statements')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              activeTab === 'statements'
-                ? 'bg-slate-800 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200'
-            }`}
-          >
-            <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
-            <span>စားရင်းရှင်းတမ်း</span>
-          </button>
+          {onOpenMasterStatement && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenMasterStatement();
+              }}
+              className="px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200"
+              title="လုပ်ငန်း ၃ ခုလုံး စာရင်းရှင်းတမ်း ဖွင့်မည်"
+            >
+              <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
+              <span>စားရင်းရှင်းတမ်း</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -3792,644 +3024,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* ==================================================== */}
-          {/* TAB 5: BACKUP & RESTORE */}
-          {/* ==================================================== */}
-          {activeTab === 'backup' && (
-            <div className="space-y-3">
-              {backupMsg && (
-                <div className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-2 ${
-                  backupMsg.type === 'error' ? 'bg-rose-50 text-rose-800 border border-rose-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                }`}>
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{backupMsg.text}</span>
-                </div>
-              )}
-
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                <span className="text-xs font-black text-slate-900 block">၁။ Master Encrypted Backup (.rhmg) ဖိုင်သိမ်းဆည်းရန်</span>
-                <p className="text-[11px] text-slate-500">
-                  အိုးစည်လေး + ဇီးကွက် + ပစ်တိုင်းထောင် + ဆက်တင် + Telegram စာရင်းအားလုံး ပါဝင်ပါသည်။
-                </p>
-                <button
-                  type="button"
-                  onClick={handleExportBackup}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-98"
-                >
-                  <FolderDown className="w-4 h-4" />
-                  <span>ဖုန်းထဲတွင် နေရာရွေးပြီး သိမ်းမည် (.rhmg)</span>
-                </button>
-              </div>
-
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                <span className="text-xs font-black text-slate-900 block">၂။ သိမ်းထားသောဖိုင်မှ ဒေတာပြန်သွင်းရန် (Restore)</span>
-                <input
-                  ref={backupFileInputRef}
-                  type="file"
-                  accept=".rhmg,.json,.txt,.dat,text/plain,application/json"
-                  onChange={handleFileRestore}
-                  className="hidden"
-                />
-                <input
-                  ref={excelFileInputRef}
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  onChange={handleExcelImport}
-                  className="hidden"
-                />
-                <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={handleRestoreButtonClick}
-                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-98"
-                  >
-                    <Upload className="w-4 h-4" />
-                    <span>Backup ဖိုင် (.rhmg) ပြန်သွင်းမည်</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsRestoreExplorerOpen(true)}
-                    className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-98"
-                  >
-                    <History className="w-4 h-4" />
-                    <span>စက်တွင်း Restore Points ရှာဖွေမည်</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => excelFileInputRef.current?.click()}
-                    disabled={isImportingExcel}
-                    className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-98 disabled:opacity-50"
-                  >
-                    <FileSpreadsheet className="w-4 h-4" />
-                    <span>{isImportingExcel ? 'သွင်းနေပါသည်...' : 'Excel ဖိုင် (.xlsx/.csv) မှ ပြန်သွင်းမည်'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* 3. Period-based Voucher Retention & Export */}
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-3">
-                <div>
-                  <span className="text-xs font-black text-slate-900 block">
-                    ၃။ ကာလအလိုက် ဘောင်ချာများ စိတ်ကြိုက်ရွေးချယ် သိမ်းဆည်းခြင်း (၁ လစာ / ၁ ပတ်စာ / စိတ်ကြိုက်)
-                  </span>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    လိုချင်သော ရက်စွဲကာလကို ရွေးပြီး ဘောင်ချာမှတ်တမ်းများအား Excel သို့မဟုတ် လုံခြုံသော Backup Archive (.rhmg) ဖိုင်အဖြစ် သီးသန့်ထုတ်ယူသိမ်းဆည်းနိုင်ပါသည်။
-                  </p>
-                </div>
-
-                {/* Period Selector Buttons */}
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {[
-                    { id: 'week', label: '၁ ပတ်စာ (၇ ရက်)' },
-                    { id: 'two_weeks', label: '၂ ပတ်စာ (၁၄ ရက်)' },
-                    { id: 'month', label: '၁ လစာ (၃၀ ရက်)' },
-                    { id: 'three_months', label: '၃ လစာ (၉၀ ရက်)' },
-                    { id: 'custom', label: 'စိတ်ကြိုက်ရက်' },
-                    { id: 'all', label: 'ကာလအားလုံး' }
-                  ].map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setArchivePeriod(p.id as any)}
-                      className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                        archivePeriod === p.id
-                          ? 'bg-indigo-600 text-white shadow-2xs'
-                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Custom Date Pickers */}
-                {archivePeriod === 'custom' && (
-                  <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] text-slate-500 font-bold">မှ:</span>
-                      <input
-                        type="date"
-                        value={archiveStart}
-                        onChange={(e) => setArchiveStart(e.target.value)}
-                        className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
-                      />
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] text-slate-500 font-bold">ထိ:</span>
-                      <input
-                        type="date"
-                        value={archiveEnd}
-                        onChange={(e) => setArchiveEnd(e.target.value)}
-                        className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Voucher Count Summary */}
-                <div className="bg-white p-2.5 rounded-xl border border-slate-200 flex items-center justify-between flex-wrap gap-2 text-xs">
-                  <div className="flex items-center gap-2 text-[11px] font-bold text-slate-700">
-                    <span className="text-teal-700">၂D: {archive2DVouchers.length} စောင်</span>
-                    <span>•</span>
-                    <span className="text-indigo-700">၃D: {archive3DVouchers.length} စောင်</span>
-                    <span>•</span>
-                    <span className="text-emerald-700">ဘောလုံး: {archiveFootballSlips.length} စောင်</span>
-                  </div>
-                  <span className="font-black text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-lg">
-                    စုစုပေါင်း: {archiveTotalCount} စောင်
-                  </span>
-                </div>
-
-                {/* Download Actions */}
-                <div className="flex items-center gap-2 flex-wrap pt-1">
-                  <button
-                    type="button"
-                    onClick={handleExportArchiveExcel}
-                    className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-98"
-                  >
-                    <FileSpreadsheet className="w-4 h-4" />
-                    <span>Excel (.xlsx) ဖြင့် သိမ်းဆည်းမည်</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExportArchiveRhmg}
-                    className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-98"
-                  >
-                    <FolderDown className="w-4 h-4" />
-                    <span>ဖုန်းထဲတွင် နေရာရွေးပြီး သိမ်းမည် (.rhmg)</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ==================================================== */}
-          {/* TAB 6: FINANCIAL STATEMENTS (စားရင်းရှင်းတမ်း) */}
-          {/* ==================================================== */}
-          {activeTab === 'statements' && (
-            <div className="space-y-4">
-              {/* Master Consolidated 3-Business Statement Header Banner */}
-              <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-3.5 rounded-2xl border border-indigo-900/40 shadow-sm flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-400/30 flex items-center justify-center font-bold shrink-0">
-                    <Layers className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs sm:text-sm font-black text-white leading-tight flex items-center gap-2 flex-wrap">
-                      <span>လုပ်ငန်းသုံးခုလုံး စုစည်းချုပ် စာရင်းရှင်းတမ်း (Master Consolidated)</span>
-                      <span className="text-[10px] px-2 py-0.5 bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 rounded-full font-bold">
-                        3D + 2D + Football စုစည်းချုပ်
-                      </span>
-                    </h4>
-                    <p className="text-[10px] text-slate-300 mt-0.5">
-                      အိုးစည်လေး၊ ဇီးကွက် နှင့် ပစ်တိုင်းထောင် လုပ်ငန်း ၃ ခုလုံး၏ စုစုပေါင်း အရောင်းထိုးကြေး၊ အောက်လက်ကော်မရှင်၊ အမှန်ရောင်းငွေ၊ ပေးလျော်ငွေ နှင့် ဒိုင်ချုပ်အသားတင် အမြတ်/အရှုံး
-                    </p>
-                  </div>
-                </div>
-                {onOpenMasterStatement && (
-                  <button
-                    type="button"
-                    onClick={onOpenMasterStatement}
-                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-sm shrink-0 whitespace-nowrap active:scale-95"
-                    title="လုပ်ငန်းသုံးခုလုံး ပေါင်းချုပ် စာရင်းရှင်းတမ်း အပြည့်အစုံကို ဇယားကြီးဖြင့် ကြည့်မည်"
-                  >
-                    <TrendingUp className="w-3.5 h-3.5 text-white" />
-                    <span className="hidden sm:inline">ဇယားအပြည့် ဖွင့်မည်</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Filter Controls: Period & Mode */}
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] font-bold text-slate-500 mr-1">ကာလ:</span>
-                    {[
-                      { id: 'all', label: 'အားလုံး' },
-                      { id: 'today', label: 'ဒီနေ့ (၁ ရက်)' },
-                      { id: 'two_days', label: '၂ ရက်စာ' },
-                      { id: 'three_days', label: '၃ ရက်စာ' },
-                      { id: 'five_days', label: '၅ ရက်စာ' },
-                      { id: 'week', label: '၁ ပတ်စာ' },
-                      { id: 'month', label: '၁ လစာ' },
-                      { id: 'custom', label: 'စိတ်ကြိုက်' }
-                    ].map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setStatementPeriod(p.id as any)}
-                        className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                          statementPeriod === p.id
-                            ? 'bg-slate-900 text-white shadow-2xs'
-                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] font-bold text-slate-500 mr-1">လိုင်း:</span>
-                    {[
-                      { id: 'all', label: '★ လုပ်ငန်း ၃ ခုလုံး ပေါင်းချုပ်' },
-                      { id: '3d', label: 'အိုးစည်လေး (3D)' },
-                      { id: '2d', label: 'ဇီးကွက် (2D)' },
-                      { id: 'football', label: 'ပစ်တိုင်းထောင် (ဘောလုံး)' }
-                    ].map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setStatementMode(m.id as any)}
-                        className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                          statementMode === m.id
-                            ? 'bg-indigo-600 text-white shadow-2xs'
-                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {statementPeriod === 'custom' && (
-                  <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] text-slate-500 font-bold">မှ:</span>
-                      <input
-                        type="date"
-                        value={stmtCustomStart}
-                        onChange={(e) => setStmtCustomStart(e.target.value)}
-                        className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
-                      />
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] text-slate-500 font-bold">ထိ:</span>
-                      <input
-                        type="date"
-                        value={stmtCustomEnd}
-                        onChange={(e) => setStmtCustomEnd(e.target.value)}
-                        className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div id="printable-statement" className="space-y-4">
-                {/* Print-only Statement Header Banner */}
-                <div className="hidden print:block border-b-2 border-slate-900 pb-3 mb-4 text-center">
-                  <h2 className="text-xl font-extrabold text-slate-900 tracking-tight">
-                    {lottery3D.settings.shopName || 'ရွှေမင်္ဂလာ'} - စာရင်းရှင်းတမ်း အစီရင်ခံစာ
-                  </h2>
-                  <p className="text-xs text-slate-600 font-bold mt-1">
-                    {getStatementPeriodLabel(statementPeriod)}
-                    {' '}({statementPeriod === 'all' ? 'မှတ်တမ်းအားလုံး' : `${stmtStartDate} မှ ${stmtEndDate} အထိ`})
-                  </p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">
-                    အမျိုးအစား: {statementMode === 'all' ? 'လုပ်ငန်းအားလုံးချုပ်' : statementMode === '3d' ? 'အိုးစည်လေး (3D)' : statementMode === '2d' ? 'ဇီးကွက် (2D)' : 'ပစ်တိုင်းထောင် (ဘောလုံး)'}
-                  </p>
-                </div>
-
-                {/* 3-Business Individual Summary Cards when viewing All 3 Businesses */}
-                {statementMode === 'all' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {stmtPerBusinessBreakdown.map((biz) => {
-                      const badgeCls =
-                        biz.tone === 'indigo'
-                          ? 'bg-indigo-100 text-indigo-900 border-indigo-200'
-                          : biz.tone === 'teal'
-                          ? 'bg-teal-100 text-teal-900 border-teal-200'
-                          : 'bg-emerald-100 text-emerald-900 border-emerald-200';
-                      return (
-                        <div
-                          key={biz.key}
-                          onClick={() => setStatementMode(biz.key)}
-                          className="bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl p-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors"
-                          title={`${biz.label} သီးသန့် ကြည့်ရန် နှိပ်ပါ`}
-                        >
-                          <div className="min-w-0">
-                            <span className={`inline-block text-[10px] font-black px-2 py-0.5 rounded border ${badgeCls}`}>
-                              {biz.label}
-                            </span>
-                            <div className="text-[11px] text-slate-600 font-mono tabular-nums mt-1">
-                              ထိုးကြေး: <b className="text-slate-900">{formatAmount(biz.turnover, currency)}</b> ({biz.vouchers} စောင်)
-                            </div>
-                          </div>
-                          <div className="text-right shrink-0 font-mono tabular-nums">
-                            <span className="text-[10px] text-slate-500 block font-sans">အသားတင်</span>
-                            <span className={`text-xs font-black ${biz.isProfit ? 'text-emerald-700' : 'text-rose-700'}`}>
-                              {biz.isProfit ? '+' : '-'}{formatAmount(Math.abs(biz.netProfit), currency)}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Summary Stats Overview Cards matching Exact 8-Step Formula */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
-                  {/* 1. Gross Turnover */}
-                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 shadow-2xs">
-                    <span className="text-[9px] font-bold text-slate-500 block mb-0.5 uppercase">၁။ မူလထိုးကြေး</span>
-                    <div className="text-sm font-black text-slate-900 font-mono">
-                      {formatAmount(stmtGrandTotals.totalTurnover, currency)}
-                    </div>
-                    <span className="text-[9px] text-slate-400 block font-medium">
-                      {stmtGrandTotals.totalVouchers} စောင်
-                    </span>
-                  </div>
-
-                  {/* 2. Total Forwarded */}
-                  <div className="bg-indigo-50/70 p-2.5 rounded-xl border border-indigo-200 shadow-2xs">
-                    <span className="text-[9px] font-bold text-indigo-900 block mb-0.5 uppercase">၂။ အထက်တင်ကြေး</span>
-                    <div className="text-sm font-black text-indigo-950 font-mono">
-                      {formatAmount(stmtGrandTotals.totalForwarded, currency)}
-                    </div>
-                    <span className="text-[9px] text-indigo-600 block font-medium">
-                      ဒိုင်ကြီးဆီ လွှဲငွေ
-                    </span>
-                  </div>
-
-                  {/* 3. Agent Commission */}
-                  <div className="bg-amber-50/80 p-2.5 rounded-xl border border-amber-200 shadow-2xs">
-                    <span className="text-[9px] font-bold text-amber-900 block mb-0.5 uppercase">၃။ အောက်လက်ကော်</span>
-                    <div className="text-sm font-black text-amber-900 font-mono">
-                      -{formatAmount(stmtGrandTotals.totalAgentCommission, currency)}
-                    </div>
-                    <span className="text-[9px] text-amber-700 block font-medium">
-                      နုတ်ပေးငွေ
-                    </span>
-                  </div>
-
-                  {/* 4. Net Sales */}
-                  <div className="bg-sky-50 p-2.5 rounded-xl border border-sky-200 shadow-2xs">
-                    <span className="text-[9px] font-bold text-sky-900 block mb-0.5 uppercase">၄။ အမှန်ရောင်းငွေ</span>
-                    <div className="text-sm font-black text-sky-950 font-mono">
-                      {formatAmount(stmtGrandTotals.netSales, currency)}
-                    </div>
-                    <span className="text-[9px] text-sky-700 block font-medium">
-                      ဒိုင်လက်ကျန်ရောင်းငွေ
-                    </span>
-                  </div>
-
-                  {/* 5. Master Payout */}
-                  <div className="bg-emerald-50 p-2.5 rounded-xl border border-emerald-200 shadow-2xs">
-                    <span className="text-[9px] font-bold text-emerald-900 block mb-0.5 uppercase">၅။ အထက်ပေါက်ကြေး</span>
-                    <div className="text-sm font-black text-emerald-900 font-mono">
-                      +{formatAmount(stmtGrandTotals.totalMasterPayout, currency)}
-                    </div>
-                    <span className="text-[9px] text-emerald-700 block font-medium">
-                      ဒိုင်ကြီး ပြန်လျော်ငွေ
-                    </span>
-                  </div>
-
-                  {/* 6. Forward Commission */}
-                  <div className="bg-purple-50 p-2.5 rounded-xl border border-purple-200 shadow-2xs">
-                    <span className="text-[9px] font-bold text-purple-900 block mb-0.5 uppercase">၆။ အထက်ကော်မရှင်</span>
-                    <div className="text-sm font-black text-purple-900 font-mono">
-                      +{formatAmount(stmtGrandTotals.totalForwardCommission, currency)}
-                    </div>
-                    <span className="text-[9px] text-purple-700 block font-medium">
-                      ကိုယ်ရမည့် ကော်မရှင်
-                    </span>
-                  </div>
-
-                  {/* 7. Total Payout */}
-                  <div className="bg-rose-50 p-2.5 rounded-xl border border-rose-200 shadow-2xs">
-                    <span className="text-[9px] font-bold text-rose-800 block mb-0.5 uppercase">၇။ ပေးလျှော်ငွေ</span>
-                    <div className="text-sm font-black text-rose-800 font-mono">
-                      -{formatAmount(stmtGrandTotals.totalPayout, currency)}
-                    </div>
-                    <span className="text-[9px] text-rose-600 block font-medium">
-                      ပေါက်သူ {stmtGrandTotals.totalWinners} ဦး
-                    </span>
-                  </div>
-
-                  {/* 8. Net Profit / Loss */}
-                  <div className={`p-2.5 rounded-xl border shadow-2xs ${
-                    stmtGrandTotals.isProfit ? 'bg-teal-50 border-teal-300' : 'bg-rose-100 border-rose-300'
-                  }`}>
-                    <span className={`text-[9px] font-bold block mb-0.5 uppercase ${
-                      stmtGrandTotals.isProfit ? 'text-teal-900' : 'text-rose-900'
-                    }`}>
-                      ၈။ အသားတင် {stmtGrandTotals.isProfit ? 'အမြတ်' : 'အရှုံး'}
-                    </span>
-                    <div className={`text-sm font-black font-mono ${
-                      stmtGrandTotals.isProfit ? 'text-teal-800' : 'text-rose-800'
-                    }`}>
-                      {stmtGrandTotals.isProfit ? '+' : '-'}{formatAmount(Math.abs(stmtGrandTotals.netProfit), currency)}
-                    </div>
-                    <span className={`text-[9px] font-bold block ${
-                      stmtGrandTotals.isProfit ? 'text-teal-700' : 'text-rose-700'
-                    }`}>
-                      {stmtGrandTotals.isProfit ? 'မြတ်' : 'ရှုံး'} ({stmtGrandTotals.profitMargin}%)
-                    </span>
-                  </div>
-                </div>
-
-              {statementNotice && (
-                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 flex items-center justify-between gap-2">
-                  <span>✓ {statementNotice}</span>
-                  <button
-                    type="button"
-                    onClick={() => setStatementNotice(null)}
-                    className="p-0.5 text-emerald-600 hover:text-emerald-900 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {(stmtOrphanReport.totalVouchersCount > 0 || stmtOrphanReport.totalForwardsCount > 0) && (
-                <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-3.5 space-y-2.5 text-xs shadow-2xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5 text-rose-950 font-black">
-                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                        <span>
-                          ပွဲစဉ်ဖျက်ပြီးသား (သို့) ပွဲစဉ်မရှိဘဲ ကျန်နေသော ဘောင်ချာ {stmtOrphanReport.totalVouchersCount} စောင်
-                          {stmtOrphanReport.totalForwardsCount > 0 ? ` နှင့် ဒိုင်လွှဲ ${stmtOrphanReport.totalForwardsCount} စောင်` : ''} တွေ့ရှိသည်
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-rose-800">
-                        ရက်စွဲ: <span className="font-mono font-bold">{stmtOrphanReport.affectedDates.join(', ') || '-'}</span>
-                        {stmtOrphanReport.totalAmount2D > 0 ? ` • 2D ထိုးကြေး ${formatAmount(stmtOrphanReport.totalAmount2D, currency)}` : ''}
-                        {stmtOrphanReport.totalAmount3D > 0 ? ` • 3D ထိုးကြေး ${formatAmount(stmtOrphanReport.totalAmount3D, currency)}` : ''}
-                      </p>
-                    </div>
-                    {!isCleaningOrphans && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsCleaningOrphans(true);
-                          setOrphanCleanupPassword('');
-                          setOrphanCleanupError(null);
-                        }}
-                        className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-xl text-[11px] flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0 active:scale-95"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>ကျန်ဘောင်ချာများ အားလုံးဖျက်မည်</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {isCleaningOrphans && (
-                    <div className="bg-white border border-rose-200 rounded-xl p-3 space-y-2 animate-in fade-in">
-                      <div className="text-[11px] font-bold text-slate-800">
-                        ပွဲစဉ်မရှိ/ဖျက်ပြီးသား ကျန်ဘောင်ချာအားလုံးကို အပြီးတိုင် ဖျက်သိမ်းရန် ပိုင်ရှင် Password ထည့်ပါ
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="password"
-                          placeholder="လျှို့ဝှက်နံပါတ် ရိုက်ထည့်ပါ"
-                          value={orphanCleanupPassword}
-                          onChange={(e) => {
-                            setOrphanCleanupPassword(e.target.value);
-                            setOrphanCleanupError(null);
-                          }}
-                          className="flex-1 min-w-[160px] bg-slate-50 border border-slate-300 focus:border-rose-500 rounded-xl px-3 py-1.5 outline-none font-bold text-slate-900 text-xs font-mono"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleConfirmCleanAllOrphans}
-                          className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl cursor-pointer shadow-xs text-xs"
-                        >
-                          အတည်ပြု ဖျက်သိမ်းမည်
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsCleaningOrphans(false);
-                            setOrphanCleanupPassword('');
-                            setOrphanCleanupError(null);
-                          }}
-                          className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl cursor-pointer text-xs"
-                        >
-                          မဖျက်တော့ပါ
-                        </button>
-                      </div>
-                      {orphanCleanupError && (
-                        <p className="text-[11px] text-rose-600 font-bold">⚠️ {orphanCleanupError}</p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Records List Table */}
-              <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
-                <div className="bg-slate-900 text-white px-3.5 py-2 flex items-center justify-between">
-                  <span className="text-xs font-bold">
-                    ပွဲစဉ်အလိုက် အသေးစိတ် စာရင်းရှင်းတမ်း ({stmtRecords.length} ခု)
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={handleExportStatementsExcel}
-                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5" />
-                      <span>ရှင်းတမ်း Excel</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleExportPeriodAllVouchersExcel}
-                      className="px-2.5 py-1 bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold rounded-lg flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
-                      title="ရွေးချယ်ထားသော ကာလအတွင်း ဘောင်ချာများ အားလုံးအား Excel ဖြင့် ထုတ်ယူမည်"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>ဘောင်ချာများ Excel</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => printStatementReport('printable-statement', 'ရွှေမင်္ဂလာ စာရင်းရှင်းတမ်း အစီရင်ခံစာ')}
-                      className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded-lg flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
-                      title="ပရင့်ထုတ်ရန် သို့မဟုတ် PDF အဖြစ် သိမ်းဆည်းရန်"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span>ပရင့် / PDF</span>
-                    </button>
-                  </div>
-                </div>
-
-                {stmtRecords.length === 0 ? (
-                  <div className="py-8 text-center text-slate-400 space-y-1">
-                    <CheckCircle2 className="w-7 h-7 text-slate-300 mx-auto" />
-                    <p className="text-xs font-bold text-slate-600">ရွေးချယ်ထားသော ကာလအတွင်း ရှင်းတမ်းမှတ်တမ်း မရှိပါ</p>
-                  </div>
-                ) : (
-                  <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 text-xs">
-                    {stmtRecords.map((r) => (
-                      <div
-                        key={r.id}
-                        onClick={() => setSelectedRecord(r)}
-                        className="p-3 flex items-center justify-between hover:bg-indigo-50/50 transition-colors cursor-pointer group"
-                        title="အသေးစိတ်စာရင်းကြည့်ရန် သို့မဟုတ် ဖျက်ရန် နှိပ်ပါ"
-                      >
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className={`px-1.5 py-0.5 text-[10px] font-black rounded ${
-                              r.mode === '3d'
-                                ? 'bg-indigo-100 text-indigo-900 border border-indigo-200'
-                                : r.mode === '2d'
-                                ? 'bg-teal-100 text-teal-900 border border-teal-200'
-                                : 'bg-emerald-100 text-emerald-900 border border-emerald-200'
-                            }`}>
-                              {r.modeLabel}
-                            </span>
-                            <span className="font-bold text-slate-900">{r.name}</span>
-                            {r.isOrphaned && (
-                              <span className="px-1.5 py-0.5 text-[10px] font-black rounded bg-rose-100 text-rose-800 border border-rose-300">
-                                ပွဲစဉ်ဖျက်ပြီး ကျန်
-                              </span>
-                            )}
-                            <span className="text-[11px] font-mono text-slate-500">({r.date})</span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
-                            <span>ပေါက်ဂဏန်း: <b className="font-mono text-amber-700">{r.winningResult}</b></span>
-                            <span>•</span>
-                            <span>ထိုးကြေး: {formatAmount(r.turnover, currency)}</span>
-                            <span>•</span>
-                            <span>အမှန်ရောင်း: {formatAmount(r.netSales, currency)}</span>
-                            <span>•</span>
-                            <span>လျော်ကြေး: {formatAmount(r.totalPayout ?? r.payout, currency)}</span>
-                            {r.forwardCommission > 0 && (
-                              <>
-                                <span>•</span>
-                                <span>လွှဲကော်: +{formatAmount(r.forwardCommission, currency)}</span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="text-right font-mono">
-                          <span className={`text-xs font-black px-2 py-0.5 rounded-lg border inline-block ${
-                            r.isProfit 
-                              ? 'bg-emerald-100 text-emerald-800 border-emerald-300' 
-                              : 'bg-rose-100 text-rose-800 border-rose-300'
-                          }`}>
-                            {r.isProfit ? '+' : '-'}{formatAmount(Math.abs(r.netProfit), currency)}
-                          </span>
-                          <span className="text-[10px] text-slate-400 block mt-0.5">
-                            {r.status === 'settled' ? 'ရှင်းတမ်းပြီး ✓' : r.status === 'closed' ? 'ပိတ်သိမ်းပြီး' : 'ဖွင့်လှစ်ဆဲ'}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-              </div>
-            </div>
-          )}
-
-          {/* ==================================================== */}
-          {/* TAB 7: EXCEL (EXCEL သွင်း/ထုတ်) */}
+          {/* TAB 5: EXCEL (EXCEL သွင်း/ထုတ်) */}
           {/* ==================================================== */}
           {activeTab === 'excel' && (
             <div className="space-y-4">
+              {excelNotice && (
+                <div
+                  className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-2 ${
+                    excelNotice.type === 'error'
+                      ? 'bg-rose-50 text-rose-800 border border-rose-200'
+                      : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{excelNotice.text}</span>
+                </div>
+              )}
+
+              <input
+                ref={excelFileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleExcelImport}
+                className="hidden"
+              />
+
               <div className="bg-sky-50 border border-sky-200 rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <h4 className="text-xs font-black text-sky-950 uppercase flex items-center gap-2">
@@ -4464,6 +3083,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
+              {/* Period & Mode Filter for Period Excel Exports */}
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span className="text-[11px] font-bold text-slate-500 mr-1">ကာလ:</span>
+                    {[
+                      { id: 'all', label: 'အားလုံး' },
+                      { id: 'today', label: 'ဒီနေ့' },
+                      { id: 'three_days', label: '၃ ရက်' },
+                      { id: 'five_days', label: '၅ ရက်' },
+                      { id: 'week', label: '၁ ပတ်' },
+                      { id: 'month', label: '၁ လ' },
+                      { id: 'custom', label: 'စိတ်ကြိုက်' }
+                    ].map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setExcelPeriod(p.id as StatementPeriodPreset)}
+                        className={`px-2 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                          excelPeriod === p.id
+                            ? 'bg-slate-900 text-white shadow-2xs'
+                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {[
+                      { id: 'all', label: 'လုပ်ငန်းအားလုံး' },
+                      { id: '3d', label: '3D' },
+                      { id: '2d', label: '2D' },
+                      { id: 'football', label: 'ဘောလုံး' }
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setExcelMode(m.id as any)}
+                        className={`px-2 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                          excelMode === m.id
+                            ? 'bg-indigo-600 text-white shadow-2xs'
+                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {excelPeriod === 'custom' && (
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
+                    <span className="text-[11px] text-slate-500 font-bold">မှ:</span>
+                    <input
+                      type="date"
+                      value={excelCustomStart}
+                      onChange={(e) => setExcelCustomStart(e.target.value)}
+                      className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
+                    />
+                    <span className="text-[11px] text-slate-500 font-bold">ထိ:</span>
+                    <input
+                      type="date"
+                      value={excelCustomEnd}
+                      onChange={(e) => setExcelCustomEnd(e.target.value)}
+                      className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
+                    />
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* 2D Sales Vouchers */}
                 <button
@@ -4476,7 +3167,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <div>
                     <span className="text-xs font-black text-slate-900 block">ဇီးကွက် (2D) အရောင်းဘောင်ချာများ</span>
-                    <span className="text-[11px] text-slate-500">2D ဘောင်ချာစောင်ရေ {lottery2D.vouchers.length} စောင် စာရင်း</span>
+                    <span className="text-[11px] text-slate-500">2D ဘောင်ချာစောင်ရေ {lottery2D.vouchers.filter(v => !v.deletedAt && v.status !== 'cancelled').length} စောင် စာရင်း</span>
                   </div>
                 </button>
 
@@ -4506,7 +3197,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <div>
                     <span className="text-xs font-black text-slate-900 block">အိုးစည်လေး (3D) အရောင်းဘောင်ချာများ</span>
-                    <span className="text-[11px] text-slate-500">3D ဘောင်ချာစောင်ရေ {lottery3D.vouchers.length} စောင် စာရင်း</span>
+                    <span className="text-[11px] text-slate-500">3D ဘောင်ချာစောင်ရေ {lottery3D.vouchers.filter(v => !v.deletedAt && v.status !== 'cancelled').length} စောင် စာရင်း</span>
                   </div>
                 </button>
 
@@ -4569,7 +3260,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       ကာလအလိုက် ဘောင်ချာများ အားလုံး စုစည်း Excel ထုတ်ယူမည်
                     </span>
                     <span className="text-[11px] text-slate-500">
-                      ရွေးချယ်ထားသော ကာလ ({stmtStartDate} မှ {stmtEndDate}) အတွင်း 2D, 3D, Football ဘောင်ချာများ အကုန်လုံး အသေးစိတ် ထုတ်ယူမည်
+                      ရွေးချယ်ထားသော ကာလ ({excelStartDate} မှ {excelEndDate}) အတွင်း 2D, 3D, Football ဘောင်ချာများ အကုန်လုံး အသေးစိတ် ထုတ်ယူမည်
                     </span>
                   </div>
                 </button>
@@ -4611,319 +3302,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
       </div>
-
-      {/* Selected Statement Record Inspector Dialog */}
-      {selectedRecord && (
-        <div className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 text-xs">
-          <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden max-h-[85vh] flex flex-col justify-between animate-in fade-in zoom-in-95 duration-150">
-            {/* Detail Header */}
-            <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-emerald-400" />
-                <span className="font-black text-sm">{selectedRecord.name} (အသေးစိတ်ကြည့်ရှုခြင်း)</span>
-              </div>
-              <button
-                onClick={() => { setSelectedRecord(null); setIsConfirmingDelete(false); setDeletePassword(''); setDeleteError(null); }}
-                className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer font-bold text-sm"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Detail Content */}
-            <div className="p-4 overflow-y-auto space-y-4 text-xs">
-              {/* Metrics summary - 8 exact steps */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 p-3 rounded-2xl border border-slate-200">
-                <div>
-                  <span className="text-[10px] text-slate-500 font-bold block uppercase">၁။ မူလထိုးကြေး</span>
-                  <span className="text-sm font-black font-mono text-slate-900">{formatAmount(selectedRecord.turnover, currency)}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-indigo-900 font-bold block uppercase">၂။ အထက်တင်ကြေး</span>
-                  <span className="text-sm font-black font-mono text-indigo-900">{formatAmount(selectedRecord.totalForwarded, currency)}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-amber-800 font-bold block uppercase">၃။ အောက်လက်ကော်</span>
-                  <span className="text-sm font-black font-mono text-amber-800">-{formatAmount(selectedRecord.agentCommission, currency)}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-sky-900 font-bold block uppercase">၄။ အမှန်ရောင်းငွေ</span>
-                  <span className="text-sm font-black font-mono text-sky-950">{formatAmount(selectedRecord.netSales, currency)}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-emerald-800 font-bold block uppercase">၅။ အထက်ပေါက်ကြေး</span>
-                  <span className="text-sm font-black font-mono text-emerald-800">+{formatAmount(selectedRecord.masterPayout, currency)}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-purple-800 font-bold block uppercase">၆။ အထက်ကော်မရှင်</span>
-                  <span className="text-sm font-black font-mono text-purple-800">+{formatAmount(selectedRecord.forwardCommission, currency)}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-rose-700 font-bold block uppercase">၇။ ပေးလျှော်ငွေ</span>
-                  <span className="text-sm font-black font-mono text-rose-700">-{formatAmount(selectedRecord.totalPayout ?? selectedRecord.payout, currency)}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-600 font-bold block uppercase">၈။ အသားတင်ရလဒ်</span>
-                  <span className={`text-sm font-black font-mono px-1.5 py-0.5 rounded inline-block ${
-                    selectedRecord.isProfit ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                  }`}>
-                    {selectedRecord.isProfit ? '+' : '-'}{formatAmount(Math.abs(selectedRecord.netProfit), currency)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Vouchers lists */}
-              <div className="space-y-2">
-                <h4 className="font-bold text-slate-800">အရောင်းဘောင်ချာများ စာရင်း ({selectedRecord.vouchersCount} စောင်)</h4>
-                <div className="border border-slate-200 rounded-xl overflow-hidden max-h-48 overflow-y-auto divide-y divide-slate-100 font-sans font-medium">
-                  {(() => {
-                    const is3D = selectedRecord.mode === '3d';
-                    const is2D = selectedRecord.mode === '2d';
-                    const isFB = selectedRecord.mode === 'football';
-                    const roundId = selectedRecord.rawRoundId || selectedRecord.id.replace(/^(3d|2d|football|fb)-/, '');
-
-                    let vouchersToDisplay: any[] = Array.isArray(selectedRecord.vouchersList)
-                      ? selectedRecord.vouchersList
-                      : [];
-                    if (vouchersToDisplay.length === 0) {
-                      if (is2D) {
-                        vouchersToDisplay = lottery2D.vouchers.filter(v =>
-                          !v.deletedAt &&
-                          v.status !== 'cancelled' &&
-                          (v.roundId === roundId || (!v.roundId && toLocalDateKey(v.createdAt) === selectedRecord.date))
-                        );
-                      } else if (is3D) {
-                        vouchersToDisplay = lottery3D.vouchers.filter(v =>
-                          !v.deletedAt &&
-                          v.status !== 'cancelled' &&
-                          (v.roundId === roundId || (!v.roundId && toLocalDateKey(v.createdAt) === selectedRecord.date))
-                        );
-                      } else {
-                        vouchersToDisplay = football.slips.filter(s =>
-                          !s.deletedAt &&
-                          s.status !== 'cancelled' &&
-                          (toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt)) === selectedRecord.date
-                        );
-                      }
-                    }
-
-                    if (vouchersToDisplay.length === 0) {
-                      return <p className="p-4 text-center text-slate-400">ဘောင်ချာမှတ်တမ်း မရှိပါ</p>;
-                    }
-
-                    const winNum = selectedRecord.winningResult ? String(selectedRecord.winningResult).trim() : '';
-                    const toddSet = is3D && /^\d{3}$/.test(winNum) && (lottery3D.settings.defaultToddMultiplier ?? 0) > 0
-                      ? new Set(getToddWinningNumbers(winNum))
-                      : null;
-                    const globalRates3DModal = is3D ? (getCustomerCommissionRatesByMode()['3d'] || {}) : undefined;
-                    const roundRates3DModal = is3D ? getAllRoundCustomerCommissions() : undefined;
-
-                    return vouchersToDisplay.map((v: any, index: number) => {
-                      const itemsStr = v.items
-                        ? v.items.map((it: any) => `${it.number}=${it.amount}${it.betType === 'rumble' ? 'R' : ''}`).join(', ')
-                        : (Array.isArray(v.selections) && v.selections.length > 0
-                          ? v.selections.map((sel: any) => `${sel.matchSummary || sel.matchId} (${sel.choiceLabel})`).join(' | ')
-                          : (v.matchesSummary || v.description || '-'));
-                      const hasWonItem = v.items
-                        ? v.items.some((it: any) => it.isWon || it.number === winNum || (toddSet?.has(String(it.number || '').trim()) ?? false))
-                        : (v.status === 'settled' && (v.outcome === 'won' || v.outcome === 'half_won'));
-                      const displayAmount3D = is3D
-                        ? resolveThreeDVoucherTotals({
-                            voucher: v,
-                            roundId: selectedRecord.rawRoundId || v.roundId,
-                            defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
-                            globalRates: globalRates3DModal,
-                            roundRates: roundRates3DModal
-                          }).netPayable
-                        : (v.netPayable || v.subtotal || v.stakeAmount);
-
-                      return (
-                        <div key={v.id || index} className="p-2.5 hover:bg-slate-50 transition-colors flex items-center justify-between text-[11px]">
-                          <div className="min-w-0 pr-2">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold font-mono text-slate-900">{v.voucherNo || v.slipNo}</span>
-                              <span className="text-slate-600 font-medium">({v.customerName || 'အထွေထွေ'})</span>
-                              {hasWonItem && (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 font-black text-[9px] rounded-md">
-                                  <Star className="w-3 h-3 fill-amber-400 text-amber-500 shrink-0" />
-                                  <span>ပေါက်မဲ</span>
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[10px] text-slate-500 font-mono mt-0.5 truncate max-w-xs">
-                              {itemsStr}
-                            </div>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <span className="font-bold font-mono text-slate-900 block">{formatAmount(displayAmount3D, currency)}</span>
-                            <span className={`text-[10px] ${(isFB ? v.status === 'settled' : v.isPaid) ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                              {isFB
-                                ? (v.status === 'settled' ? 'ရှင်းပြီး ✓' : 'ဖွင့်လှစ်ဆဲ')
-                                : (v.isPaid ? 'ရှင်းပြီး ✓' : 'ကြွေးကျန်')}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    });
-                  })()}
-                </div>
-              </div>
-
-              {/* PIN-Protected Deletion Area */}
-              <div className="border-t border-slate-200 pt-3.5 space-y-3">
-                {!isConfirmingDelete ? (
-                  <div className="flex items-center justify-between gap-3 bg-rose-50 border border-rose-200 rounded-xl p-3">
-                    <div>
-                      <h5 className="font-black text-rose-950 text-xs">ဤရှင်းတမ်းမှတ်တမ်းအား ဖျက်သိမ်းလိုပါသလား။</h5>
-                      <p className="text-[10px] text-rose-800 leading-tight">ဖျက်သိမ်းပြီးပါက ဤပွဲစဉ်/ရက်စွဲ၏ အရောင်း၊ အလျော်၊ ဘောင်ချာများအားလုံး အပြီးတိုင် ပျက်သွားမည်ဖြစ်သည်။</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setIsConfirmingDelete(true)}
-                      className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg cursor-pointer transition-colors shadow-2xs shrink-0 active:scale-95"
-                    >
-                      ဖျက်မည်
-                    </button>
-                  </div>
-                ) : (
-                  <div className="bg-slate-50 border border-slate-300 rounded-2xl p-4 space-y-2.5 animate-in fade-in zoom-in-95 duration-150">
-                    <div className="flex items-center gap-2 text-slate-800 font-bold">
-                      <AlertCircle className="w-4 h-4 text-rose-600" />
-                      <span>အပြီးတိုင် ဖျက်သိမ်းရန် ဆက်တင်လျှို့ဝှက်နံပါတ် (Password) လိုအပ်ပါသည်</span>
-                    </div>
-                    
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="password"
-                        placeholder="လျှို့ဝှက်နံပါတ် ရိုက်ထည့်ပါ"
-                        value={deletePassword}
-                        onChange={(e) => { setDeletePassword(e.target.value); setDeleteError(null); }}
-                        className="flex-1 bg-white border border-slate-300 focus:border-rose-500 rounded-xl px-3 py-2 outline-none font-bold text-slate-900 shadow-2xs font-mono"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleDeleteRecord}
-                        className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl cursor-pointer shadow-xs active:scale-95 transition-all"
-                      >
-                        အတည်ပြုဖျက်မည်
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setIsConfirmingDelete(false); setDeletePassword(''); setDeleteError(null); }}
-                        className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl cursor-pointer"
-                      >
-                        မဖျက်တော့ပါ
-                      </button>
-                    </div>
-
-                    {deleteError && (
-                      <p className="text-xs text-rose-600 font-bold animate-pulse flex items-center gap-1">
-                        ⚠️ {deleteError}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Footer */}
-            <div className="bg-slate-50 px-4 py-2.5 border-t border-slate-200 flex justify-end shrink-0">
-              <button
-                type="button"
-                onClick={() => { setSelectedRecord(null); setIsConfirmingDelete(false); setDeletePassword(''); setDeleteError(null); }}
-                className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl cursor-pointer"
-              >
-                ပိတ်မည်
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Password Prompt Modal for Protected Backup Restore */}
-      {isRestorePinModalOpen && (
-        <div className="fixed inset-0 z-[70] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 text-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center mx-auto">
-              <KeyRound className="w-6 h-6" />
-            </div>
-
-            <div className="space-y-1">
-              <h3 className="text-sm font-black text-slate-900">
-                Backup လျှို့ဝှက်နံပါတ် လိုအပ်ပါသည်
-              </h3>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                ဤ Backup ဖိုင်သည် မူလစက်တွင် Password ဖြင့် အကာအကွယ်ပြုလုပ်ထားပါသည်။ ဖိုင်ထုတ်ယူခဲ့သည့် စက်၏ Password (ဂဏန်း ၆ လုံး သို့မဟုတ် စာသား) ကို ရိုက်ထည့်ပေးပါ။
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <input
-                type="password"
-                value={restorePinInput}
-                onChange={(e) => {
-                  setRestorePinInput(e.target.value);
-                  setRestorePinError(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleConfirmRestorePin();
-                }}
-                placeholder="Password ရိုက်ထည့်ပါ"
-                autoFocus
-                className="w-full bg-slate-50 border-2 border-indigo-500 rounded-xl p-2.5 text-center text-sm font-mono font-black text-slate-900 tracking-widest outline-none shadow-2xs"
-              />
-
-              {restorePinError && (
-                <p className="text-xs text-rose-600 font-bold animate-pulse">
-                  ⚠️ {restorePinError}
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                disabled={isDecryptingBackup}
-                onClick={() => {
-                  setIsRestorePinModalOpen(false);
-                  setPendingBackupContent(null);
-                  setRestorePinInput('');
-                  setRestorePinError(null);
-                }}
-                className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 font-bold rounded-xl transition-all cursor-pointer text-xs"
-              >
-                မလုပ်တော့ပါ
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmRestorePin}
-                disabled={restorePinInput.trim().length === 0 || isDecryptingBackup}
-                className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-black rounded-xl transition-all cursor-pointer shadow-xs text-xs"
-              >
-                {isDecryptingBackup ? 'စစ်ဆေးနေပါသည်...' : 'အတည်ပြုသွင်းမည်'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <EmergencyRestoreExplorer
-        isOpen={isRestoreExplorerOpen}
-        onClose={() => setIsRestoreExplorerOpen(false)}
-        onRestored={(msg) => setBackupMsg({ type: 'success', text: msg })}
-      />
-
-      <V2RestoreConfirmModal
-        isOpen={!!v2Pending}
-        inspection={v2Pending?.inspection || null}
-        isRestoring={isExecutingV2Restore}
-        errorMessage={v2RestoreError}
-        onCancel={() => {
-          setV2Pending(null);
-          setV2RestoreError(null);
-        }}
-        onConfirm={handleConfirmSettingsV2Restore}
-      />
     </div>
   );
 };

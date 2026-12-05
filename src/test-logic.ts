@@ -1,8 +1,13 @@
 import { createRestorePoint, restoreFromRestorePoint, generateUUID } from './utils/restorePoints';
 import { getDeviceShortCode } from './utils/deviceId';
-import { evaluateWinnings, getToddWinningNumbers } from './utils/lotteryUtils';
-import { evaluateTwoDWinnings } from './utils/twoDLotteryUtils';
+import { evaluateWinnings, getToddWinningNumbers, parseQuickBetText } from './utils/lotteryUtils';
+import { evaluateTwoDWinnings, parseTwoDBatchInput } from './utils/twoDLotteryUtils';
 import { parseHandicapGoals } from './utils/footballUtils';
+import {
+  saveCommandRules,
+  applyCustomAliasRules,
+  CommandRule
+} from './utils/commandRulesUtils';
 import { runIdMigration, healMigratedReferencesAndBackups } from './utils/idMigration';
 import { runSnapshotMigration } from './utils/snapshotMigration';
 import { purgeSampleAgentsAndPhones } from './utils/tombstoneUtils';
@@ -11,13 +16,25 @@ import { runReadOnlyDataIntegrityAudit } from './utils/dataIntegrityAudit';
 import { runPhonePurgeMigration, MIGRATION_FLAG_KEY } from './utils/migrationUtils';
 import { saveRawClip, readAllRawClips, getRawClips, clearAllRawClips } from './utils/rawClipsUtils';
 import { setUplineCommissionRates, getUplineCommissionRates } from './utils/commissionUtils';
+import * as backupSyncV2 from './utils/backupSyncV2';
 import {
+  V2_ENTITY_KEYS,
+  scrubRaw,
   buildEntities,
   previewRestore,
   applyRestore,
   executeRestoreV2,
   lastImportedKey
 } from './utils/backupSyncV2';
+import {
+  exportPeriodVouchersBackup,
+  restoreSecureMasterBackup
+} from './utils/backupUtils';
+import {
+  filterPeriodDataForExport,
+  buildPeriodVouchersExcelRows,
+  formatLocalDateTimeForExcel
+} from './utils/excelExportUtils';
 import {
   detectRecoverableBackupMirrors,
   recoverFromBackupMirrors,
@@ -1225,6 +1242,437 @@ async function runFullTestSuite() {
       !reconciledDeleted2D.includes('round-2d-2026-12-04-evening') &&
       reconciledDeleted2D.includes('unrelated-deleted-round'),
     'Backup V2 merge replaces local empty auto-shell with settled backup round and clears restored active ID from deleted rounds list'
+  );
+
+  // ----------------------------------------------------
+  // SECTION 12: Full Backup Parity, Zero Auto-Backup, Unified Excel & Period Archive Extras
+  // ----------------------------------------------------
+  console.log('\n--- 12. Full Backup Parity, Unified Excel & Period Archive Tests ---');
+
+  // 12a. V2_ENTITY_KEYS completeness & zero auto-backup exports
+  const expectedFullKeys = [
+    'rhmg_enabled_modes_v1',
+    'active_bookie_mode',
+    'quick_results_banner_visible',
+    'bookie_header_collapsed',
+    'is_2d_rule_confirmed',
+    'is_3d_rule_confirmed',
+    'is_fb_rule_confirmed',
+    'shwe_mingalar_telegram_config',
+    'shwe_mingalar_telegram_orders',
+    'shwe_mingalar_shop_id',
+    'shwe_mingalar_chat_id',
+    'bookie_custom_command_rules_v2',
+    'id_migration_map_v1',
+    'forward_all_3d_cleanup_v1',
+    'restore_point_keep_v1'
+  ];
+  assert(
+    expectedFullKeys.every((k) => V2_ENTITY_KEYS.includes(k)),
+    'V2_ENTITY_KEYS includes all mode, UI preference, Telegram, command rule, migration, and retention keys'
+  );
+  assert(
+    !('runAutoBackupIfDue' in backupSyncV2) &&
+      !('startAutoBackupTimer' in backupSyncV2) &&
+      !('storeAutoBackupFolder' in backupSyncV2) &&
+      !('getAutoBackupFolder' in backupSyncV2),
+    'backupSyncV2 exports zero auto-backup timers or directory handle helpers'
+  );
+
+  // 12b. scrubRaw strips botToken & customerPhone; clean device stays ledgerNotEmpty=false even with UI/Telegram config
+  const scrubbedRaw = scrubRaw(
+    JSON.stringify({
+      botToken: '123456:SECRET_BOT',
+      shopId: 'shop_1',
+      nested: [{ customerName: 'Ko', customerPhone: '099999999' }]
+    })
+  );
+  const scrubbedObj = JSON.parse(scrubbedRaw);
+  assert(
+    !('botToken' in scrubbedObj) &&
+      scrubbedObj.shopId === 'shop_1' &&
+      !('customerPhone' in scrubbedObj.nested[0]) &&
+      scrubbedObj.nested[0].customerName === 'Ko',
+    'scrubRaw removes botToken and customerPhone recursively while keeping non-secret fields'
+  );
+
+  mockStorage.clear();
+  mockStorage.setItem('rhmg_enabled_modes_v1', JSON.stringify(['2d', '3d']));
+  mockStorage.setItem('active_bookie_mode', '2d');
+  mockStorage.setItem('quick_results_banner_visible', 'true');
+  mockStorage.setItem('bookie_header_collapsed', 'false');
+  mockStorage.setItem('is_2d_rule_confirmed', 'true');
+  mockStorage.setItem('shwe_mingalar_telegram_config', JSON.stringify({ botToken: 'LOCAL_SECRET_TOKEN', enabled: true }));
+  const builtFull = buildEntities();
+  assert(
+    Boolean(builtFull['rhmg_enabled_modes_v1']) &&
+      builtFull['active_bookie_mode'] === '2d' &&
+      !('botToken' in JSON.parse(builtFull['shwe_mingalar_telegram_config'] || '{}')),
+    'buildEntities captures mode/UI/Telegram keys and scrubs botToken'
+  );
+  const cleanDevicePreview = previewRestore({
+    '2d_ledger_vouchers_v1': JSON.stringify([{ id: 'v-inc', roundId: 'r1', subtotal: 500 }])
+  });
+  assert(
+    cleanDevicePreview.ledgerNotEmpty === false,
+    'previewRestore treats device with only UI/mode/Telegram config flags as clean (ledgerNotEmpty=false)'
+  );
+
+  // 12c. applyRestore 'replace' preserves local botToken when backup lacks it; 'merge' merges Telegram orders by numeric timestamp, command rules by id, and id_migration_map_v1
+  applyRestore(
+    {
+      shwe_mingalar_telegram_config: JSON.stringify({ enabled: true, shopName: 'Shwe Shop' })
+    },
+    'replace'
+  );
+  const restoredTgCfg = JSON.parse(mockStorage.getItem('shwe_mingalar_telegram_config') || '{}');
+  assert(
+    restoredTgCfg.botToken === 'LOCAL_SECRET_TOKEN' && restoredTgCfg.shopName === 'Shwe Shop',
+    'applyRestore replace preserves local botToken when backup lacks botToken'
+  );
+
+  mockStorage.clear();
+  saveTelegramOrders([
+    {
+      id: 'tg-ord-1',
+      senderName: 'Local Sender',
+      orderType: 'text',
+      category: '2d',
+      rawText: '12=500',
+      parsedItems: [{ number: '12', amount: 500, isRumble: false, originalRaw: '12=500' }],
+      totalAmount: 500,
+      status: 'pending_review',
+      timestamp: 1700000001000
+    }
+  ]);
+  mockStorage.setItem(
+    'bookie_custom_command_rules_v2',
+    JSON.stringify([{ id: 'rule-local', keyword: 'အပူး', numbers: ['00', '11'], updatedAt: '2026-12-01T00:00:00Z' }])
+  );
+  mockStorage.setItem('id_migration_map_v1', JSON.stringify({ old_a: 'uuid_a' }));
+
+  applyRestore(
+    {
+      shwe_mingalar_telegram_orders: JSON.stringify([
+        {
+          id: 'tg-ord-1',
+          senderName: 'Local Sender',
+          orderType: 'text',
+          category: '2d',
+          rawText: '12=500',
+          parsedItems: [{ number: '12', amount: 500, isRumble: false, originalRaw: '12=500' }],
+          totalAmount: 500,
+          status: 'approved',
+          voucherId: 'v-merged-1',
+          timestamp: 1700000009000
+        },
+        {
+          id: 'tg-ord-2',
+          senderName: 'New Sender',
+          orderType: 'text',
+          category: '3d',
+          rawText: '123=1000',
+          parsedItems: [{ number: '123', amount: 1000, isRumble: false, originalRaw: '123=1000' }],
+          totalAmount: 1000,
+          status: 'pending_review',
+          timestamp: 1700000005000
+        }
+      ]),
+      bookie_custom_command_rules_v2: JSON.stringify([
+        { id: 'rule-inc', keyword: 'ပါဝါ', numbers: ['05', '50'], updatedAt: '2026-12-02T00:00:00Z' }
+      ]),
+      id_migration_map_v1: JSON.stringify({ old_b: 'uuid_b' })
+    },
+    'merge'
+  );
+  const mergedOrders = JSON.parse(mockStorage.getItem('shwe_mingalar_telegram_orders') || '[]');
+  const mergedOrd1 = mergedOrders.find((o: any) => o.id === 'tg-ord-1');
+  const mergedRules = JSON.parse(mockStorage.getItem('bookie_custom_command_rules_v2') || '[]');
+  const mergedMigMap = JSON.parse(mockStorage.getItem('id_migration_map_v1') || '{}');
+  assert(
+    mergedOrders.length === 2 &&
+      mergedOrd1?.status === 'approved' &&
+      mergedOrd1?.voucherId === 'v-merged-1' &&
+      mergedRules.length === 2 &&
+      mergedMigMap.old_a === 'uuid_a' &&
+      mergedMigMap.old_b === 'uuid_b',
+    'applyRestore merge combines Telegram orders by numeric timestamp, custom command rules by id, and id_migration_map_v1'
+  );
+
+  // 12d. excelExportUtils: filterPeriodDataForExport & buildPeriodVouchersExcelRows
+  mockStorage.clear();
+  saveStoredData('shwe_customer_commission_rates_v2', { '3d': { 'Daw Mya 3D': 15 } });
+  const round2DInRange: any = {
+    id: 'r2d-in',
+    name: '2026-12-04 Morning',
+    drawDate: '2026-12-04',
+    session: 'morning',
+    status: 'open',
+    multiplier: 85
+  };
+  const round3DInRange: any = {
+    id: 'r3d-in',
+    name: '2026-12-01 3D',
+    drawDate: '2026-12-01',
+    status: 'settled',
+    winningNumber: '123',
+    multiplier: 700
+  };
+  const excelSampleV2D: any[] = [
+    {
+      id: 'ex-2d-1',
+      roundId: 'r2d-in',
+      voucherNo: '2D-EX1',
+      customerName: 'U Aung',
+      items: [{ number: '24', amount: 1000, betType: 'straight' }],
+      subtotal: 1000,
+      discountPercent: 10,
+      discountAmount: 100,
+      netPayable: 900,
+      createdAt: '2026-12-03T18:00:00.000Z', // matches by round.drawDate (2026-12-04), not raw UTC date
+      isPaid: true,
+      status: 'active'
+    },
+    {
+      id: 'ex-2d-del',
+      roundId: 'r2d-in',
+      voucherNo: '2D-DEL',
+      customerName: 'Skip',
+      items: [{ number: '11', amount: 500, betType: 'straight' }],
+      subtotal: 500,
+      createdAt: '2026-12-04T03:00:00.000Z',
+      deletedAt: '2026-12-04T03:05:00.000Z',
+      status: 'cancelled'
+    }
+  ];
+  const excelSampleV3D: any[] = [
+    {
+      id: 'ex-3d-1',
+      roundId: 'r3d-in',
+      voucherNo: '3D-EX1',
+      customerName: 'Daw Mya 3D',
+      items: [{ number: '123', amount: 2000, betType: 'straight', isWon: true }],
+      subtotal: 2000,
+      createdAt: '2026-12-01T08:30:00.000Z',
+      isPaid: false,
+      status: 'settled'
+    }
+  ];
+  const filteredEx = filterPeriodDataForExport({
+    mode: 'all',
+    startDate: '2026-12-01',
+    endDate: '2026-12-04',
+    rounds3D: [round3DInRange],
+    vouchers3D: excelSampleV3D,
+    forwardSlips3D: [{ id: 'fw3-1', roundId: 'r3d-in', slipNo: 'FW3-1', items: [], totalAmount: 500, createdAt: '2026-12-01T09:00:00Z' } as any],
+    rounds2D: [round2DInRange],
+    vouchers2D: excelSampleV2D,
+    forwardSlips2D: [{ id: 'fw2-1', roundId: 'r2d-in', slipNo: 'FW2-1', items: [], totalAmount: 300, createdAt: '2026-12-04T05:00:00Z' } as any],
+    slipsFB: []
+  });
+  const builtRows = buildPeriodVouchersExcelRows({
+    mode: 'all',
+    startDate: '2026-12-01',
+    endDate: '2026-12-04',
+    rounds3D: [round3DInRange],
+    vouchers3D: excelSampleV3D,
+    rounds2D: [round2DInRange],
+    vouchers2D: excelSampleV2D,
+    slipsFB: [],
+    defaultCustomerDiscount3D: 0,
+    writeFile: false
+  });
+  const formattedLocalDt = formatLocalDateTimeForExcel('2026-12-01T08:30:00.000Z');
+  const row3D = builtRows.rows.find((r) => r['ဘောင်ချာအမှတ်'] === '3D-EX1');
+  assert(
+    filteredEx.vouchers2D.length === 1 &&
+      filteredEx.vouchers3D.length === 1 &&
+      filteredEx.rounds2D.length === 1 &&
+      filteredEx.rounds3D.length === 1 &&
+      filteredEx.forwards2D.length === 1 &&
+      filteredEx.forwards3D.length === 1 &&
+      builtRows.rows.length === 2 &&
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(formattedLocalDt) &&
+      row3D?.['အောက်လက်ကော်မရှင် (ကျပ်)'] === 300 &&
+      row3D?.['အမှန်ပေးငွေ (ကျပ်)'] === 1700,
+    'filterPeriodDataForExport & buildPeriodVouchersExcelRows filter by drawDate, exclude deleted/cancelled, format YYYY-MM-DD HH:mm, and resolve 3D rates'
+  );
+
+  // 12e. Period Vouchers Archive (.rhmg) export & restore round-trip with extras (rounds/forwards/matches/leagues) and phone scrubbing
+  mockStorage.clear();
+  const archiveString = await exportPeriodVouchersBackup(
+    [{ ...excelSampleV3D[0], customerPhone: '097777777' }],
+    [{ ...excelSampleV2D[0], customerPhone: '098888888' }],
+    [{ id: 'fb-arc-1', roundDate: '2026-12-04', slipNo: 'FB-A1', customerName: 'Ko FB', customerPhone: '096666666', stakeAmount: 1000, netPayable: 1000, selections: [], createdAt: '2026-12-04T10:00:00Z' }],
+    '2026-12-01_2026-12-04',
+    '123456',
+    {
+      rounds3D: [round3DInRange],
+      rounds2D: [round2DInRange],
+      forwards3D: [{ id: 'fw3-arc', roundId: 'r3d-in', slipNo: 'FW3-ARC', items: [], totalAmount: 400, createdAt: '2026-12-01T09:00:00Z' }],
+      forwards2D: [{ id: 'fw2-arc', roundId: 'r2d-in', slipNo: 'FW2-ARC', items: [], totalAmount: 200, createdAt: '2026-12-04T05:00:00Z' }],
+      forwardsFB: [{ id: 'fwfb-arc', roundDate: '2026-12-04', slipNo: 'FWFB-ARC', totalAmount: 500, createdAt: '2026-12-04T11:00:00Z' }],
+      matchesFB: [{ id: 'm-arc-1', matchDate: '2026-12-04', league: 'EPL', homeTeam: 'Arsenal', awayTeam: 'Chelsea' }],
+      leaguesFB: [{ id: 'lg-arc-1', name: 'EPL' }]
+    }
+  );
+  const archiveRestoreRes = await restoreSecureMasterBackup(archiveString, '123456');
+  const arcVouchers2D = JSON.parse(mockStorage.getItem(STORAGE_KEYS.VOUCHERS_2D) || '[]');
+  const arcRounds2D = JSON.parse(mockStorage.getItem(STORAGE_KEYS.ROUNDS_2D) || '[]');
+  const arcFwds3D = JSON.parse(mockStorage.getItem(STORAGE_KEYS.FORWARD_SLIPS) || '[]');
+  const arcMatchesFB = JSON.parse(mockStorage.getItem(STORAGE_KEYS.MATCHES_FOOTBALL) || '[]');
+  const arcLeaguesFB = JSON.parse(mockStorage.getItem(STORAGE_KEYS.LEAGUES_FOOTBALL) || '[]');
+  assert(
+    archiveRestoreRes.success === true &&
+      arcVouchers2D.length === 1 &&
+      !('customerPhone' in arcVouchers2D[0]) &&
+      arcRounds2D.length === 1 &&
+      arcRounds2D[0].id === 'r2d-in' &&
+      arcFwds3D.length === 1 &&
+      arcFwds3D[0].id === 'fw3-arc' &&
+      arcMatchesFB.length === 1 &&
+      arcLeaguesFB.length === 1,
+    'SHWE_MINGALAR_VOUCHERS_ARCHIVE round-trip restores vouchers, rounds, forwards, matches & leagues while scrubbing customerPhone'
+  );
+
+  // ----------------------------------------------------
+  // SECTION 13: Executable Custom Command Rules (2D, 3D, Football)
+  // ----------------------------------------------------
+  console.log('\n--- 13. Executable Custom Command Rules Tests ---');
+  mockStorage.clear();
+  const customRulesFixture: CommandRule[] = [
+    {
+      id: 'cust-2d-set',
+      module: '2d',
+      name: 'မွေးဂဏန်း',
+      syntaxPattern: 'မွေးဂဏန်း [ကြေး]',
+      exampleInput: 'မွေးဂဏန်း 500',
+      exampleOutput: '12, 34',
+      description: 'Birth set',
+      isCustom: true,
+      isEnabled: true,
+      category: 'custom',
+      ruleAction: 'number_set',
+      triggerKeyword: 'မွေးဂဏန်း',
+      targetNumbers: ['12', '34'],
+      defaultAmount: 500,
+      isRumble: false
+    },
+    {
+      id: 'cust-2d-alias',
+      module: '2d',
+      name: 'Break Alias',
+      syntaxPattern: 'bk -> ဘရိတ်',
+      exampleInput: '5 bk 1000',
+      exampleOutput: '5 ဘရိတ် 1000',
+      description: 'Break alias',
+      isCustom: true,
+      isEnabled: true,
+      category: 'custom',
+      ruleAction: 'alias_replace',
+      triggerKeyword: 'bk',
+      replacementText: 'ဘရိတ်'
+    },
+    {
+      id: 'cust-3d-set',
+      module: '3d',
+      name: 'Lucky 3D',
+      syntaxPattern: 'lucky3 [ကြေး]',
+      exampleInput: 'lucky3 500',
+      exampleOutput: '123, 456 R',
+      description: 'Lucky 3D rumble set',
+      isCustom: true,
+      isEnabled: true,
+      category: 'custom',
+      ruleAction: 'number_set',
+      triggerKeyword: 'lucky3',
+      targetNumbers: ['123', '456'],
+      defaultAmount: 1000,
+      isRumble: true
+    },
+    {
+      id: 'cust-3d-alias',
+      module: '3d',
+      name: 'Pat Alias',
+      syntaxPattern: 'pat -> R',
+      exampleInput: '789 pat 300',
+      exampleOutput: '789 R 300',
+      description: '3D rumble alias',
+      isCustom: true,
+      isEnabled: true,
+      category: 'custom',
+      ruleAction: 'alias_replace',
+      triggerKeyword: 'pat',
+      replacementText: 'R'
+    },
+    {
+      id: 'cust-fb-alias',
+      module: 'football',
+      name: 'Man Utd Alias',
+      syntaxPattern: 'မန် -> Manchester United',
+      exampleInput: 'မန် Over 5000',
+      exampleOutput: 'Manchester United Over 5000',
+      description: 'FB team alias',
+      isCustom: true,
+      isEnabled: true,
+      category: 'custom',
+      ruleAction: 'alias_replace',
+      triggerKeyword: 'မန်',
+      replacementText: 'Manchester United'
+    }
+  ];
+  saveCommandRules(customRulesFixture);
+
+  const res2DInline = parseTwoDBatchInput('မွေးဂဏန်း 1000', 0) as any[];
+  const res2DDefault = parseTwoDBatchInput('မွေးဂဏန်း', 0) as any[];
+  const res2DRatio = parseTwoDBatchInput('မွေးဂဏန်း 800/200', 0) as any[];
+  const res2DRumble = parseTwoDBatchInput('မွေးဂဏန်း R 300', 0) as any[];
+  assert(
+    res2DInline.length === 2 &&
+      res2DInline.every((it) => it.amount === 1000) &&
+      res2DDefault.length === 2 &&
+      res2DDefault.every((it) => it.amount === 500) &&
+      res2DRatio.length === 4 &&
+      res2DRatio.filter((it) => !it.isRumble).every((it) => it.amount === 800) &&
+      res2DRatio.filter((it) => it.isRumble).every((it) => it.amount === 200) &&
+      res2DRumble.length === 4 &&
+      res2DRumble.every((it) => it.amount === 300 && it.isRumble),
+    'Custom 2D number_set rule expands inline amount, rule defaultAmount, split ratio (800/200), and R modifier'
+  );
+
+  const res2DAlias = parseTwoDBatchInput('5 bk 1000', 0) as any[];
+  assert(
+    res2DAlias.length === 10 && res2DAlias.every((it) => it.amount === 1000),
+    'Custom 2D alias_replace rule ("bk" -> "ဘရိတ်") expands 10 break numbers cleanly'
+  );
+
+  const res3DSetInline = parseQuickBetText('lucky3 500', 0);
+  const res3DSetDefault = parseQuickBetText('lucky3', 0);
+  const res3DAlias = parseQuickBetText('789 pat 300', 0);
+  assert(
+    res3DSetInline.items.length === 12 &&
+      res3DSetInline.items.every((it) => it.amount === 500 && it.isRumble) &&
+      res3DSetDefault.items.length === 12 &&
+      res3DSetDefault.items.every((it) => it.amount === 1000) &&
+      res3DAlias.items.length === 6 &&
+      res3DAlias.items.every((it) => it.amount === 300 && it.isRumble),
+    'Custom 3D number_set (with isRumble + defaultAmount) and alias_replace rules execute accurately'
+  );
+
+  const fbExpanded = applyCustomAliasRules('မန် Over 5000', 'football');
+  assert(
+    fbExpanded === 'Manchester United Over 5000',
+    'Custom Football alias_replace rule expands shorthand team name'
+  );
+
+  // Disabled custom rule must be ignored
+  saveCommandRules(
+    customRulesFixture.map((r) => (r.id === 'cust-2d-set' ? { ...r, isEnabled: false } : r))
+  );
+  const resDisabled = parseTwoDBatchInput('မွေးဂဏန်း 500', 0) as any[];
+  assert(
+    resDisabled.length === 0,
+    'Disabled custom rule (isEnabled=false) is ignored by parser'
   );
 
   console.log(`\n====================================================`);

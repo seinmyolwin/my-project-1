@@ -11,6 +11,11 @@ import {
   BetType
 } from '../types';
 import { generateUUID } from './restorePoints';
+import {
+  applyCustomAliasRules,
+  tryExpandCustomNumberSetRule,
+  textContainsCustomRule
+} from './commandRulesUtils';
 
 /**
  * Check if a 2D round is closed based on round status (Only returns true if closed or settled, no auto-closing by time/date)
@@ -275,9 +280,9 @@ export function parseTwoDBatchInput(
     const s = input.trim();
     if (!s) return '';
 
-    // Standalone text-only lines with no digits: keep only if it contains a valid no-digit 2D pattern keyword
+    // Standalone text-only lines with no digits: keep if it contains a valid no-digit 2D pattern or custom rule keyword
     if (!/\d/.test(s)) {
-      if (/(?:အပူး|ပါဝါ|နက္ခတ်|ညီကို|စုံစုံ|မမ|စုံမ|မစုံ)/.test(s)) {
+      if (/(?:အပူး|ပါဝါ|နက္ခတ်|ညီကို|စုံစုံ|မမ|စုံမ|မစုံ)/.test(s) || textContainsCustomRule(s, '2d')) {
         return s;
       }
       return '';
@@ -327,7 +332,12 @@ export function parseTwoDBatchInput(
       return (upToLastDigit + rumbleMatch[0]).trim();
     }
 
-    // 4. Everything else after the last digit is trailing text / name / short name -> drop it
+    // 4. Preserve custom rule keywords appearing after digits (e.g. "500 မွေးဂဏန်း")
+    if (textContainsCustomRule(afterLastDigit, '2d')) {
+      return s;
+    }
+
+    // 5. Everything else after the last digit is trailing text / name / short name -> drop it
     return upToLastDigit;
   };
 
@@ -336,7 +346,10 @@ export function parseTwoDBatchInput(
   const isNumbersOnlySegment = (s: string): boolean => {
     const trimmed = s.trim();
     if (!trimmed) return false;
-    if (/(?:ခွေ|အပူး|ပါဝါ|နက္ခတ်|ညီကို|အပါ|ပါ|ထိပ်|ထိတ်|ပိတ်|ရှေ့|နောက်|ဘရိတ်|စုံ|မ|[bBhHtT])/.test(trimmed)) {
+    if (
+      /(?:ခွေ|အပူး|ပါဝါ|နက္ခတ်|ညီကို|အပါ|ပါ|ထိပ်|ထိတ်|ပိတ်|ရှေ့|နောက်|ဘရိတ်|စုံ|မ|[bBhHtT])/.test(trimmed) ||
+      textContainsCustomRule(trimmed, '2d')
+    ) {
       return false;
     }
     if (/\d{3,}|@\d+|(?:r|R|အာ|ပတ်လည်|ပတ်)\s*\d+/.test(trimmed)) {
@@ -358,7 +371,8 @@ export function parseTwoDBatchInput(
   const lines: string[] = [];
   let pendingNumSegments: string[] = [];
   for (const rawSeg of rawSegments) {
-    const seg = stripTrailingNonBetText(rawSeg);
+    const aliasedSeg = applyCustomAliasRules(rawSeg, '2d');
+    const seg = stripTrailingNonBetText(aliasedSeg);
     if (!seg) continue;
     if (isNumbersOnlySegment(seg)) {
       pendingNumSegments.push(seg);
@@ -413,7 +427,10 @@ export function parseTwoDBatchInput(
   };
 
   function processSingleLine(rawInputLine: string) {
-    const trimmedInput = rawInputLine.replace(/[.,\-=/]+$/, '').trim();
+    const trimmedInput = applyCustomAliasRules(
+      rawInputLine.replace(/[.,\-=/]+$/, '').trim(),
+      '2d'
+    );
     if (!trimmedInput) return;
 
     // Split independent comma-separated clauses ONLY when EVERY clause has its own explicit bet amount
@@ -428,6 +445,30 @@ export function parseTwoDBatchInput(
 
     const line = stripTrailingNonBetText(trimmedInput).replace(/[.,\-=/]+$/, '').trim();
     if (!line) return;
+
+    // Custom 'number_set' Command Rules (e.g. "မွေးဂဏန်း 500", "မွေးဂဏန်း 500/200")
+    const customExpansion = tryExpandCustomNumberSetRule(line, '2d', defaultAmount);
+    if (customExpansion.matched) {
+      if (customExpansion.warning) {
+        warnings.push(customExpansion.warning);
+        return;
+      }
+      customExpansion.items.forEach((it) => {
+        items.push({
+          id: `batch-${generateUUID()}`,
+          number: it.number,
+          amount: it.amount,
+          isRumble: it.isRumble,
+          betType: it.betType,
+          groupId: it.groupId,
+          originalNumber: it.originalNumber,
+          originalAmount: it.originalAmount,
+          permutations: it.permutations,
+          originalInput: it.originalInput
+        });
+      });
+      return;
+    }
 
     // Pattern 0C: Chained equals (single or multi-segment: e.g. "52=57=58=500", "12=34=500=56=78=300", "52=7000r3000")
     if (line.includes('=')) {

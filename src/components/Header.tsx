@@ -13,7 +13,6 @@ import {
   TrendingUp,
   ShieldAlert,
   HelpCircle,
-  Database,
   Trophy,
   Sliders,
   Layers,
@@ -50,7 +49,6 @@ interface HeaderProps {
   onOpenRoundManager: () => void;
   onOpenLimitsManager: () => void;
   onOpenForwardModal: () => void;
-  onOpenBackupModal: () => void;
   onOpenHelp: () => void;
   onOpenStatements?: () => void;
   onOpenPreviousResults?: () => void;
@@ -72,7 +70,6 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenRoundManager,
   onOpenLimitsManager,
   onOpenForwardModal,
-  onOpenBackupModal,
   onOpenHelp,
   onOpenStatements,
   onOpenPreviousResults,
@@ -355,17 +352,6 @@ export const Header: React.FC<HeaderProps> = ({
                     )}
                   </button>
                 )}
-
-                {/* Backup & Restore Modal Trigger */}
-                <button
-                  type="button"
-                  onClick={onOpenBackupModal}
-                  className="px-2 sm:px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold rounded-xl flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                  title="ဖိုင်သီးသန့် သိမ်းဆည်းရန်/ပြန်သွင်းရန်"
-                >
-                  <Database className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                  <span className="hidden md:inline">Backup</span>
-                </button>
 
                 {/* Refresh / Update Button */}
                 <button

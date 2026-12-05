@@ -19,10 +19,13 @@ import { useFootball } from '../../context/FootballContext';
 import { FootballBetSelection, FootballSlip, FootballMatch } from '../../types';
 import { formatAmount, convertMyanmarToEnglishDigits } from '../../utils/lotteryUtils';
 import { safeRound } from '../../utils/moneyUtils';
+import { applyCustomAliasRules } from '../../utils/commandRulesUtils';
 
 interface FootballSlipEntryViewProps {
   onSlipCreated: (slip: FootballSlip) => void;
   onOpenCommandRules?: () => void;
+  externalCartBatch?: { nonce: number; items: any[] } | null;
+  onExternalCartConsumed?: () => void;
 }
 
 const isMatchExpired = (match: FootballMatch): boolean => {
@@ -51,7 +54,9 @@ const isMatchExpired = (match: FootballMatch): boolean => {
 
 export const FootballSlipEntryView: React.FC<FootballSlipEntryViewProps> = ({
   onSlipCreated,
-  onOpenCommandRules
+  onOpenCommandRules,
+  externalCartBatch,
+  onExternalCartConsumed
 }) => {
   const { settings, matches, activeDate, addSlip } = useFootball();
   const isMyanmar = settings.language === 'my';
@@ -68,6 +73,117 @@ export const FootballSlipEntryView: React.FC<FootballSlipEntryViewProps> = ({
 
   // Selected match legs
   const [selections, setSelections] = useState<FootballBetSelection[]>([]);
+  const lastConsumedExternalNonceRef = React.useRef<number>(0);
+
+  // Helper to resolve a team/type string into a FootballBetSelection against active fixtures
+  const resolveMatchPick = React.useCallback(
+    (teamQueryRaw: string, pickType: 'Over' | 'Under' | 'Body', isAwayHint: boolean = false): FootballBetSelection | null => {
+      const expandedTeam = applyCustomAliasRules(teamQueryRaw, 'football');
+      const targetQuery = expandedTeam
+        .replace(/over|under|အပေါ်|အောက်|body|away/gi, '')
+        .trim()
+        .toLowerCase();
+      if (!targetQuery) return null;
+
+      const matched = matches.find((m) => {
+        if (isMatchExpired(m)) return false;
+        const h = m.homeTeam.toLowerCase();
+        const a = m.awayTeam.toLowerCase();
+        return (
+          h.includes(targetQuery) ||
+          a.includes(targetQuery) ||
+          targetQuery.includes(h) ||
+          targetQuery.includes(a)
+        );
+      });
+      if (!matched) return null;
+
+      let betType: 'body_home' | 'body_away' | 'over' | 'under' = 'body_home';
+      let odds = matched.bodyOdds;
+      let choiceLabel = `${matched.homeTeam} (Body)`;
+      let lineDescription = `အကြော ${matched.handicapValue}`;
+
+      if (pickType === 'Over') {
+        betType = 'over';
+        odds = matched.goalOdds;
+        choiceLabel = `ဂိုးပေါင်း အပေါ် (${matched.overUnderValue})`;
+        lineDescription = `ဂိုးပေါင်း ${matched.overUnderValue}`;
+      } else if (pickType === 'Under') {
+        betType = 'under';
+        odds = matched.goalOdds;
+        choiceLabel = `ဂိုးပေါင်း အောက် (${matched.overUnderValue})`;
+        lineDescription = `ဂိုးပေါင်း ${matched.overUnderValue}`;
+      } else if (isAwayHint || matched.awayTeam.toLowerCase().includes(targetQuery)) {
+        betType = 'body_away';
+        odds = matched.bodyOdds;
+        choiceLabel = `${matched.awayTeam} (Body)`;
+      }
+
+      return {
+        matchId: matched.id,
+        matchSummary: `${matched.homeTeam} vs ${matched.awayTeam}`,
+        league: matched.league,
+        betType,
+        choiceLabel,
+        lineDescription,
+        odds,
+        outcome: 'pending'
+      };
+    },
+    [matches]
+  );
+
+  // Consume external cart items sent from CommandRulesModal
+  useEffect(() => {
+    if (
+      !externalCartBatch ||
+      externalCartBatch.nonce === lastConsumedExternalNonceRef.current ||
+      !Array.isArray(externalCartBatch.items) ||
+      externalCartBatch.items.length === 0
+    ) {
+      return;
+    }
+    lastConsumedExternalNonceRef.current = externalCartBatch.nonce;
+
+    const newPicks: FootballBetSelection[] = [];
+    let detectedStake = 0;
+
+    externalCartBatch.items.forEach((it: any) => {
+      const teamRaw = String(it?.team || '');
+      const typeRaw: 'Over' | 'Under' | 'Body' =
+        it?.type === 'Over' ? 'Over' : it?.type === 'Under' ? 'Under' : 'Body';
+      const pick = resolveMatchPick(teamRaw, typeRaw, /away/i.test(teamRaw));
+      if (pick && !newPicks.some((p) => p.matchId === pick.matchId)) {
+        newPicks.push(pick);
+      }
+      if (Number(it?.amount) > 0) {
+        detectedStake = Number(it.amount);
+      }
+    });
+
+    if (newPicks.length > 0) {
+      setSelections((prev) => {
+        const existingIds = new Set(newPicks.map((p) => p.matchId));
+        return [...prev.filter((s) => !existingIds.has(s.matchId)), ...newPicks];
+      });
+      if (detectedStake > 0) {
+        setStakeAmount(String(detectedStake));
+      }
+      setCommandFeedback(`လမ်းညွှန်မှ (${newPicks.length}) ပွဲ ရွေးချယ်ပြီးပါပြီ!`);
+      setTimeout(() => setCommandFeedback(null), 4000);
+    } else {
+      setIsQuickCommandOpen(true);
+      setCommandText(
+        externalCartBatch.items
+          .map((it: any) => `${it?.team || ''} ${it?.type && it.type !== 'Body' ? it.type + ' ' : ''}${it?.amount || ''}`.trim())
+          .filter(Boolean)
+          .join('\n')
+      );
+      setCommandFeedback('လက်ရှိပွဲစဉ်များထဲ ကိုက်ညီသော အသင်းမတွေ့ပါ — အသင်းအမည်ကို စစ်ဆေးပါ');
+    }
+
+    onExternalCartConsumed?.();
+  }, [externalCartBatch, resolveMatchPick, onExternalCartConsumed]);
 
   // Process text commands for football
   const handleProcessCommandText = () => {
@@ -77,16 +193,15 @@ export const FootballSlipEntryView: React.FC<FootballSlipEntryViewProps> = ({
     const newPicks: FootballBetSelection[] = [];
     let detectedStake = 0;
 
-    for (const line of lines) {
+    for (const rawLine of lines) {
+      const line = applyCustomAliasRules(rawLine, 'football');
       const tokens = line.split(/\s+/).filter(Boolean);
       if (tokens.length === 0) continue;
 
-      let lineStake = 0;
       let textWithoutStake = line;
       const lastToken = tokens[tokens.length - 1];
       const parsedAmt = parseInt(lastToken, 10);
       if (!isNaN(parsedAmt) && parsedAmt > 0 && lastToken.length >= 3) {
-        lineStake = parsedAmt;
         detectedStake = parsedAmt;
         textWithoutStake = tokens.slice(0, tokens.length - 1).join(' ');
       }
@@ -94,50 +209,14 @@ export const FootballSlipEntryView: React.FC<FootballSlipEntryViewProps> = ({
       const isOver = /over|အပေါ်/i.test(textWithoutStake);
       const isUnder = /under|အောက်/i.test(textWithoutStake);
       const isAwayBody = /away/i.test(textWithoutStake);
-      const targetQuery = textWithoutStake.replace(/over|under|အပေါ်|အောက်|body/gi, '').trim().toLowerCase();
+      const pick = resolveMatchPick(
+        textWithoutStake,
+        isOver ? 'Over' : isUnder ? 'Under' : 'Body',
+        isAwayBody
+      );
 
-      const matched = matches.find(m => {
-        if (isMatchExpired(m)) return false;
-        const h = m.homeTeam.toLowerCase();
-        const a = m.awayTeam.toLowerCase();
-        return h.includes(targetQuery) || a.includes(targetQuery) ||
-               targetQuery.includes(h) || targetQuery.includes(a);
-      });
-
-      if (matched) {
-        let betType: 'body_home' | 'body_away' | 'over' | 'under' = 'body_home';
-        let odds = matched.bodyOdds;
-        let choiceLabel = `${matched.homeTeam} (Body)`;
-        let lineDescription = `အကြော ${matched.handicapValue}`;
-
-        if (isOver) {
-          betType = 'over';
-          odds = matched.goalOdds;
-          choiceLabel = `ဂိုးပေါင်း အပေါ် (${matched.overUnderValue})`;
-          lineDescription = `ဂိုးပေါင်း ${matched.overUnderValue}`;
-        } else if (isUnder) {
-          betType = 'under';
-          odds = matched.goalOdds;
-          choiceLabel = `ဂိုးပေါင်း အောက် (${matched.overUnderValue})`;
-          lineDescription = `ဂိုးပေါင်း ${matched.overUnderValue}`;
-        } else if (isAwayBody || matched.awayTeam.toLowerCase().includes(targetQuery)) {
-          betType = 'body_away';
-          odds = matched.bodyOdds;
-          choiceLabel = `${matched.awayTeam} (Body)`;
-        }
-
-        if (!newPicks.some(p => p.matchId === matched.id)) {
-          newPicks.push({
-            matchId: matched.id,
-            matchSummary: `${matched.homeTeam} vs ${matched.awayTeam}`,
-            league: matched.league,
-            betType,
-            choiceLabel,
-            lineDescription,
-            odds,
-            outcome: 'pending'
-          });
-        }
+      if (pick && !newPicks.some((p) => p.matchId === pick.matchId)) {
+        newPicks.push(pick);
       }
     }
 
@@ -154,7 +233,7 @@ export const FootballSlipEntryView: React.FC<FootballSlipEntryViewProps> = ({
       setCommandText('');
       setIsQuickCommandOpen(false);
     } else {
-      alert(isMyanmar ? 'ကိုက်ညီသော ပွဲစဉ် ရှာမတွေ့ပါ (အသင်းအမည်ကို စစ်ဆေးပါ)' : 'No matching matches found');
+      setCommandFeedback(isMyanmar ? 'ကိုက်ညီသော ပွဲစဉ် ရှာမတွေ့ပါ (အသင်းအမည်ကို စစ်ဆေးပါ)' : 'No matching matches found');
     }
   };
 
