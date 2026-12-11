@@ -416,6 +416,16 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [settings.defaultMultiplier, settings.defaultCommissionRate]);
 
   const updateRound = useCallback((roundId: string, data: Partial<TwoDDrawRound>) => {
+    const existingTarget = rawRounds.find(r => r.id === roundId && !(r as any).deletedAt);
+    if (existingTarget) {
+      assertDateOpen('2D', existingTarget.drawDate, '2D ပွဲစဉ် ပြင်ဆင်ခြင်း');
+      if (data.drawDate && data.drawDate !== existingTarget.drawDate) {
+        assertDateOpen('2D', data.drawDate, '2D ပွဲစဉ် ရက်စွဲပြောင်းခြင်း');
+      }
+    } else {
+      assertDateOpen('2D', dateOfRound('2D', roundId), '2D ပွဲစဉ် ပြင်ဆင်ခြင်း');
+    }
+
     const todayStr = getLocalDateString();
     const now = new Date();
     const nowIso = now.toISOString();
@@ -433,9 +443,9 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
         let nextReopened = data.reopenedForEdit;
         if (nextReopened === undefined) {
-          if (data.status === 'open' && isPastSchedule) {
+          if (nextStatus === 'open' && isPastSchedule) {
             nextReopened = true;
-          } else if (data.status === 'closed' || data.status === 'settled') {
+          } else if (nextStatus === 'closed' || nextStatus === 'settled') {
             nextReopened = false;
           } else {
             nextReopened = r.reopenedForEdit;
@@ -444,7 +454,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
         return { ...r, ...data, status: nextStatus, reopenedForEdit: nextReopened, updatedAt: nowIso };
       })
     );
-  }, []);
+  }, [rawRounds]);
 
   const deleteRound = useCallback((roundId: string, reason: string = 'round-deleted') => {
     assertDateOpen('2D', dateOfRound('2D', roundId), 'ပွဲစဉ်ဖျက်ခြင်း');
@@ -744,8 +754,8 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [deleteVouchersBatch]);
 
   const addForwardSlip = useCallback((slipData: Omit<TwoDForwardSlip, 'id' | 'slipNo' | 'createdAt'>): TwoDForwardSlip => {
-    assertDateOpen('2D', dateOfRound('2D', slipData.roundId), 'ဒိုင်လွှဲထည့်ခြင်း');
-    const resolvedRoundId = (slipData.roundId && slipData.roundId !== 'default') ? slipData.roundId : activeRoundId;
+    const resolvedRoundId = (slipData.roundId && slipData.roundId !== 'default') ? slipData.roundId : (activeRound?.id || activeRoundId);
+    assertDateOpen('2D', dateOfRound('2D', resolvedRoundId), 'ဒိုင်လွှဲထည့်ခြင်း');
     const targetRound = rounds.find(r => r.id === resolvedRoundId);
     if (!targetRound || targetRound.status !== 'open' || is2DRoundClosed(targetRound)) {
       throw new Error('ထီပွဲစဉ် ပိတ်သွားပြီဖြစ်သဖြင့် အထက်ဒိုင်ဆီ လွှဲတင်၍ မရတော့ပါ');
@@ -790,7 +800,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     } as TwoDForwardSlip;
     setForwardSlips(prev => [newSlip, ...prev]);
     return newSlip;
-  }, [forwardSlips, rawForwardSlips, settings.defaultCommissionRate, activeRoundId, rounds]);
+  }, [rawForwardSlips, settings.defaultCommissionRate, activeRound?.id, activeRoundId, rounds]);
 
   const deleteForwardSlip = useCallback((id: string, reason: string = 'user-deleted') => {
     const existingFwd = rawForwardSlips.find(f => f.id === id);
@@ -1047,7 +1057,8 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     if (!activeRound) return;
     assertDateOpen('2D', activeRound.drawDate || dateOfRound('2D', activeRoundId), 'ပေါက်ဂဏန်း သတ်မှတ်ခြင်း');
 
-    if (!(Number(multiplier ?? activeRound.multiplier ?? settings.defaultMultiplier) > 0)) {
+    const mult = normalizeTwoDMultiplier(multiplier ?? activeRound.multiplier ?? settings.defaultMultiplier);
+    if (!Number.isFinite(mult) || mult <= 0) {
       throw new Error('ပေါက်ကြေးအဆ သတ်မှတ်ထားခြင်း မရှိပါ — Settings တွင် သတ်မှတ်ပါ');
     }
 
@@ -1055,7 +1066,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const fp = generateSubmissionFingerprint('2D_SETTLE_ROUND', {
       activeRoundId: activeRound.id,
       winningNum,
-      multiplier,
+      multiplier: mult,
       status: activeRound.status,
       settledAt: activeRound.settledAt || ''
     });
@@ -1064,11 +1075,6 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
       return;
     }
 
-    let mult = normalizeTwoDMultiplier(multiplier ?? activeRound.multiplier ?? settings.defaultMultiplier);
-    if (mult <= 0) {
-      alert(settings.language === 'my' ? 'Settings တွင် ပေါက်ကြေးအဆ (Multiplier) ဦးစွာ သတ်မှတ်ပါ' : 'Please configure multiplier in settings');
-      return;
-    }
     const formattedNum = winningNum.padStart(2, '0');
     const nowIso = new Date().toISOString();
 
@@ -1323,17 +1329,47 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, []);
 
   const importRoundWithVouchers = useCallback((roundData: Omit<TwoDDrawRound, 'id'>, importedVouchers: TwoDVoucher[]) => {
+    assertDateOpen('2D', roundData.drawDate, 'Excel ပွဲစဉ်တင်သွင်းခြင်း');
     const existingRound = rounds.find(r => r.drawDate === roundData.drawDate && (!roundData.session || r.session === roundData.session));
     const targetRoundId = existingRound ? existingRound.id : generateUUID();
     const nowIso = new Date().toISOString();
+
+    const shouldSettle = Boolean(roundData.winningNumber && roundData.status === 'settled');
+    const mult = normalizeTwoDMultiplier(roundData.multiplier ?? existingRound?.multiplier ?? settings.defaultMultiplier);
+    if (shouldSettle && (!Number.isFinite(mult) || mult <= 0)) {
+      throw new Error('ပေါက်ကြေးအဆ သတ်မှတ်ထားခြင်း မရှိပါ — Settings တွင် သတ်မှတ်ပါ');
+    }
+    const formattedWin = shouldSettle ? roundData.winningNumber!.padStart(2, '0') : undefined;
 
     if (!existingRound) {
       const newRound: TwoDDrawRound = {
         ...roundData,
         id: targetRoundId,
+        status: shouldSettle ? 'settled' : roundData.status,
+        winningNumber: formattedWin ?? roundData.winningNumber,
+        multiplier: mult || roundData.multiplier,
+        settledAt: shouldSettle ? nowIso : undefined,
+        firstSettledAt: shouldSettle ? nowIso : undefined,
         updatedAt: nowIso
       } as TwoDDrawRound;
       setRounds(prev => [newRound, ...prev]);
+    } else if (shouldSettle && formattedWin) {
+      setRounds(prev =>
+        prev.map(r =>
+          r.id === targetRoundId
+            ? {
+                ...r,
+                status: 'settled',
+                winningNumber: formattedWin,
+                multiplier: mult,
+                firstSettledAt: r.firstSettledAt || r.settledAt || nowIso,
+                settledAt: nowIso,
+                updatedAt: nowIso,
+                reopenedForEdit: false
+              }
+            : r
+        )
+      );
     }
     setActiveRoundIdState(targetRoundId);
 
@@ -1344,14 +1380,32 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
       updatedAt: (v as any).updatedAt || nowIso
     }));
 
-    setVouchers(prev => merge2DVouchersNoDuplicates(prev, stampedVouchers).merged);
+    setVouchers(prev => {
+      const merged = merge2DVouchersNoDuplicates(prev, stampedVouchers).merged;
+      if (!shouldSettle || !formattedWin) return merged;
+      const targetVouchers = merged.filter(v => v.roundId === targetRoundId && v.status !== 'cancelled' && !(v as any).deletedAt);
+      const evalResult = evaluateTwoDWinnings(targetVouchers, formattedWin, mult);
+      return merged.map(v => {
+        const found = evalResult.settledVouchers.find(sv => sv.id === v.id);
+        return found ? ({ ...found, updatedAt: nowIso } as TwoDVoucher) : v;
+      });
+    });
 
-    if (roundData.winningNumber && roundData.status === 'settled') {
-      setTimeout(() => {
-        settleWinningNumber(roundData.winningNumber!, roundData.multiplier);
-      }, 100);
+    if (shouldSettle && formattedWin) {
+      setForwardSlips(prev =>
+        prev.map(f => {
+          if (f.roundId === targetRoundId && !(f as any).deletedAt) {
+            let payout = 0;
+            f.items.forEach(it => {
+              if (String(it.number || '').trim().padStart(2, '0') === formattedWin) payout += it.amount * mult;
+            });
+            return { ...f, actualPayout: payout, updatedAt: nowIso };
+          }
+          return f;
+        })
+      );
     }
-  }, [rounds, settleWinningNumber]);
+  }, [rounds, settings.defaultMultiplier]);
 
   return (
     <TwoDLotteryContext.Provider

@@ -937,6 +937,10 @@ function MigrationGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    const safetyTimer = setTimeout(() => {
+      if (active) setReady(true);
+    }, 2500);
+
     (async () => {
       try {
         await runIdMigration();
@@ -953,10 +957,12 @@ function MigrationGate({ children }: { children: React.ReactNode }) {
       } catch (err) {
         console.warn('[MigrationGate] healMigratedReferencesAndBackups warning:', err);
       }
+      clearTimeout(safetyTimer);
       if (active) setReady(true);
     })();
     return () => {
       active = false;
+      clearTimeout(safetyTimer);
     };
   }, []);
 
@@ -974,19 +980,65 @@ function MigrationGate({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+class RootErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: unknown) {
+    return {
+      hasError: true,
+      message: error instanceof Error ? error.message : String(error || 'Unknown error'),
+    };
+  }
+
+  componentDidCatch(error: unknown, info: React.ErrorInfo) {
+    console.error('[RootErrorBoundary] Caught runtime error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+          <div className="max-w-sm w-full bg-white border border-slate-200 rounded-2xl p-6 shadow-sm text-center space-y-3">
+            <div className="text-base font-black text-slate-800">ရွှေမင်္ဂလာ စာရင်းစနစ်</div>
+            <div className="text-xs text-rose-600 break-words">
+              စနစ်ဖွင့်ရာတွင် အမှားတစ်ခု ဖြစ်ပေါ်နေပါသည်{this.state.message ? `: ${this.state.message}` : ''}
+            </div>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700"
+            >
+              ပြန်လည်ဖွင့်မည်
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <MigrationGate>
-      <PeriodProvider>
-        <LotteryProvider>
-          <TwoDLotteryProvider>
-            <FootballProvider>
-              <AppContent />
-            </FootballProvider>
-          </TwoDLotteryProvider>
-        </LotteryProvider>
-      </PeriodProvider>
-    </MigrationGate>
+    <RootErrorBoundary>
+      <MigrationGate>
+        <PeriodProvider>
+          <LotteryProvider>
+            <TwoDLotteryProvider>
+              <FootballProvider>
+                <AppContent />
+              </FootballProvider>
+            </TwoDLotteryProvider>
+          </LotteryProvider>
+        </PeriodProvider>
+      </MigrationGate>
+    </RootErrorBoundary>
   );
 }
 

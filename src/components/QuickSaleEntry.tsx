@@ -1303,17 +1303,23 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       const commAmt = commRate > 0 ? safeRound((fwdTotal * commRate) / 100) : 0;
       const netPaid = Math.max(0, safeRound(fwdTotal - commAmt));
 
-      addForwardSlip({
-        roundId: activeRound?.id || 'default',
-        masterAgentName: resolvedAgent,
-        masterAgentPhone: (masterAgentPhone || settings.defaultMasterAgentPhone || '').trim(),
-        items: forwardItems,
-        totalAmount: fwdTotal,
-        commissionRate: commRate,
-        commissionAmount: commAmt,
-        netPaid,
-        notes: `ဖောက်သည် ${customerName || 'အထွေထွေ'} ၏ ဘောင်ချာမှ သတ်မှတ်ထိုးကြေး ပိုလျှံငွေ အထက်တင်ခြင်း`
-      });
+      try {
+        addForwardSlip({
+          roundId: activeRound?.id || 'default',
+          masterAgentName: resolvedAgent,
+          masterAgentPhone: (masterAgentPhone || settings.defaultMasterAgentPhone || '').trim(),
+          items: forwardItems,
+          totalAmount: fwdTotal,
+          commissionRate: commRate,
+          commissionAmount: commAmt,
+          netPaid,
+          notes: `ဖောက်သည် ${customerName || 'အထွေထွေ'} ၏ ဘောင်ချာမှ သတ်မှတ်ထိုးကြေး ပိုလျှံငွေ အထက်တင်ခြင်း`
+        });
+      } catch (err: any) {
+        playWarningSound();
+        alert(err?.message || 'အထက်ဒိုင်သို့ လွှဲတင်ရာတွင် အမှားရှိနေပါသည်');
+        return;
+      }
 
       forwardNotes = `(ဒိုင်ကြီးဆီ ဆက်တင်ငွေ: ${forwardNotesList.join(', ')})`;
     }

@@ -747,7 +747,14 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
                             </span>
                           ) : (
                             <button
-                              onClick={() => updateVoucher(v.id, { isPaid: !v.isPaid })}
+                              onClick={() => {
+                                try {
+                                  updateVoucher(v.id, { isPaid: !v.isPaid });
+                                  setActionError(null);
+                                } catch (err: any) {
+                                  setActionError(err?.message || 'ငွေရှင်းမှုအခြေအနေ ပြောင်းလဲ၍ မရပါ');
+                                }
+                              }}
                               className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
                                 v.isPaid
                                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'

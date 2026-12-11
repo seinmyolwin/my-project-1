@@ -61,11 +61,21 @@ export function getStorage(): {
   key: (index: number) => string | null;
   length: number;
 } {
-  if (typeof window !== 'undefined' && window.localStorage) {
-    return window.localStorage;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      void window.localStorage.length;
+      return window.localStorage;
+    }
+  } catch {
+    // Storage access blocked (e.g. strict third-party iframe)
   }
-  if (typeof globalThis !== 'undefined' && (globalThis as any).localStorage) {
-    return (globalThis as any).localStorage;
+  try {
+    if (typeof globalThis !== 'undefined' && (globalThis as any).localStorage) {
+      void (globalThis as any).localStorage.length;
+      return (globalThis as any).localStorage;
+    }
+  } catch {
+    // Storage access blocked
   }
   return memoryStorageInstance;
 }
@@ -231,17 +241,51 @@ function openIndexedDB(): Promise<IDBDatabase> {
     if (typeof indexedDB === 'undefined') {
       return reject(new Error('IndexedDB not supported in current environment'));
     }
-    const req = indexedDB.open('shwe_mingalar_restore_db', 1);
-    req.onupgradeneeded = (e) => {
-      const db = (e.target as IDBOpenDBRequest).result;
-      if (!db.objectStoreNames.contains('restore_points')) {
-        const store = db.createObjectStore('restore_points', { keyPath: 'id' });
-        store.createIndex('createdAt', 'createdAt', { unique: false });
-        store.createIndex('reason', 'reason', { unique: false });
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('IndexedDB open timed out'));
       }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    }, 1500);
+    try {
+      const req = indexedDB.open('shwe_mingalar_restore_db', 1);
+      req.onupgradeneeded = (e) => {
+        const db = (e.target as IDBOpenDBRequest).result;
+        if (!db.objectStoreNames.contains('restore_points')) {
+          const store = db.createObjectStore('restore_points', { keyPath: 'id' });
+          store.createIndex('createdAt', 'createdAt', { unique: false });
+          store.createIndex('reason', 'reason', { unique: false });
+        }
+      };
+      req.onsuccess = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(req.result);
+        }
+      };
+      req.onerror = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(req.error);
+        }
+      };
+      req.onblocked = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(new Error('IndexedDB open blocked'));
+        }
+      };
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    }
   });
 }
 

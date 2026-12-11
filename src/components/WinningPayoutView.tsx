@@ -101,23 +101,27 @@ export const WinningPayoutView: React.FC<WinningPayoutViewProps> = ({ onOpenStat
     const dateStr = getLocalDateString();
     const roundName = `${dateStr} အိုးစည်လေး ပွဲစဉ်`;
 
-    const newRound = createRound({
-      name: roundName,
-      drawDate: dateStr,
-      closingTime: '15:30',
-      status: 'open',
-      multiplier: settings.defaultMultiplier ?? 0,
-      toddMultiplier: settings.defaultToddMultiplier ?? 0,
-      commissionRate: settings.defaultCommissionRate ?? 0
-    });
+    try {
+      const newRound = createRound({
+        name: roundName,
+        drawDate: dateStr,
+        closingTime: '15:30',
+        status: 'open',
+        multiplier: settings.defaultMultiplier ?? 0,
+        toddMultiplier: settings.defaultToddMultiplier ?? 0,
+        commissionRate: settings.defaultCommissionRate ?? 0
+      });
 
-    setActiveRoundId(newRound.id);
-    setWinningInput('');
-    setSessionSwitchMsg(`[${newRound.name}] ပွဲစဉ်အသစ် စတင်ဖွင့်လှစ်ပြီးပါပြီ။ ယခင်ပွဲစဉ်အား မှတ်တမ်းထဲသို့ သိမ်းဆည်းပြီး စာရင်းအသစ် စတင်လက်ခံနိုင်ပါပြီ။`);
+      setActiveRoundId(newRound.id);
+      setWinningInput('');
+      setSessionSwitchMsg(`[${newRound.name}] ပွဲစဉ်အသစ် စတင်ဖွင့်လှစ်ပြီးပါပြီ။ ယခင်ပွဲစဉ်အား မှတ်တမ်းထဲသို့ သိမ်းဆည်းပြီး စာရင်းအသစ် စတင်လက်ခံနိုင်ပါပြီ။`);
 
-    setTimeout(() => {
-      setSessionSwitchMsg(null);
-    }, 6000);
+      setTimeout(() => {
+        setSessionSwitchMsg(null);
+      }, 6000);
+    } catch (err: any) {
+      alert(err?.message || 'ပွဲစဉ်အသစ် ဖွင့်လှစ်၍ မရပါ');
+    }
   };
 
   // Settled 3D rounds history strictly for 3D
@@ -274,12 +278,20 @@ export const WinningPayoutView: React.FC<WinningPayoutViewProps> = ({ onOpenStat
       return;
     }
     const targetNum = confirmedWinningNumber || convertMyanmarToEnglishDigits(winningInput).replace(/\D/g, '').slice(0, 3);
-    if (!targetNum || targetNum.length !== 3) return;
+    if (!targetNum || targetNum.length !== 3) {
+      alert(isMyanmar ? 'ပေါက်ဂဏန်း ဂဏန်း ၃ လုံး (၀၀၀ မှ ၉၉၉) မှန်ကန်စွာ ထည့်ပါ' : 'Enter a valid 3-digit winning number (000-999)');
+      return;
+    }
     const mult = typeof settings.defaultMultiplier === 'number' ? settings.defaultMultiplier : 0;
     const toddMult = typeof settings.defaultToddMultiplier === 'number' ? settings.defaultToddMultiplier : 0;
 
     // 1. Officially settle round status to 'settled' in context & localStorage (No auto Excel download)
-    settleWinningNumber(targetNum, mult, toddMult);
+    try {
+      settleWinningNumber(targetNum, mult, toddMult);
+    } catch (err: any) {
+      alert(err?.message || 'ပွဲစဉ်ပိတ်သိမ်း၍ မရပါ');
+      return;
+    }
 
     // Officially close and reset all forward operations for this round to a clean blank page
     window.dispatchEvent(new CustomEvent('shwe_3d_round_settled', { detail: { roundId: activeRound?.id } }));
@@ -338,7 +350,11 @@ ${settings.shopName} (${settings.shopPhone})`;
 
   // Toggle Claimed/Paid status of winner's voucher
   const handleToggleVoucherPaid = (voucherId: string, currentPaid: boolean) => {
-    updateVoucher(voucherId, { isPaid: !currentPaid });
+    try {
+      updateVoucher(voucherId, { isPaid: !currentPaid });
+    } catch (err: any) {
+      alert(err?.message || 'ငွေရှင်းမှုအခြေအနေ ပြောင်းလဲ၍ မရပါ');
+    }
   };
 
   // All Todd numbers of current winning number (permutations + ±1 neighbors)
@@ -744,23 +760,28 @@ ${settings.shopName} (${settings.shopPhone})`;
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const res = await parseExcelToRoundData3D(file);
-                    if (!res || res.vouchers.length === 0) {
-                      alert(isMyanmar ? 'Excel ဖိုင်မှ ဒေတာဖတ်ရှု၍ မရပါ။ ဖိုင်ပုံစံ မှန်ကန်မှုရှိမရှိ စစ်ဆေးပါ။' : 'Failed to import Excel round data.');
-                      return;
+                    try {
+                      const res = await parseExcelToRoundData3D(file);
+                      if (!res || res.vouchers.length === 0) {
+                        alert(isMyanmar ? 'Excel ဖိုင်မှ ဒေတာဖတ်ရှု၍ မရပါ။ ဖိုင်ပုံစံ မှန်ကန်မှုရှိမရှိ စစ်ဆေးပါ။' : 'Failed to import Excel round data.');
+                        return;
+                      }
+                      importRoundWithVouchers({
+                        name: res.roundName,
+                        drawDate: res.drawDate,
+                        closingTime: res.closingTime,
+                        status: res.winningNumber ? 'settled' : 'open',
+                        multiplier: res.multiplier,
+                        toddMultiplier: res.toddMultiplier,
+                        commissionRate: res.commissionRate,
+                        winningNumber: res.winningNumber
+                      }, res.vouchers);
+                      alert(isMyanmar ? `[${res.roundName}] ပွဲစဉ်စာရင်းနှင့် ဘောင်ချာများကို Excel ဖိုင်မှ အောင်မြင်စွာ တင်သွင်းပြီးပါပြီ!` : `Successfully imported round and vouchers from Excel!`);
+                    } catch (err: any) {
+                      alert(err?.message || (isMyanmar ? 'Excel တင်သွင်းရာတွင် အမှားရှိနေပါသည်' : 'Failed to import Excel data'));
+                    } finally {
+                      e.target.value = '';
                     }
-                    importRoundWithVouchers({
-                      name: res.roundName,
-                      drawDate: res.drawDate,
-                      closingTime: res.closingTime,
-                      status: res.winningNumber ? 'settled' : 'open',
-                      multiplier: res.multiplier,
-                      toddMultiplier: res.toddMultiplier,
-                      commissionRate: res.commissionRate,
-                      winningNumber: res.winningNumber
-                    }, res.vouchers);
-                    alert(isMyanmar ? `[${res.roundName}] ပွဲစဉ်စာရင်းနှင့် ဘောင်ချာများကို Excel ဖိုင်မှ အောင်မြင်စွာ တင်သွင်းပြီးပါပြီ!` : `Successfully imported round and vouchers from Excel!`);
-                    e.target.value = '';
                   }}
                 />
               </label>

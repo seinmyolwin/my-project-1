@@ -83,11 +83,41 @@ async function startServer() {
   // Mount Gemini Vision OCR, Chat Text Parser, and Live 3D Results routes
   app.use('/api', verifyOwnerTokenMiddleware, ocrLimiter, createOcrRouter());
 
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true, timestamp: Date.now() });
+  });
+
+  // In non-production / AI Studio dev preview, serve a self-unregistering SW so stale precaches never break preview
+  if (process.env.NODE_ENV !== 'production') {
+    const selfUnregisterSw = `
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+      await self.registration.unregister();
+      const clients = await self.clients.matchAll({ type: 'window' });
+      clients.forEach((client) => client.navigate(client.url));
+    } catch (e) {}
+  })());
+});
+`;
+    app.get(['/sw.js', '/dev-sw.js'], (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.send(selfUnregisterSw);
+    });
+  }
+
   // Vite middleware for development or static serving for production
   const distPath = path.resolve(__dirname, 'dist');
   if (process.env.NODE_ENV === 'production' || (fs.existsSync(distPath) && !process.env.VITE_DEV_MODE)) {
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { index: false }));
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.resolve(distPath, 'index.html'));
     });
   } else {

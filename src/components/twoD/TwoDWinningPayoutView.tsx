@@ -101,28 +101,32 @@ export const TwoDWinningPayoutView: React.FC<TwoDWinningPayoutViewProps> = ({ on
       r => r.session === targetSession && r.drawDate === today && r.status === 'open'
     );
 
-    if (existing) {
-      setActiveRoundId(existing.id);
-      setWinningInput('');
-      setSessionSwitchMsg(`[${existing.name}] သို့ ကူးပြောင်းပြီးပါပြီ။ မနက်ပိုင်းစာရင်းများကို အပြီးသတ် သိမ်းဆည်းထားပြီး ညနေပိုင်းအတွက် စာရင်းအသစ် စတင်ပါပြီ။`);
-    } else {
-      const newRound = createRound({
-        name: targetName,
-        drawDate: today,
-        session: targetSession,
-        closingTime: isMorning ? '16:30' : '12:01',
-        status: 'open',
-        multiplier: settings.defaultMultiplier,
-        commissionRate: settings.defaultCommissionRate
-      });
-      setActiveRoundId(newRound.id);
-      setWinningInput('');
-      setSessionSwitchMsg(`[${newRound.name}] ပွဲစဉ်အသစ် စတင်ဖွင့်လှစ်ပြီးပါပြီ။ ယခင်စာရင်းများကို သိမ်းဆည်းပြီး ညနေပိုင်းအတွက် စာရင်းအသစ် စတင်လက်ခံနိုင်ပါပြီ။`);
-    }
+    try {
+      if (existing) {
+        setActiveRoundId(existing.id);
+        setWinningInput('');
+        setSessionSwitchMsg(`[${existing.name}] သို့ ကူးပြောင်းပြီးပါပြီ။ မနက်ပိုင်းစာရင်းများကို အပြီးသတ် သိမ်းဆည်းထားပြီး ညနေပိုင်းအတွက် စာရင်းအသစ် စတင်ပါပြီ။`);
+      } else {
+        const newRound = createRound({
+          name: targetName,
+          drawDate: today,
+          session: targetSession,
+          closingTime: isMorning ? '16:30' : '12:01',
+          status: 'open',
+          multiplier: settings.defaultMultiplier,
+          commissionRate: settings.defaultCommissionRate
+        });
+        setActiveRoundId(newRound.id);
+        setWinningInput('');
+        setSessionSwitchMsg(`[${newRound.name}] ပွဲစဉ်အသစ် စတင်ဖွင့်လှစ်ပြီးပါပြီ။ ယခင်စာရင်းများကို သိမ်းဆည်းပြီး ညနေပိုင်းအတွက် စာရင်းအသစ် စတင်လက်ခံနိုင်ပါပြီ။`);
+      }
 
-    setTimeout(() => {
-      setSessionSwitchMsg(null);
-    }, 6000);
+      setTimeout(() => {
+        setSessionSwitchMsg(null);
+      }, 6000);
+    } catch (err: any) {
+      alert(err?.message || '2D ပွဲစဉ်အသစ် ဖွင့်လှစ်၍ မရပါ');
+    }
   };
 
   // Settled 2D rounds history strictly for 2D
@@ -298,7 +302,12 @@ export const TwoDWinningPayoutView: React.FC<TwoDWinningPayoutViewProps> = ({ on
     const mult = normalizeTwoDMultiplier(rawMult);
 
     // 1. Officially settle round status in context & localStorage FIRST
-    settleWinningNumber(targetNum, mult);
+    try {
+      settleWinningNumber(targetNum, mult);
+    } catch (err: any) {
+      alert(err?.message || '2D ပွဲစဉ်ပိတ်သိမ်း၍ မရပါ');
+      return;
+    }
 
     // Officially close and reset all forward operations for this round to a clean blank page
     window.dispatchEvent(new CustomEvent('shwe_2d_round_settled', { detail: { roundId: activeRound?.id } }));
@@ -882,23 +891,28 @@ export const TwoDWinningPayoutView: React.FC<TwoDWinningPayoutViewProps> = ({ on
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const res = await parseExcelToRoundData2D(file);
-                    if (!res || res.vouchers.length === 0) {
-                      alert(isMyanmar ? 'Excel ဖိုင်မှ ဒေတာဖတ်ရှု၍ မရပါ။ ဖိုင်ပုံစံ မှန်ကန်မှုရှိမရှိ စစ်ဆေးပါ။' : 'Failed to import Excel round data.');
-                      return;
+                    try {
+                      const res = await parseExcelToRoundData2D(file);
+                      if (!res || res.vouchers.length === 0) {
+                        alert(isMyanmar ? 'Excel ဖိုင်မှ ဒေတာဖတ်ရှု၍ မရပါ။ ဖိုင်ပုံစံ မှန်ကန်မှုရှိမရှိ စစ်ဆေးပါ။' : 'Failed to import Excel round data.');
+                        return;
+                      }
+                      importRoundWithVouchers({
+                        name: res.roundName,
+                        drawDate: res.drawDate,
+                        session: (res.session as any) || 'morning',
+                        closingTime: res.closingTime,
+                        status: res.winningNumber ? 'settled' : 'open',
+                        multiplier: res.multiplier,
+                        commissionRate: res.commissionRate,
+                        winningNumber: res.winningNumber
+                      }, res.vouchers);
+                      alert(isMyanmar ? `[${res.roundName}] ပွဲစဉ်စာရင်းနှင့် ဘောင်ချာများကို Excel ဖိုင်မှ အောင်မြင်စွာ တင်သွင်းပြီးပါပြီ!` : `Successfully imported round and vouchers from Excel!`);
+                    } catch (err: any) {
+                      alert(err?.message || (isMyanmar ? 'Excel တင်သွင်းရာတွင် အမှားရှိနေပါသည်' : 'Failed to import Excel data'));
+                    } finally {
+                      e.target.value = '';
                     }
-                    importRoundWithVouchers({
-                      name: res.roundName,
-                      drawDate: res.drawDate,
-                      session: (res.session as any) || 'morning',
-                      closingTime: res.closingTime,
-                      status: res.winningNumber ? 'settled' : 'open',
-                      multiplier: res.multiplier,
-                      commissionRate: res.commissionRate,
-                      winningNumber: res.winningNumber
-                    }, res.vouchers);
-                    alert(isMyanmar ? `[${res.roundName}] ပွဲစဉ်စာရင်းနှင့် ဘောင်ချာများကို Excel ဖိုင်မှ အောင်မြင်စွာ တင်သွင်းပြီးပါပြီ!` : `Successfully imported round and vouchers from Excel!`);
-                    e.target.value = '';
                   }}
                 />
               </label>

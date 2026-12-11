@@ -1484,26 +1484,33 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     const disc = Math.round((sub * discountPercent) / 100);
     const net = sub - disc;
 
-    const voucher = addVoucher({
-      roundId: activeRound.id,
-      customerName: customerName.trim() || 'အထွေထွေ',
-      items: finalItems.map(i => ({
-        number: i.number,
-        amount: i.amount,
-        betType: i.isRumble ? 'rumble' : 'straight',
-        groupId: i.groupId,
-        originalNumber: i.originalNumber,
-        originalAmount: i.originalAmount,
-        permutations: i.permutations
-      })),
-      subtotal: sub,
-      discountPercent,
-      discountAmount: disc,
-      netPayable: net,
-      notes: notes.trim() || undefined,
-      isPaid: true,
-      status: 'active'
-    });
+    let voucher: TwoDVoucher;
+    try {
+      voucher = addVoucher({
+        roundId: activeRound.id,
+        customerName: customerName.trim() || 'အထွေထွေ',
+        items: finalItems.map(i => ({
+          number: i.number,
+          amount: i.amount,
+          betType: i.isRumble ? 'rumble' : 'straight',
+          groupId: i.groupId,
+          originalNumber: i.originalNumber,
+          originalAmount: i.originalAmount,
+          permutations: i.permutations
+        })),
+        subtotal: sub,
+        discountPercent,
+        discountAmount: disc,
+        netPayable: net,
+        notes: notes.trim() || undefined,
+        isPaid: true,
+        status: 'active'
+      });
+    } catch (err: any) {
+      playWarningSound();
+      showToast(err?.message || (isMyanmar ? '2D ဘောင်ချာ သိမ်းဆည်း၍ မရပါ' : 'Failed to save voucher'), 'error');
+      return;
+    }
 
     const clipPayload = buildClipPayloadFromStagedSources(
       stagedRawSources,
@@ -1545,23 +1552,27 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       const resolvedAgent = (masterAgentName || settings.defaultMasterAgentName || '').trim();
       if (!resolvedAgent) {
         showToast('ဒိုင်ချုပ်အမည် သတ်မှတ်ပါ', 'error');
-        return;
+      } else {
+        try {
+          addForwardSlip({
+            roundId: activeRound.id,
+            masterAgentName: resolvedAgent,
+            masterAgentPhone: (masterAgentPhone || settings.defaultMasterAgentPhone || '').trim(),
+            items: forwardItems,
+            totalAmount: fwdTotal,
+            commissionRate: commRate,
+            commissionAmount: commAmt,
+            netPaid,
+            notes: `ဘောင်ချာ [${voucher.voucherNo}] မှ ဘရိတ်ကျော်ဂဏန်းများ လွှဲတင်ခြင်း`
+          });
+
+          playSuccessSound();
+          showToast(isMyanmar ? `ဘောင်ချာနှင့် ဒိုင်ကြီးလွှဲစာရင်း (${formatAmount(fwdTotal, settings.currency)}) အောင်မြင်စွာ ဖန်တီးပြီးပါပြီ` : 'Voucher & Forward Slip created', 'success');
+        } catch (err: any) {
+          playWarningSound();
+          showToast(err?.message || 'ဘောင်ချာသိမ်းဆည်းပြီးသော်လည်း အထက်တင်စာရင်း မအောင်မြင်ပါ', 'error');
+        }
       }
-
-      addForwardSlip({
-        roundId: activeRound.id,
-        masterAgentName: resolvedAgent,
-        masterAgentPhone: (masterAgentPhone || settings.defaultMasterAgentPhone || '').trim(),
-        items: forwardItems,
-        totalAmount: fwdTotal,
-        commissionRate: commRate,
-        commissionAmount: commAmt,
-        netPaid,
-        notes: `ဘောင်ချာ [${voucher.voucherNo}] မှ ဘရိတ်ကျော်ဂဏန်းများ လွှဲတင်ခြင်း`
-      });
-
-      playSuccessSound();
-      showToast(isMyanmar ? `ဘောင်ချာနှင့် ဒိုင်ကြီးလွှဲစာရင်း (${formatAmount(fwdTotal, settings.currency)}) အောင်မြင်စွာ ဖန်တီးပြီးပါပြီ` : 'Voucher & Forward Slip created', 'success');
     } else {
       playSuccessSound();
       showToast(isMyanmar ? `ဘောင်ချာ [${voucher.voucherNo}] ထုတ်ပြီးပါပြီ` : `Voucher created`, 'success');

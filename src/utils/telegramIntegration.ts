@@ -113,9 +113,18 @@ export function setPersonalChatId(chatId: string): void {
 
 async function getAuthHeaders(forceRefresh = false): Promise<Record<string, string>> {
   if (forceRefresh) {
-    sessionStorage.removeItem('rhmg_server_session_token');
+    try {
+      sessionStorage.removeItem('rhmg_server_session_token');
+    } catch {
+      // ignore storage denial
+    }
   }
-  let token = sessionStorage.getItem('rhmg_server_session_token');
+  let token: string | null = null;
+  try {
+    token = sessionStorage.getItem('rhmg_server_session_token');
+  } catch {
+    token = null;
+  }
   if (!token) {
     const storedPin = getStoredOwnerPassword();
     if (storedPin) {
@@ -141,7 +150,11 @@ async function getAuthHeaders(forceRefresh = false): Promise<Record<string, stri
           const data = await res.json();
           if (data.token) {
             token = data.token;
-            sessionStorage.setItem('rhmg_server_session_token', token);
+            try {
+              sessionStorage.setItem('rhmg_server_session_token', token);
+            } catch {
+              // ignore storage denial
+            }
           }
         }
       } catch {

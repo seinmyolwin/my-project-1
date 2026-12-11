@@ -386,19 +386,6 @@ export const Header: React.FC<HeaderProps> = ({
 
               {/* Right Zone: PINNED & ALWAYS ACCESSIBLE ON PHONES/TABLETS */}
               <div className="flex items-center gap-1.5 shrink-0 pl-1 z-10">
-                {/* View / Manage Round Button */}
-                {onOpenRoundManager && (
-                  <button
-                    type="button"
-                    onClick={onOpenRoundManager}
-                    className="px-2.5 sm:px-3 py-1.5 bg-gradient-to-r from-amber-500 via-amber-600 to-amber-700 hover:from-amber-600 hover:to-amber-800 text-white text-xs font-black rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-md active:scale-95 shrink-0 ring-1 ring-amber-300/60"
-                    title="ဖွင့်ထားသော ပွဲစဉ်ကြည့်ရန်နှင့် ပွဲစဉ် စီမံခန့်ခွဲရန်"
-                  >
-                    <Calendar className="w-3.5 h-3.5 text-amber-100 shrink-0" />
-                    <span>{isMyanmar ? 'ပွဲစဉ်' : 'Round'}</span>
-                  </button>
-                )}
-
                 {/* Collapse Header Toggle Button (Icon-only chevron) */}
                 <button
                   type="button"
@@ -445,31 +432,57 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
               </div>
 
-              {/* Active Round Switcher (Visible and Responsive on Mobile, Tablet & Desktop) */}
+              {/* Unified Active Round Control (Switcher + Manage Round + Excel Import) */}
               {dealerMode === '3d' && (
-                <div className="flex items-center bg-slate-100/95 border border-slate-200 rounded-xl p-0.5 sm:p-1 shadow-2xs">
-                  <Calendar className="w-3.5 h-3.5 text-indigo-600 ml-1.5 shrink-0" />
+                <div className={`flex items-center gap-1 rounded-xl p-0.5 sm:p-1 shadow-2xs border ${
+                  lottery3D.activeRound?.status === 'open'
+                    ? 'bg-emerald-50/70 border-emerald-200'
+                    : lottery3D.activeRound?.status === 'settled'
+                    ? 'bg-amber-50/80 border-amber-200'
+                    : 'bg-rose-50/80 border-rose-200'
+                }`}>
+                  <span
+                    className={`w-2 h-2 rounded-full ml-1.5 shrink-0 ${
+                      lottery3D.activeRound?.status === 'open'
+                        ? 'bg-emerald-500 animate-pulse'
+                        : lottery3D.activeRound?.status === 'settled'
+                        ? 'bg-amber-500'
+                        : 'bg-rose-500'
+                    }`}
+                    title={
+                      lottery3D.activeRound?.status === 'open'
+                        ? 'ဖွင့်လှစ်ဆဲ'
+                        : lottery3D.activeRound?.status === 'settled'
+                        ? 'ပေါက်မဲအတည်ပြုပြီး'
+                        : 'ပိတ်ထားသည်'
+                    }
+                  />
                   <select
-                    value={lottery3D.activeRoundId}
+                    value={lottery3D.activeRound?.id || lottery3D.activeRoundId}
                     onChange={(e) => lottery3D.setActiveRoundId(e.target.value)}
-                    className="bg-transparent text-[11px] sm:text-xs text-slate-800 font-bold px-1.5 sm:px-2 py-0.5 sm:py-1 outline-none cursor-pointer max-w-[130px] sm:max-w-none"
+                    aria-label={isMyanmar ? '3D ပွဲစဉ်ရွေးရန်' : 'Select 3D Round'}
+                    className="bg-transparent text-[11px] sm:text-xs text-slate-800 font-bold px-1 sm:px-1.5 py-0.5 sm:py-1 outline-none cursor-pointer max-w-[130px] sm:max-w-[200px]"
                   >
                     {lottery3D.rounds.map((r) => (
                       <option key={r.id} value={r.id} className="bg-white text-slate-800">
-                        {r.name} {r.status === 'settled' ? '✓' : ''}
+                        {r.name} {r.status === 'settled' ? `✓ (${r.winningNumber || ''})` : r.status === 'closed' ? '(ပိတ်)' : ''}
                       </option>
                     ))}
                   </select>
-                  <button
-                    onClick={onOpenRoundManager}
-                    title="ပွဲစဉ်အသစ်ဖွင့်ရန်"
-                    className="p-1 hover:bg-white rounded-lg text-slate-500 hover:text-indigo-600 transition-colors cursor-pointer"
-                  >
-                    <PlusCircle className="w-3.5 h-3.5 text-indigo-600" />
-                  </button>
+                  {onOpenRoundManager && (
+                    <button
+                      type="button"
+                      onClick={onOpenRoundManager}
+                      title="ပွဲစဉ် ဖွင့်/ပိတ်/ပြန်ပြင် နှင့် အသစ်စတင်ရန်"
+                      className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white rounded-lg text-[11px] font-black transition-all cursor-pointer flex items-center gap-1 shadow-2xs shrink-0"
+                    >
+                      <Sliders className="w-3 h-3 shrink-0" />
+                      <span>{isMyanmar ? 'ပွဲစဉ်' : 'Rounds'}</span>
+                    </button>
+                  )}
                   <label
                     title="Excel ဖိုင်မှ ပွဲစဉ်နှင့် ဘောင်ချာများ ပြန်တင်သွင်းရန်"
-                    className="p-1 hover:bg-white rounded-lg text-slate-500 hover:text-indigo-600 transition-colors cursor-pointer flex items-center justify-center"
+                    className="p-1 hover:bg-white rounded-lg text-slate-500 hover:text-indigo-600 transition-colors cursor-pointer flex items-center justify-center shrink-0"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
                     <input
@@ -479,23 +492,28 @@ export const Header: React.FC<HeaderProps> = ({
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
-                        const res = await parseExcelToRoundData3D(file);
-                        if (!res || res.vouchers.length === 0) {
-                          alert(isMyanmar ? 'Excel ဖိုင်မှ ဒေတာဖတ်ရှု၍ မရပါ။' : 'Failed to import Excel round data.');
-                          return;
+                        try {
+                          const res = await parseExcelToRoundData3D(file);
+                          if (!res || res.vouchers.length === 0) {
+                            alert(isMyanmar ? 'Excel ဖိုင်မှ ဒေတာဖတ်ရှု၍ မရပါ။' : 'Failed to import Excel round data.');
+                            return;
+                          }
+                          lottery3D.importRoundWithVouchers({
+                            name: res.roundName,
+                            drawDate: res.drawDate,
+                            closingTime: res.closingTime,
+                            status: res.winningNumber ? 'settled' : 'open',
+                            multiplier: res.multiplier,
+                            toddMultiplier: res.toddMultiplier,
+                            commissionRate: res.commissionRate,
+                            winningNumber: res.winningNumber
+                          }, res.vouchers);
+                          alert(isMyanmar ? `[${res.roundName}] ပွဲစဉ်နှင့် ဘောင်ချာများကို Excel ဖိုင်မှ အောင်မြင်စွာ တင်သွင်းပြီးပါပြီ!` : `Successfully imported round and vouchers from Excel!`);
+                        } catch (err: any) {
+                          alert(err?.message || (isMyanmar ? 'Excel တင်သွင်းရာတွင် အမှားရှိနေပါသည်' : 'Failed to import Excel data'));
+                        } finally {
+                          e.target.value = '';
                         }
-                        lottery3D.importRoundWithVouchers({
-                          name: res.roundName,
-                          drawDate: res.drawDate,
-                          closingTime: res.closingTime,
-                          status: res.winningNumber ? 'settled' : 'open',
-                          multiplier: res.multiplier,
-                          toddMultiplier: res.toddMultiplier,
-                          commissionRate: res.commissionRate,
-                          winningNumber: res.winningNumber
-                        }, res.vouchers);
-                        alert(isMyanmar ? `[${res.roundName}] ပွဲစဉ်နှင့် ဘောင်ချာများကို Excel ဖိုင်မှ အောင်မြင်စွာ တင်သွင်းပြီးပါပြီ!` : `Successfully imported round and vouchers from Excel!`);
-                        e.target.value = '';
                       }}
                     />
                   </label>
@@ -503,29 +521,55 @@ export const Header: React.FC<HeaderProps> = ({
               )}
 
               {dealerMode === '2d' && (
-                <div className="flex items-center bg-slate-100/95 border border-slate-200 rounded-xl p-0.5 sm:p-1 shadow-2xs">
-                  <Calendar className="w-3.5 h-3.5 text-teal-600 ml-1.5 shrink-0" />
+                <div className={`flex items-center gap-1 rounded-xl p-0.5 sm:p-1 shadow-2xs border ${
+                  lottery2D.activeRound?.status === 'open'
+                    ? 'bg-teal-50/70 border-teal-200'
+                    : lottery2D.activeRound?.status === 'settled'
+                    ? 'bg-amber-50/80 border-amber-200'
+                    : 'bg-rose-50/80 border-rose-200'
+                }`}>
+                  <span
+                    className={`w-2 h-2 rounded-full ml-1.5 shrink-0 ${
+                      lottery2D.activeRound?.status === 'open'
+                        ? 'bg-emerald-500 animate-pulse'
+                        : lottery2D.activeRound?.status === 'settled'
+                        ? 'bg-amber-500'
+                        : 'bg-rose-500'
+                    }`}
+                    title={
+                      lottery2D.activeRound?.status === 'open'
+                        ? 'ဖွင့်လှစ်ဆဲ'
+                        : lottery2D.activeRound?.status === 'settled'
+                        ? 'ပေါက်မဲအတည်ပြုပြီး'
+                        : 'ပိတ်ထားသည်'
+                    }
+                  />
                   <select
-                    value={lottery2D.activeRoundId}
+                    value={lottery2D.activeRound?.id || lottery2D.activeRoundId}
                     onChange={(e) => lottery2D.setActiveRoundId(e.target.value)}
-                    className="bg-transparent text-[11px] sm:text-xs text-slate-800 font-bold px-1.5 sm:px-2 py-0.5 sm:py-1 outline-none cursor-pointer max-w-[140px] sm:max-w-none"
+                    aria-label={isMyanmar ? '2D ပွဲစဉ်ရွေးရန်' : 'Select 2D Round'}
+                    className="bg-transparent text-[11px] sm:text-xs text-slate-800 font-bold px-1 sm:px-1.5 py-0.5 sm:py-1 outline-none cursor-pointer max-w-[140px] sm:max-w-[210px]"
                   >
                     {lottery2D.rounds.map((r) => (
                       <option key={r.id} value={r.id} className="bg-white text-slate-800">
-                        {r.name} {r.status === 'settled' ? `✓ (${r.winningNumber || ''})` : ''}
+                        {r.name} {r.status === 'settled' ? `✓ (${r.winningNumber || ''})` : r.status === 'closed' ? '(ပိတ်)' : ''}
                       </option>
                     ))}
                   </select>
-                  <button
-                    onClick={onOpenRoundManager}
-                    title="၂ လုံး ပွဲစဉ်အသစ်ဖွင့်ရန်"
-                    className="p-1 hover:bg-white rounded-lg text-slate-500 hover:text-teal-600 transition-colors cursor-pointer"
-                  >
-                    <PlusCircle className="w-3.5 h-3.5 text-teal-600" />
-                  </button>
+                  {onOpenRoundManager && (
+                    <button
+                      type="button"
+                      onClick={onOpenRoundManager}
+                      title="၂ လုံး ပွဲစဉ် ဖွင့်/ပိတ်/ပြန်ပြင် နှင့် အသစ်စတင်ရန်"
+                      className="px-2 py-1 bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white rounded-lg text-[11px] font-black transition-all cursor-pointer flex items-center gap-1 shadow-2xs shrink-0"
+                    >
+                      <Sliders className="w-3 h-3 shrink-0" />
+                      <span>{isMyanmar ? 'ပွဲစဉ်' : 'Rounds'}</span>
+                    </button>
+                  )}
                   <label
                     title="Excel ဖိုင်မှ ပွဲစဉ်နှင့် ဘောင်ချာများ ပြန်တင်သွင်းရန်"
-                    className="p-1 hover:bg-white rounded-lg text-slate-500 hover:text-teal-600 transition-colors cursor-pointer flex items-center justify-center"
+                    className="p-1 hover:bg-white rounded-lg text-slate-500 hover:text-teal-600 transition-colors cursor-pointer flex items-center justify-center shrink-0"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5 text-teal-600" />
                     <input
@@ -535,23 +579,28 @@ export const Header: React.FC<HeaderProps> = ({
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
-                        const res = await parseExcelToRoundData2D(file);
-                        if (!res || res.vouchers.length === 0) {
-                          alert(isMyanmar ? 'Excel ဖိုင်မှ ဒေတာဖတ်ရှု၍ မရပါ။' : 'Failed to import Excel round data.');
-                          return;
+                        try {
+                          const res = await parseExcelToRoundData2D(file);
+                          if (!res || res.vouchers.length === 0) {
+                            alert(isMyanmar ? 'Excel ဖိုင်မှ ဒေတာဖတ်ရှု၍ မရပါ။' : 'Failed to import Excel round data.');
+                            return;
+                          }
+                          lottery2D.importRoundWithVouchers({
+                            name: res.roundName,
+                            drawDate: res.drawDate,
+                            session: (res.session as any) || 'morning',
+                            closingTime: res.closingTime,
+                            status: res.winningNumber ? 'settled' : 'open',
+                            multiplier: res.multiplier,
+                            commissionRate: res.commissionRate,
+                            winningNumber: res.winningNumber
+                          }, res.vouchers);
+                          alert(isMyanmar ? `[${res.roundName}] ပွဲစဉ်နှင့် ဘောင်ချာများကို Excel ဖိုင်မှ အောင်မြင်စွာ တင်သွင်းပြီးပါပြီ!` : `Successfully imported round and vouchers from Excel!`);
+                        } catch (err: any) {
+                          alert(err?.message || (isMyanmar ? 'Excel တင်သွင်းရာတွင် အမှားရှိနေပါသည်' : 'Failed to import Excel data'));
+                        } finally {
+                          e.target.value = '';
                         }
-                        lottery2D.importRoundWithVouchers({
-                          name: res.roundName,
-                          drawDate: res.drawDate,
-                          session: (res.session as any) || 'morning',
-                          closingTime: res.closingTime,
-                          status: res.winningNumber ? 'settled' : 'open',
-                          multiplier: res.multiplier,
-                          commissionRate: res.commissionRate,
-                          winningNumber: res.winningNumber
-                        }, res.vouchers);
-                        alert(isMyanmar ? `[${res.roundName}] ပွဲစဉ်နှင့် ဘောင်ချာများကို Excel ဖိုင်မှ အောင်မြင်စွာ တင်သွင်းပြီးပါပြီ!` : `Successfully imported round and vouchers from Excel!`);
-                        e.target.value = '';
                       }}
                     />
                   </label>
@@ -906,18 +955,18 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            {/* Mobile Round Switcher */}
-            <div className="sm:hidden">
+            {/* Collapsed Mode Round Shortcut (shown only when sub-banner is collapsed in 3D/2D mode) */}
+            {isHeaderCollapsed && dealerMode !== 'football' && onOpenRoundManager && (
               <button
                 type="button"
                 onClick={onOpenRoundManager}
-                className="text-xs bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white px-2.5 py-1 rounded-xl border border-amber-400 flex items-center gap-1 shadow-xs font-black cursor-pointer"
+                className="text-xs bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white px-2.5 py-1 rounded-xl border border-amber-400 flex items-center gap-1 shadow-xs font-black cursor-pointer shrink-0"
                 title="ဖွင့်ထားသော ပွဲစဉ်ကြည့်ရန်နှင့် ပွဲစဉ် စီမံခန့်ခွဲရန်"
               >
                 <Calendar className="w-3.5 h-3.5 text-amber-100 shrink-0" />
                 <span>{isMyanmar ? 'ပွဲစဉ်' : 'Round'}</span>
               </button>
-            </div>
+            )}
           </div>
         </div>
 

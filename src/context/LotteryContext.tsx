@@ -203,8 +203,9 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Consumers never see tombstoned (deleted) rounds; storage keeps them.
   const rounds = useMemo(() => rawRounds.filter(r => !(r as any).deletedAt), [rawRounds]);
 
-  // 3D Round Rollover and Auto-Closing Check (Rule 7A)
+  // 3D Round Rollover and Auto-Closing Check (Rule 7A) — run after startup migration finishes
   useEffect(() => {
+    if (!migrationDone) return;
     const checkAndSync3DRounds = () => {
       const todayStr = getLocalDateString();
       const now = new Date();
@@ -244,7 +245,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, []);
+  }, [migrationDone]);
 
   const [activeRoundId, setActiveRoundIdState] = useState<string>(() => {
     const saved = loadStoredData<string>(STORAGE_KEYS.ACTIVE_ROUND_ID, '');
@@ -338,13 +339,28 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return rounds.find(r => r.id === activeRoundId) || rounds[0];
   }, [rounds, activeRoundId]);
 
+  // Keep activeRoundId state in sync with resolved activeRound?.id
+  useEffect(() => {
+    if (migrationDone && activeRound?.id && activeRound.id !== activeRoundId) {
+      setActiveRoundIdState(activeRound.id);
+    }
+  }, [migrationDone, activeRound?.id, activeRoundId]);
+
   const activeRoundVouchers = useMemo(() => {
-    return vouchers.filter(v => v.roundId === activeRoundId && !v.deletedAt && v.status !== 'cancelled');
-  }, [vouchers, activeRoundId]);
+    const curRoundId = activeRound?.id || activeRoundId;
+    return vouchers.filter(v =>
+      (v.roundId === curRoundId || (v.roundId === activeRoundId && activeRoundId)) &&
+      !v.deletedAt &&
+      v.status !== 'cancelled'
+    );
+  }, [vouchers, activeRound?.id, activeRoundId]);
 
   const activeRoundForwardSlips = useMemo(() => {
-    return forwardSlips.filter(f => f.roundId === activeRoundId);
-  }, [forwardSlips, activeRoundId]);
+    const curRoundId = activeRound?.id || activeRoundId;
+    return forwardSlips.filter(f =>
+      f.roundId === curRoundId || (f.roundId === activeRoundId && activeRoundId)
+    );
+  }, [forwardSlips, activeRound?.id, activeRoundId]);
 
   const updateSettings = useCallback((newSettings: Partial<AppSettings>) => {
     setSettingsState(prev => ({ ...prev, ...newSettings }));
@@ -396,6 +412,16 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [settings.defaultMultiplier, settings.defaultToddMultiplier, settings.defaultCommissionRate]);
 
   const updateRound = useCallback((roundId: string, data: Partial<DrawRound>) => {
+    const existingTarget = rawRounds.find(r => r.id === roundId && !(r as any).deletedAt);
+    if (existingTarget) {
+      assertDateOpen('3D', existingTarget.drawDate, 'ပွဲစဉ် ပြင်ဆင်ခြင်း');
+      if (data.drawDate && data.drawDate !== existingTarget.drawDate) {
+        assertDateOpen('3D', data.drawDate, 'ပွဲစဉ် ရက်စွဲပြောင်းခြင်း');
+      }
+    } else {
+      assertDateOpen('3D', dateOfRound('3D', roundId), 'ပွဲစဉ် ပြင်ဆင်ခြင်း');
+    }
+
     const todayStr = getLocalDateString();
     const now = new Date();
     const nowIso = now.toISOString();
@@ -413,9 +439,9 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         let nextReopened = data.reopenedForEdit;
         if (nextReopened === undefined) {
-          if (data.status === 'open' && isPastSchedule) {
+          if (nextStatus === 'open' && isPastSchedule) {
             nextReopened = true;
-          } else if (data.status === 'closed' || data.status === 'settled') {
+          } else if (nextStatus === 'closed' || nextStatus === 'settled') {
             nextReopened = false;
           } else {
             nextReopened = r.reopenedForEdit;
@@ -424,7 +450,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ...r, ...data, status: nextStatus, reopenedForEdit: nextReopened, updatedAt: nowIso };
       })
     );
-  }, []);
+  }, [rawRounds]);
 
   // Cascade Round Deletion (Rule 6B)
   const deleteRound = useCallback((roundId: string, reason: string = 'user-deleted') => {
@@ -793,8 +819,8 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [deleteVouchersBatch]);
 
   const addForwardSlip = useCallback((slipData: Omit<ForwardSlip, 'id' | 'slipNo' | 'createdAt'>): ForwardSlip => {
-    assertDateOpen('3D', dateOfRound('3D', slipData.roundId), 'ဒိုင်လွှဲထည့်ခြင်း');
-    const resolvedRoundId = slipData.roundId || activeRoundId;
+    const resolvedRoundId = (slipData.roundId && slipData.roundId !== 'default') ? slipData.roundId : (activeRound?.id || activeRoundId);
+    assertDateOpen('3D', dateOfRound('3D', resolvedRoundId), 'ဒိုင်လွှဲထည့်ခြင်း');
     const targetRound = rounds.find(r => r.id === resolvedRoundId);
     if (!targetRound || targetRound.status !== 'open') {
       throw new Error('ထီပွဲစဉ် ပိတ်သွားပြီဖြစ်သဖြင့် အထက်ဒိုင်ဆီ လွှဲတင်၍ မရတော့ပါ');
@@ -840,7 +866,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setForwardSlips(prev => [newSlip, ...prev]);
     return newSlip;
-  }, [activeRoundId, rounds, rawForwardSlips, settings.defaultCommissionRate]);
+  }, [activeRound?.id, activeRoundId, rounds, rawForwardSlips, settings.defaultCommissionRate]);
 
   const deleteForwardSlip = useCallback((id: string, reason: string = 'user-deleted') => {
     const existingFwd = rawForwardSlips.find(f => f.id === id);
@@ -1094,6 +1120,9 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const toddMult = typeof customToddMultiplier === 'number' && customToddMultiplier >= 0
       ? customToddMultiplier
       : (typeof settings.defaultToddMultiplier === 'number' ? settings.defaultToddMultiplier : 0);
+    if (!mult || mult <= 0) {
+      throw new Error('Settings တွင် ပေါက်ကြေးအဆ (Multiplier) ဦးစွာ သတ်မှတ်ပါ');
+    }
     if (!Number.isFinite(toddMult) || toddMult < 0) {
       throw new Error('Todd ပေါက်ကြေးအဆ သတ်မှတ်ထားခြင်း မရှိပါ — Settings တွင် သတ်မှတ်ပါ');
     }
@@ -1110,10 +1139,6 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return;
     }
 
-    if (!mult || mult <= 0) {
-      alert('Settings တွင် ပေါက်ကြေးအဆ (Multiplier) ဦးစွာ သတ်မှတ်ပါ');
-      return;
-    }
     const formattedNum = winningNum.padStart(3, '0');
     const nowIso = new Date().toISOString();
 
@@ -1317,17 +1342,57 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const importRoundWithVouchers = useCallback((roundData: Omit<DrawRound, 'id'>, importedVouchers: Voucher[]) => {
+    assertDateOpen('3D', roundData.drawDate, 'Excel ပွဲစဉ်တင်သွင်းခြင်း');
     const existingRound = rounds.find(r => r.drawDate === roundData.drawDate);
     const targetRoundId = existingRound ? existingRound.id : generateUUID();
     const nowIso = new Date().toISOString();
+
+    const shouldSettle = Boolean(roundData.winningNumber && roundData.status === 'settled');
+    const mult = typeof roundData.multiplier === 'number' && roundData.multiplier > 0
+      ? roundData.multiplier
+      : (typeof settings.defaultMultiplier === 'number' ? settings.defaultMultiplier : 0);
+    const toddMult = typeof roundData.toddMultiplier === 'number' && roundData.toddMultiplier >= 0
+      ? roundData.toddMultiplier
+      : (typeof settings.defaultToddMultiplier === 'number' ? settings.defaultToddMultiplier : 0);
+
+    if (shouldSettle && (!mult || mult <= 0)) {
+      throw new Error('Settings တွင် ပေါက်ကြေးအဆ (Multiplier) ဦးစွာ သတ်မှတ်ပါ');
+    }
+
+    const formattedWin = shouldSettle ? roundData.winningNumber!.padStart(3, '0') : undefined;
+    const toddSet = formattedWin ? new Set(getToddWinningNumbers(formattedWin)) : null;
 
     if (!existingRound) {
       const newRound: DrawRound = {
         ...roundData,
         id: targetRoundId,
+        status: shouldSettle ? 'settled' : roundData.status,
+        winningNumber: formattedWin ?? roundData.winningNumber,
+        multiplier: mult || roundData.multiplier,
+        toddMultiplier: toddMult,
+        settledAt: shouldSettle ? nowIso : undefined,
+        firstSettledAt: shouldSettle ? nowIso : undefined,
         updatedAt: nowIso
       } as DrawRound;
       setRounds(prev => [newRound, ...prev]);
+    } else if (shouldSettle && formattedWin) {
+      setRounds(prev =>
+        prev.map(r =>
+          r.id === targetRoundId
+            ? {
+                ...r,
+                status: 'settled',
+                winningNumber: formattedWin,
+                multiplier: mult,
+                toddMultiplier: toddMult,
+                firstSettledAt: r.firstSettledAt || r.settledAt || nowIso,
+                settledAt: nowIso,
+                updatedAt: nowIso,
+                reopenedForEdit: false
+              }
+            : r
+        )
+      );
     }
     setActiveRoundIdState(targetRoundId);
 
@@ -1338,14 +1403,40 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       updatedAt: (v as any).updatedAt || nowIso
     }));
 
-    setVouchers(prev => merge3DVouchersNoDuplicates(prev, stampedVouchers).merged);
+    setVouchers(prev => {
+      const merged = merge3DVouchersNoDuplicates(prev, stampedVouchers).merged;
+      if (!shouldSettle || !formattedWin || !toddSet) return merged;
+      return merged.map(v => {
+        if (v.roundId !== targetRoundId || v.status === 'cancelled' || (v as any).deletedAt) return v;
+        let hasWin = false;
+        const updatedItems = v.items.map(item => {
+          const itemNum = String(item.number || '').trim().padStart(3, '0');
+          if (itemNum === formattedWin) {
+            hasWin = true;
+            return { ...item, isWon: true, wonAmount: calculatePayout(item.amount, mult) };
+          }
+          if (toddMult > 0 && toddSet.has(itemNum)) {
+            hasWin = true;
+            return { ...item, isWon: true, wonAmount: calculatePayout(item.amount, toddMult) };
+          }
+          return { ...item, isWon: false, wonAmount: 0 };
+        });
+        return { ...v, status: hasWin ? 'settled' : 'active', items: updatedItems, updatedAt: nowIso };
+      });
+    });
 
-    if (roundData.winningNumber && roundData.status === 'settled') {
-      setTimeout(() => {
-        settleWinningNumber(roundData.winningNumber!, roundData.multiplier, roundData.toddMultiplier);
-      }, 100);
+    if (shouldSettle && formattedWin) {
+      setForwardSlips(prev =>
+        prev.map(f => {
+          if (f.roundId === targetRoundId && !(f as any).deletedAt) {
+            const payout = calculate3DForwardMasterPayout([f], formattedWin, mult, toddMult);
+            return { ...f, actualPayout: payout, updatedAt: nowIso };
+          }
+          return f;
+        })
+      );
     }
-  }, [rounds, settleWinningNumber]);
+  }, [rounds, settings.defaultMultiplier, settings.defaultToddMultiplier]);
 
   if (!migrationDone) return null;
 

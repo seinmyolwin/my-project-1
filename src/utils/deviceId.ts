@@ -6,13 +6,22 @@ import { generateUUID } from './restorePoints';
 
 const DEVICE_ID_KEY = 'device_id_v1';
 
+let memoryDeviceId: string | null = null;
+
 export function getDeviceId(): string {
-  let id = localStorage.getItem(DEVICE_ID_KEY);
-  if (!id) {
-    id = generateUUID();
-    localStorage.setItem(DEVICE_ID_KEY, id);
+  try {
+    let id = localStorage.getItem(DEVICE_ID_KEY);
+    if (!id) {
+      id = generateUUID();
+      localStorage.setItem(DEVICE_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    if (!memoryDeviceId) {
+      memoryDeviceId = generateUUID();
+    }
+    return memoryDeviceId;
   }
-  return id;
 }
 
 export function getDeviceShortCode(): string {

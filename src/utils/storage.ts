@@ -1081,9 +1081,16 @@ export function loadStoredData<T>(key: string, defaultValue: T): T {
 export function saveStoredData<T>(key: string, data: T): boolean {
   if (typeof localStorage === 'undefined') return false;
   const writeBackup = !key.endsWith('_backup') && key !== INTENTIONAL_EMPTY_META_KEY;
-  const previousPrimary = localStorage.getItem(key);
-  const previousBackup = writeBackup ? localStorage.getItem(`${key}_backup`) : null;
-  const previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
+  let previousPrimary: string | null = null;
+  let previousBackup: string | null = null;
+  let previousMetaRaw: string | null = null;
+  try {
+    previousPrimary = localStorage.getItem(key);
+    previousBackup = writeBackup ? localStorage.getItem(`${key}_backup`) : null;
+    previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
+  } catch {
+    return false;
+  }
 
   let str = '';
   try {
@@ -1191,15 +1198,20 @@ export function saveBatchTransactional(updates: Record<string, any>): boolean {
   const snapshots: Record<string, { primary: string | null; backup: string | null; writeBackup: boolean }> = {};
 
   // 1. Take snapshot of all target keys + intentional-empty metadata
-  for (const { key } of serializedEntries) {
-    const writeBackup = !key.endsWith('_backup') && key !== INTENTIONAL_EMPTY_META_KEY;
-    snapshots[key] = {
-      primary: localStorage.getItem(key),
-      backup: writeBackup ? localStorage.getItem(`${key}_backup`) : null,
-      writeBackup
-    };
+  let previousMetaRaw: string | null = null;
+  try {
+    for (const { key } of serializedEntries) {
+      const writeBackup = !key.endsWith('_backup') && key !== INTENTIONAL_EMPTY_META_KEY;
+      snapshots[key] = {
+        primary: localStorage.getItem(key),
+        backup: writeBackup ? localStorage.getItem(`${key}_backup`) : null,
+        writeBackup
+      };
+    }
+    previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
+  } catch {
+    return false;
   }
-  const previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
 
   const rollbackAll = (keysToRevert: string[]) => {
     for (const key of keysToRevert) {
@@ -1311,15 +1323,20 @@ export function saveRawBatchTransactional(
   const allTrackedKeys = Array.from(new Set([...entries.map(([k]) => k), ...keysToRemove, ...extraBackupMirrors]));
   const snapshots: Record<string, { primary: string | null; backup: string | null; writeBackup: boolean }> = {};
 
-  for (const key of allTrackedKeys) {
-    const writeBackup = !key.endsWith('_backup') && key !== INTENTIONAL_EMPTY_META_KEY;
-    snapshots[key] = {
-      primary: localStorage.getItem(key),
-      backup: writeBackup ? localStorage.getItem(`${key}_backup`) : null,
-      writeBackup
-    };
+  let previousMetaRaw: string | null = null;
+  try {
+    for (const key of allTrackedKeys) {
+      const writeBackup = !key.endsWith('_backup') && key !== INTENTIONAL_EMPTY_META_KEY;
+      snapshots[key] = {
+        primary: localStorage.getItem(key),
+        backup: writeBackup ? localStorage.getItem(`${key}_backup`) : null,
+        writeBackup
+      };
+    }
+    previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
+  } catch {
+    return false;
   }
-  const previousMetaRaw = localStorage.getItem(INTENTIONAL_EMPTY_META_KEY);
 
   const skipBackupMirror = Boolean(options?.skipBackupMirror);
   const attemptedKeys: string[] = [];

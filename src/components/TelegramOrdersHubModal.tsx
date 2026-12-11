@@ -61,7 +61,7 @@ import { useLottery } from '../context/LotteryContext';
 import { useTwoDLottery } from '../context/TwoDLotteryContext';
 import { useFootball } from '../context/FootballContext';
 import { formatAmount, convertMyanmarToEnglishDigits, getPermutations, parseQuickBetText } from '../utils/lotteryUtils';
-import { parseTwoDBatchInput } from '../utils/twoDLotteryUtils';
+import { parseTwoDBatchInput, is2DRoundClosed } from '../utils/twoDLotteryUtils';
 import { generateSubmissionFingerprint, isDuplicateSubmission } from '../utils/transactionUtils';
 import { preprocessCanvas, performOfflineOCR, parseSlipImageText } from '../utils/imageOcrUtils';
 import { BetItem, VoucherItem, TwoDVoucherItem, FootballBetSelection, FootballBetType } from '../types';
@@ -527,8 +527,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
     const finalCustomerName = voucherCustomerName.trim() || 'အထွေထွေ';
     const open3DRoundCandidate = effectiveCategory === '3d'
       ? (lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
-         lottery3D.rounds.find(r => r.status === 'open') ||
-         lottery3D.rounds[0])
+         lottery3D.rounds.find(r => r.status === 'open'))
       : undefined;
     const appliedDiscountPercent = effectiveCategory === '3d'
       ? resolve3DDiscountForOrder(finalCustomerName, open3DRoundCandidate?.id)
@@ -544,12 +543,8 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       const open3DRound = open3DRoundCandidate;
 
       if (!open3DRound) {
-        alert('⚠️ အိုးစည်လေး (3D) ပွဲစဉ် မရှိသေးပါခင်ဗျာ');
+        alert('⚠️ ဖွင့်ထားသော အိုးစည်လေး (3D) ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
         return;
-      }
-
-      if (open3DRound.status !== 'open') {
-        lottery3D.updateRound(open3DRound.id, { status: 'open' });
       }
 
       activeRoundObj = open3DRound;
@@ -583,17 +578,13 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         return;
       }
     } else if (effectiveCategory === '2d') {
-      let open2DRound = lottery2D.rounds.find(r => r.id === lottery2D.activeRoundId && r.status === 'open') ||
-                        lottery2D.rounds.find(r => r.status === 'open') ||
-                        lottery2D.rounds[0];
+      const open2DRound =
+        lottery2D.rounds.find(r => r.id === lottery2D.activeRoundId && r.status === 'open' && !is2DRoundClosed(r)) ||
+        lottery2D.rounds.find(r => r.status === 'open' && !is2DRoundClosed(r));
 
       if (!open2DRound) {
-        alert('⚠️ ဇီးကွက် (2D) ပွဲစဉ် မရှိသေးပါခင်ဗျာ');
+        alert('⚠️ ဖွင့်ထားသော ဇီးကွက် (2D) ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
         return;
-      }
-
-      if (open2DRound.status !== 'open') {
-        lottery2D.updateRound(open2DRound.id, { status: 'open' });
       }
 
       activeRoundObj = open2DRound;
@@ -1024,17 +1015,13 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
     let netPayable3DForMsg: number | null = null;
 
     if (effectiveCategory === '3d') {
-      let open3DRound = lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
-                        lottery3D.rounds.find(r => r.status === 'open') ||
-                        lottery3D.rounds[0];
+      const open3DRound =
+        lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
+        lottery3D.rounds.find(r => r.status === 'open');
 
       if (!open3DRound) {
-        alert('⚠️ အိုးစည်လေး (3D) ပွဲစဉ် မရှိသေးပါခင်ဗျာ');
+        alert('⚠️ ဖွင့်ထားသော အိုးစည်လေး (3D) ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
         return;
-      }
-
-      if (open3DRound.status !== 'open') {
-        lottery3D.updateRound(open3DRound.id, { status: 'open' });
       }
 
       activeRoundObj = open3DRound;
@@ -1073,17 +1060,13 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         return;
       }
     } else if (effectiveCategory === '2d') {
-      let open2DRound = lottery2D.rounds.find(r => r.id === lottery2D.activeRoundId && r.status === 'open') ||
-                        lottery2D.rounds.find(r => r.status === 'open') ||
-                        lottery2D.rounds[0];
+      const open2DRound =
+        lottery2D.rounds.find(r => r.id === lottery2D.activeRoundId && r.status === 'open' && !is2DRoundClosed(r)) ||
+        lottery2D.rounds.find(r => r.status === 'open' && !is2DRoundClosed(r));
 
       if (!open2DRound) {
-        alert('⚠️ ဇီးကွက် (2D) ပွဲစဉ် မရှိသေးပါခင်ဗျာ');
+        alert('⚠️ ဖွင့်ထားသော ဇီးကွက် (2D) ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
         return;
-      }
-
-      if (open2DRound.status !== 'open') {
-        lottery2D.updateRound(open2DRound.id, { status: 'open' });
       }
 
       activeRoundObj = open2DRound;
@@ -1163,23 +1146,28 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       const potentialPayout = safeRound(totalStake * combinedOdds);
       const isMaung = selections.length > 1;
 
-      const createdSlip = football.addSlip({
-        roundDate: football.activeDate,
-        customerName: finalCustomerName,
-        slipType: isMaung ? 'maung' : 'body_single',
-        teamCount: selections.length,
-        selections,
-        stakeAmount: totalStake,
-        discountPercent: 0,
-        discountAmount: 0,
-        netPayable: totalStake,
-        combinedOdds,
-        potentialPayout,
-        status: 'active',
-        notes: `[Telegram Bot] ${order.notes || ''}`
-      });
-      createdVoucherNo = createdSlip.slipNo || `FB-${createdSlip.id}`;
-      playSuccessSound();
+      try {
+        const createdSlip = football.addSlip({
+          roundDate: football.activeDate,
+          customerName: finalCustomerName,
+          slipType: isMaung ? 'maung' : 'body_single',
+          teamCount: selections.length,
+          selections,
+          stakeAmount: totalStake,
+          discountPercent: 0,
+          discountAmount: 0,
+          netPayable: totalStake,
+          combinedOdds,
+          potentialPayout,
+          status: 'active',
+          notes: `[Telegram Bot] ${order.notes || ''}`
+        });
+        createdVoucherNo = createdSlip.slipNo || `FB-${createdSlip.id}`;
+        playSuccessSound();
+      } catch (err: any) {
+        alert(`⚠️ ပစ်တိုင်းထောင် (Football) စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err?.message || err}`);
+        return;
+      }
     }
 
     // Save exact original customer input (photo or original text) to Raw Text Archive upon voucher approval

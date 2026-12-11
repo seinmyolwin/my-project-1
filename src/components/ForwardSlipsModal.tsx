@@ -432,12 +432,16 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
       notes: notes.trim() || undefined
     };
 
-    const newSlip = addForwardSlip(payload);
-    playSuccessSound();
-    setCreatedSlip(newSlip);
-    // Clear draft items so the active forward operational state is reset to a clean blank page
-    setDraftItems([]);
-    setManualNum('');
+    try {
+      const newSlip = addForwardSlip(payload);
+      playSuccessSound();
+      setCreatedSlip(newSlip);
+      // Clear draft items so the active forward operational state is reset to a clean blank page
+      setDraftItems([]);
+      setManualNum('');
+    } catch (err: any) {
+      alert(err?.message || 'ဒိုင်လွှဲစာရင်း သိမ်းဆည်း၍ မရပါ');
+    }
   };
 
   const handleCopyText = () => {

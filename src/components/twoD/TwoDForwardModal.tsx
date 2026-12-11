@@ -517,12 +517,16 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
       notes: notes.trim() || undefined
     };
 
-    const newSlip = addForwardSlip(forwardPayload);
-    playSuccessSound();
-    setCreatedSlip(newSlip);
-    // Clear draft items so the active forward operational state is reset to a clean blank page
-    setDraftItems([]);
-    setManualNum('');
+    try {
+      const newSlip = addForwardSlip(forwardPayload);
+      playSuccessSound();
+      setCreatedSlip(newSlip);
+      // Clear draft items so the active forward operational state is reset to a clean blank page
+      setDraftItems([]);
+      setManualNum('');
+    } catch (err: any) {
+      alert(err?.message || '2D ဒိုင်လွှဲစာရင်း သိမ်းဆည်း၍ မရပါ');
+    }
   };
 
   // Copy Telegram / SMS Text
