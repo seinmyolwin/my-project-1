@@ -455,3 +455,44 @@ export const resolveUplineCommissionRate = (params: {
   }
   return { rate: params.defaultRate, isExplicit: false };
 };
+
+export const pruneRoundCommissionKeys = (
+  mode: CommissionBusinessMode,
+  targetRoundId?: string
+): boolean => {
+  try {
+    const keys = [ROUND_RATES_KEY, ROUND_UPLINE_RATES_KEY];
+    const updates: Record<string, any> = {};
+    const prefix = `${mode}-`;
+    keys.forEach((storageKey) => {
+      const parsed = readJsonMap(storageKey);
+      let modified = false;
+      if (targetRoundId) {
+        const specificKey = `${prefix}${targetRoundId}`;
+        if (Object.prototype.hasOwnProperty.call(parsed, specificKey)) {
+          delete parsed[specificKey];
+          modified = true;
+        }
+      } else {
+        Object.keys(parsed).forEach((k) => {
+          if (k.startsWith(prefix)) {
+            delete parsed[k];
+            modified = true;
+          }
+        });
+      }
+      if (modified) {
+        updates[storageKey] = parsed;
+      }
+    });
+    if (Object.keys(updates).length > 0) {
+      const ok = saveBatchTransactional(updates);
+      if (ok) dispatchCommissionUpdated();
+      return ok;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+};
+

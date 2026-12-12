@@ -6,6 +6,7 @@ import { useFootball } from '../context/FootballContext';
 import { BookieMode } from '../types';
 import { LiveTwoDTicker } from './twoD/LiveTwoDTicker';
 import { getLocalDateString } from '../utils/moneyUtils';
+import { sortSettled3DByDateDesc, sortFootballMatchesCanonical } from '../utils/roundSortUtils';
 
 interface QuickResultsBannerProps {
   mode: BookieMode;
@@ -221,9 +222,9 @@ export const QuickResultsBanner: React.FC<QuickResultsBannerProps> = ({ mode, on
   }
 
   if (mode === '3d') {
-    const settled = lottery3D.rounds
-      .filter((r) => r.status === 'settled' || !!r.winningNumber)
-      .slice(0, 3);
+    const settled = sortSettled3DByDateDesc(
+      lottery3D.rounds.filter((r) => r.status === 'settled' || !!r.winningNumber)
+    ).slice(0, 3);
 
     if (settled.length === 0) return null;
 
@@ -278,7 +279,9 @@ export const QuickResultsBanner: React.FC<QuickResultsBannerProps> = ({ mode, on
   }
 
   // Football
-  const finished = football.matches.filter((m) => m.status === 'finished').slice(0, 3);
+  const finished = sortFootballMatchesCanonical(
+    football.matches.filter((m) => m.status === 'finished')
+  ).slice(0, 3);
   if (finished.length === 0) return null;
 
   return (

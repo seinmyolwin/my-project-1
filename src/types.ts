@@ -89,6 +89,7 @@ export interface DrawRound {
   settledAt?: string;
   firstSettledAt?: string;
   lastEditedAt?: string;
+  updatedAt?: string;
   reopenedForEdit?: boolean;
 }
 
@@ -216,6 +217,7 @@ export interface TwoDDrawRound {
   settledAt?: string;
   firstSettledAt?: string;
   lastEditedAt?: string;
+  updatedAt?: string;
   reopenedForEdit?: boolean;
 }
 
@@ -399,6 +401,7 @@ export interface FootballMatch {
   awayScore?: number;
   status: MatchResultStatus;
   isFeatured?: boolean;
+  updatedAt?: string;
 }
 
 export interface FootballBetSelection {

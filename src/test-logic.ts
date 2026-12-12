@@ -15,7 +15,20 @@ import { STORAGE_KEYS, loadStoredData, saveStoredData, saveBatchTransactional, i
 import { runReadOnlyDataIntegrityAudit } from './utils/dataIntegrityAudit';
 import { runPhonePurgeMigration, MIGRATION_FLAG_KEY } from './utils/migrationUtils';
 import { saveRawClip, readAllRawClips, getRawClips, clearAllRawClips } from './utils/rawClipsUtils';
-import { setUplineCommissionRates, getUplineCommissionRates } from './utils/commissionUtils';
+import {
+  setUplineCommissionRates,
+  getUplineCommissionRates,
+  setRoundCustomerCommissions,
+  getRoundCustomerCommissions,
+  setRoundUplineCommissions,
+  getRoundUplineCommissions,
+  pruneRoundCommissionKeys
+} from './utils/commissionUtils';
+import {
+  sort3DRoundsCanonical,
+  sort2DRoundsCanonical,
+  sortFootballMatchesCanonical
+} from './utils/roundSortUtils';
 import * as backupSyncV2 from './utils/backupSyncV2';
 import {
   V2_ENTITY_KEYS,
@@ -1673,6 +1686,164 @@ async function runFullTestSuite() {
   assert(
     resDisabled.length === 0,
     'Disabled custom rule (isEnabled=false) is ignored by parser'
+  );
+
+  // ----------------------------------------------------
+  // SECTION 14: Canonical Round Sorting, Reopen Top-Pinning & Commission Pruning
+  // ----------------------------------------------------
+  console.log('\n--- 14. Canonical Round Sorting & Cleanup Tests ---');
+
+  const r3dOldSettled = {
+    id: 'r3-old',
+    name: '01-Nov',
+    drawDate: '2026-11-01',
+    closingTime: '15:00',
+    status: 'settled' as const,
+    winningNumber: '111',
+    multiplier: 500,
+    toddMultiplier: 10,
+    commissionRate: 15
+  };
+  const r3dReopenedPast = {
+    id: 'r3-reopen',
+    name: '16-Nov (Reopened)',
+    drawDate: '2026-11-16',
+    closingTime: '15:00',
+    status: 'open' as const,
+    reopenedForEdit: true,
+    updatedAt: '2026-12-11T10:00:00.000Z',
+    multiplier: 500,
+    toddMultiplier: 10,
+    commissionRate: 15
+  };
+  const r3dMidClosed = {
+    id: 'r3-mid-closed',
+    name: '01-Dec',
+    drawDate: '2026-12-01',
+    closingTime: '15:00',
+    status: 'closed' as const,
+    multiplier: 500,
+    toddMultiplier: 10,
+    commissionRate: 15
+  };
+  const r3dNewOpen = {
+    id: 'r3-new-open',
+    name: '16-Dec (Open)',
+    drawDate: '2026-12-16',
+    closingTime: '15:00',
+    status: 'open' as const,
+    reopenedForEdit: false,
+    multiplier: 500,
+    toddMultiplier: 10,
+    commissionRate: 15
+  };
+
+  const sorted3DOpen = sort3DRoundsCanonical([r3dOldSettled, r3dMidClosed, r3dNewOpen, r3dReopenedPast]);
+  assert(
+    sorted3DOpen.map(r => r.id).join(',') === 'r3-reopen,r3-new-open,r3-mid-closed,r3-old',
+    'sort3DRoundsCanonical puts reopened past round #1, then open round, then closed/settled latest-date-first'
+  );
+
+  const sorted3DAfterClose = sort3DRoundsCanonical([
+    r3dOldSettled,
+    { ...r3dReopenedPast, status: 'settled' as const, reopenedForEdit: false, winningNumber: '222' },
+    r3dMidClosed,
+    r3dNewOpen
+  ]);
+  assert(
+    sorted3DAfterClose.map(r => r.id).join(',') === 'r3-new-open,r3-mid-closed,r3-reopen,r3-old',
+    'Closing/settling a reopened 3D past round immediately drops it back to its chronological position'
+  );
+
+  const r2dDec10Morn = {
+    id: '2d-10-m',
+    name: '10-Dec Morning',
+    drawDate: '2026-12-10',
+    session: 'morning' as const,
+    closingTime: '12:00',
+    status: 'settled' as const,
+    winningNumber: '12',
+    multiplier: 80,
+    commissionRate: 10
+  };
+  const r2dDec10Eve = {
+    id: '2d-10-e',
+    name: '10-Dec Evening',
+    drawDate: '2026-12-10',
+    session: 'evening' as const,
+    closingTime: '16:25',
+    status: 'closed' as const,
+    multiplier: 80,
+    commissionRate: 10
+  };
+  const r2dDec11MornOpen = {
+    id: '2d-11-m',
+    name: '11-Dec Morning',
+    drawDate: '2026-12-11',
+    session: 'morning' as const,
+    closingTime: '12:00',
+    status: 'open' as const,
+    multiplier: 80,
+    commissionRate: 10
+  };
+  const r2dReopenedOld = {
+    id: '2d-01-e',
+    name: '01-Dec Evening (Reopened)',
+    drawDate: '2026-12-01',
+    session: 'evening' as const,
+    closingTime: '16:25',
+    status: 'open' as const,
+    reopenedForEdit: true,
+    updatedAt: '2026-12-11T12:00:00.000Z',
+    multiplier: 80,
+    commissionRate: 10
+  };
+  const sorted2D = sort2DRoundsCanonical([r2dDec10Morn, r2dReopenedOld, r2dDec10Eve, r2dDec11MornOpen]);
+  assert(
+    sorted2D.map(r => r.id).join(',') === '2d-01-e,2d-11-m,2d-10-e,2d-10-m',
+    'sort2DRoundsCanonical puts reopened round #1, open rounds at top, then closed/settled latest date & evening-before-morning'
+  );
+
+  const fbOldFin = {
+    id: 'fb-old',
+    league: 'EPL',
+    homeTeam: 'A',
+    awayTeam: 'B',
+    matchDate: '2026-12-09',
+    kickoffTime: '22:00',
+    handicapTeam: 'home' as const,
+    handicapValue: '0.5',
+    overUnderValue: '2.5',
+    bodyOdds: 1.9,
+    goalOdds: 1.9,
+    status: 'finished' as const
+  };
+  const fbNewFin = { ...fbOldFin, id: 'fb-new', matchDate: '2026-12-10', kickoffTime: '23:00' };
+  const fbUpcoming = { ...fbOldFin, id: 'fb-up', matchDate: '2026-12-11', kickoffTime: '20:00', status: 'upcoming' as const };
+  const fbLive = { ...fbOldFin, id: 'fb-live', matchDate: '2026-12-11', kickoffTime: '18:00', status: 'live' as const };
+  const sortedFB = sortFootballMatchesCanonical([fbOldFin, fbUpcoming, fbNewFin, fbLive]);
+  assert(
+    sortedFB.map(m => m.id).join(',') === 'fb-live,fb-up,fb-new,fb-old',
+    'sortFootballMatchesCanonical places live/upcoming at top and finished matches below sorted latest date/time desc'
+  );
+
+  // Commission pruning test
+  mockStorage.clear();
+  setRoundCustomerCommissions('2d-target', { Alice: 12 });
+  setRoundCustomerCommissions('2d-keep', { Bob: 15 });
+  setRoundCustomerCommissions('3d-keep', { Charlie: 20 });
+  setRoundUplineCommissions('2d-target', { Master1: 5 });
+  setRoundUplineCommissions('2d-keep', { Master1: 6 });
+
+  const pruned = pruneRoundCommissionKeys('2d', 'target');
+  assert(
+    pruned === true &&
+      Object.keys(getRoundCustomerCommissions('2d-target')).length === 0 &&
+      Object.keys(getRoundUplineCommissions('2d-target')).length === 0 &&
+      getRoundCustomerCommissions('2d-keep').Bob === 15 &&
+      getRoundUplineCommissions('2d-keep').Master1 === 6 &&
+      getRoundCustomerCommissions('3d-keep').Charlie === 20,
+    'pruneRoundCommissionKeys removes only the deleted round customer/upline commission keys and preserves all others'
   );
 
   console.log(`\n====================================================`);

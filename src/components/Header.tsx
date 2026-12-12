@@ -35,6 +35,11 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { BookieMode } from '../types';
 import { getTelegramOrders, fetchTelegramOrdersFromServer } from '../utils/telegramIntegration';
 import { AppLogo } from './AppLogo';
+import {
+  sortSettled2DByDateDesc,
+  sortSettled3DByDateDesc,
+  sortFootballMatchesCanonical
+} from '../utils/roundSortUtils';
 
 import { EnabledModes } from '../utils/securityUtils';
 
@@ -181,29 +186,17 @@ export const Header: React.FC<HeaderProps> = ({
     else football.exportToExcel();
   };
 
-  const latestSettled2D = [...lottery2D.rounds]
-    .filter((r) => (r.status === 'settled' || !!r.winningNumber) && r.winningNumber && r.winningNumber.trim() !== '')
-    .sort((a, b) => {
-      const timeA = a.settledAt ? new Date(a.settledAt).getTime() : new Date(`${a.drawDate}T${a.closingTime || (a.session === 'evening' ? '16:30' : '12:00')}`).getTime();
-      const timeB = b.settledAt ? new Date(b.settledAt).getTime() : new Date(`${b.drawDate}T${b.closingTime || (b.session === 'evening' ? '16:30' : '12:00')}`).getTime();
-      return (isNaN(timeB) ? 0 : timeB) - (isNaN(timeA) ? 0 : timeA);
-    })[0];
+  const latestSettled2D = sortSettled2DByDateDesc(
+    lottery2D.rounds.filter((r) => (r.status === 'settled' || !!r.winningNumber) && r.winningNumber && r.winningNumber.trim() !== '')
+  )[0];
 
-  const latestSettled3D = [...lottery3D.rounds]
-    .filter((r) => (r.status === 'settled' || !!r.winningNumber) && r.winningNumber && r.winningNumber.trim() !== '')
-    .sort((a, b) => {
-      const timeA = a.settledAt ? new Date(a.settledAt).getTime() : new Date(`${a.drawDate}T${a.closingTime || '15:00'}`).getTime();
-      const timeB = b.settledAt ? new Date(b.settledAt).getTime() : new Date(`${b.drawDate}T${b.closingTime || '15:00'}`).getTime();
-      return (isNaN(timeB) ? 0 : timeB) - (isNaN(timeA) ? 0 : timeA);
-    })[0];
+  const latestSettled3D = sortSettled3DByDateDesc(
+    lottery3D.rounds.filter((r) => (r.status === 'settled' || !!r.winningNumber) && r.winningNumber && r.winningNumber.trim() !== '')
+  )[0];
 
-  const latestFinishedFB = [...football.matches]
-    .filter((m) => m.status === 'finished' && m.homeScore !== undefined && m.awayScore !== undefined)
-    .sort((a, b) => {
-      const timeA = a.matchDate ? new Date(`${a.matchDate}T${a.kickoffTime || '00:00'}`).getTime() : 0;
-      const timeB = b.matchDate ? new Date(`${b.matchDate}T${b.kickoffTime || '00:00'}`).getTime() : 0;
-      return (isNaN(timeB) ? 0 : timeB) - (isNaN(timeA) ? 0 : timeA);
-    })[0];
+  const latestFinishedFB = sortFootballMatchesCanonical(
+    football.matches.filter((m) => m.status === 'finished' && m.homeScore !== undefined && m.awayScore !== undefined)
+  )[0];
 
   const excessCount3D = Object.values(lottery3D.aggregates).filter(
     (a: any) => a.limit > 0 && Math.max(0, a.totalSold - (a.forwardedAmount || 0)) > a.limit
@@ -458,16 +451,28 @@ export const Header: React.FC<HeaderProps> = ({
                     }
                   />
                   <select
-                    value={lottery3D.activeRound?.id || lottery3D.activeRoundId}
+                    value={lottery3D.activeRound?.id || lottery3D.activeRoundId || ''}
                     onChange={(e) => lottery3D.setActiveRoundId(e.target.value)}
                     aria-label={isMyanmar ? '3D ပွဲစဉ်ရွေးရန်' : 'Select 3D Round'}
-                    className="bg-transparent text-[11px] sm:text-xs text-slate-800 font-bold px-1 sm:px-1.5 py-0.5 sm:py-1 outline-none cursor-pointer max-w-[130px] sm:max-w-[200px]"
+                    className="bg-transparent text-[11px] sm:text-xs text-slate-800 font-bold px-1 sm:px-1.5 py-0.5 sm:py-1 outline-none cursor-pointer max-w-[140px] sm:max-w-[220px]"
                   >
-                    {lottery3D.rounds.map((r) => (
-                      <option key={r.id} value={r.id} className="bg-white text-slate-800">
-                        {r.name} {r.status === 'settled' ? `✓ (${r.winningNumber || ''})` : r.status === 'closed' ? '(ပိတ်)' : ''}
-                      </option>
-                    ))}
+                    {lottery3D.rounds.length === 0 ? (
+                      <option value="">{isMyanmar ? '-- ပွဲစဉ်မရှိ --' : '-- No rounds --'}</option>
+                    ) : (
+                      lottery3D.rounds.map((r) => (
+                        <option key={r.id} value={r.id} className="bg-white text-slate-800">
+                          {r.status === 'open' ? (r.reopenedForEdit ? '🔄 ' : '🟢 ') : ''}
+                          {r.name}{' '}
+                          {r.status === 'settled'
+                            ? `✓ (${r.winningNumber || ''})`
+                            : r.status === 'closed'
+                            ? '(ပိတ်)'
+                            : r.reopenedForEdit
+                            ? '(ပြန်ဖွင့်ပြင်)'
+                            : '(ဖွင့်ဆဲ)'}
+                        </option>
+                      ))
+                    )}
                   </select>
                   {onOpenRoundManager && (
                     <button
@@ -545,16 +550,28 @@ export const Header: React.FC<HeaderProps> = ({
                     }
                   />
                   <select
-                    value={lottery2D.activeRound?.id || lottery2D.activeRoundId}
+                    value={lottery2D.activeRound?.id || lottery2D.activeRoundId || ''}
                     onChange={(e) => lottery2D.setActiveRoundId(e.target.value)}
                     aria-label={isMyanmar ? '2D ပွဲစဉ်ရွေးရန်' : 'Select 2D Round'}
-                    className="bg-transparent text-[11px] sm:text-xs text-slate-800 font-bold px-1 sm:px-1.5 py-0.5 sm:py-1 outline-none cursor-pointer max-w-[140px] sm:max-w-[210px]"
+                    className="bg-transparent text-[11px] sm:text-xs text-slate-800 font-bold px-1 sm:px-1.5 py-0.5 sm:py-1 outline-none cursor-pointer max-w-[150px] sm:max-w-[230px]"
                   >
-                    {lottery2D.rounds.map((r) => (
-                      <option key={r.id} value={r.id} className="bg-white text-slate-800">
-                        {r.name} {r.status === 'settled' ? `✓ (${r.winningNumber || ''})` : r.status === 'closed' ? '(ပိတ်)' : ''}
-                      </option>
-                    ))}
+                    {lottery2D.rounds.length === 0 ? (
+                      <option value="">{isMyanmar ? '-- ပွဲစဉ်မရှိ --' : '-- No rounds --'}</option>
+                    ) : (
+                      lottery2D.rounds.map((r) => (
+                        <option key={r.id} value={r.id} className="bg-white text-slate-800">
+                          {r.status === 'open' ? (r.reopenedForEdit ? '🔄 ' : '🟢 ') : ''}
+                          {r.name}{' '}
+                          {r.status === 'settled'
+                            ? `✓ (${r.winningNumber || ''})`
+                            : r.status === 'closed'
+                            ? '(ပိတ်)'
+                            : r.reopenedForEdit
+                            ? '(ပြန်ဖွင့်ပြင်)'
+                            : '(ဖွင့်ဆဲ)'}
+                        </option>
+                      ))
+                    )}
                   </select>
                   {onOpenRoundManager && (
                     <button

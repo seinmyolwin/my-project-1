@@ -34,17 +34,21 @@ import {
   getAllRoundUplineCommissions,
   getCustomerCommissionRates,
   getAllRoundCustomerCommissions,
+  pruneRoundCommissionKeys,
   COMMISSION_UPDATED_EVENT
 } from '../utils/commissionUtils';
 import { calculateTwoDSingleRoundStatement } from '../utils/statementUtils';
 import { TELEGRAM_STORAGE_KEYS } from '../utils/backupUtils';
 import { merge2DVouchersNoDuplicates } from '../utils/deduplicationUtils';
+import { clearRawClipsByCategory } from '../utils/rawClipsUtils';
+import { updateTelegramOrderOnServer } from '../utils/telegramIntegration';
 import { triggerRibbonsCelebration } from '../utils/audioUtils';
 import { generateUUID } from '../utils/restorePoints';
 import { getDeviceShortCode } from '../utils/deviceId';
 import { createTombstone } from '../utils/tombstoneUtils';
 import { assertDateOpen, dateOfRound } from '../utils/periodGuard';
 import { delete2DVouchersAndForwardsBatch } from '../utils/orphanCleanupUtils';
+import { sort2DRoundsCanonical } from '../utils/roundSortUtils';
 
 interface TwoDLotteryContextType {
   settings: TwoDAppSettings;
@@ -148,8 +152,8 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     return Array.from(storedMap.values());
   });
-  // Consumers never see tombstoned rounds; storage keeps them.
-  const rounds = useMemo(() => rawRounds.filter(r => !(r as any).deletedAt), [rawRounds]);
+  // Consumers never see tombstoned rounds; keep canonical sort (open/reopened first, then closed/settled latest-first).
+  const rounds = useMemo(() => sort2DRoundsCanonical(rawRounds.filter(r => !(r as any).deletedAt)), [rawRounds]);
 
   // Keep today's rounds available without force-closing past open rounds
   useEffect(() => {
@@ -230,19 +234,21 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const saved = loadStoredData<string>(STORAGE_KEYS.ACTIVE_ROUND_ID_2D, '');
     const todayStr = getLocalDateString();
 
+    if (saved) {
+      const savedRound = rounds.find((r) => r.id === saved);
+      if (savedRound && (savedRound.reopenedForEdit || savedRound.drawDate === todayStr)) {
+        return saved;
+      }
+    }
+
+    const reopenedOpen = rounds.find((r) => r.status === 'open' && r.reopenedForEdit);
+    if (reopenedOpen) return reopenedOpen.id;
+
     // Priority: ယနေ့ရက်ရဲ့ open round ကိုသာ ဦးစားပေးပါ
     const todayOpen = rounds.find(
       (r) => r.drawDate === todayStr && r.status === 'open'
     );
     if (todayOpen) return todayOpen.id;
-
-    // If saved is today's round, keep it
-    if (saved) {
-      const savedRound = rounds.find((r) => r.id === saved);
-      if (savedRound && savedRound.drawDate === todayStr) {
-        return saved;
-      }
-    }
 
     // Today's round even if closed
     const todayAny = rounds.find((r) => r.drawDate === todayStr);
@@ -252,7 +258,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const anyOpen = rounds.find((r) => r.status === 'open');
     if (anyOpen) return anyOpen.id;
 
-    return rounds[0]?.id || 'round-2d-default';
+    return rounds[0]?.id || '';
   });
 
   const [rawVouchers, setVouchers] = useState<TwoDVoucher[]>(() => {
@@ -443,7 +449,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
         let nextReopened = data.reopenedForEdit;
         if (nextReopened === undefined) {
-          if (nextStatus === 'open' && isPastSchedule) {
+          if (nextStatus === 'open' && (isPastSchedule || r.status !== 'open')) {
             nextReopened = true;
           } else if (nextStatus === 'closed' || nextStatus === 'settled') {
             nextReopened = false;
@@ -457,22 +463,24 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [rawRounds]);
 
   const deleteRound = useCallback((roundId: string, reason: string = 'round-deleted') => {
-    assertDateOpen('2D', dateOfRound('2D', roundId), 'ပွဲစဉ်ဖျက်ခြင်း');
+    const roundObj = rawRounds.find(r => r.id === roundId);
+    assertDateOpen('2D', roundObj?.drawDate || dateOfRound('2D', roundId), 'ပွဲစဉ်ဖျက်ခြင်း');
     const nowIso = new Date().toISOString();
     const todayStr = getLocalDateString();
     const updatedRoundsRaw = rawRounds.map(r => r.id === roundId ? ({ ...r, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any) : r);
-    const remainingRounds = updatedRoundsRaw.filter(r => !(r as any).deletedAt);
+    const remainingRounds = sort2DRoundsCanonical(updatedRoundsRaw.filter(r => !(r as any).deletedAt));
     const updatedDeletedRoundIds = [...deletedRoundIds.filter(id => id !== roundId), roundId];
 
     let nextActiveId = activeRoundId;
-    if (activeRoundId === roundId) {
+    if (!activeRoundId || activeRoundId === roundId || !remainingRounds.some(r => r.id === activeRoundId)) {
+      const reopenedOpen = remainingRounds.find(r => r.status === 'open' && r.reopenedForEdit);
       const todayOpen = remainingRounds.find(r => r.drawDate === todayStr && r.status === 'open' && !is2DRoundClosed(r));
-      nextActiveId = todayOpen ? todayOpen.id : (remainingRounds[0]?.id || '');
+      nextActiveId = reopenedOpen ? reopenedOpen.id : (todayOpen ? todayOpen.id : (remainingRounds[0]?.id || ''));
     }
 
-    const roundObj = rawRounds.find(r => r.id === roundId);
     const roundDate = roundObj?.drawDate;
     const deletedVoucherIds = new Set<string>();
+    const deletedVoucherNos = new Set<string>();
 
     // Tombstone vouchers for this round OR orphaned vouchers created on round drawDate
     const updatedVouchers = rawVouchers.map(v => {
@@ -481,14 +489,15 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
       const matchesOrphanDate = roundDate && (!v.roundId || v.roundId === '') && vDate === roundDate;
       if (matchesRoundId || matchesOrphanDate) {
         deletedVoucherIds.add(v.id);
-        return { ...v, status: 'cancelled', deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any;
+        if (v.voucherNo) deletedVoucherNos.add(v.voucherNo);
+        return { ...v, status: 'cancelled' as const, deletedAt: nowIso, deletedReason: reason, deletedBy: 'user', updatedAt: nowIso } as any;
       }
       return v;
     });
 
     // Tombstone forward slips for this round
     const updatedForwardSlips = rawForwardSlips.map(f =>
-      f.roundId === roundId ? ({ ...f, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any) : f
+      f.roundId === roundId ? ({ ...f, deletedAt: nowIso, deletedReason: reason, deletedBy: 'user', updatedAt: nowIso } as any) : f
     );
 
     const toSave: Record<string, any> = {
@@ -501,37 +510,51 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     let rawClipsChanged = false;
     try {
-      const parsed = loadStoredData<any[]>('shwe_mingalar_copied_raw_texts', []);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const remainingRawClips = parsed.map((c: any) => {
-          if (c && c.roundId === roundId && !c.deletedAt) {
-            rawClipsChanged = true;
-            return { ...c, deletedAt: nowIso, deletedReason: reason };
+      const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
+      if (rawStored) {
+        const parsed = JSON.parse(rawStored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const remainingRawClips = parsed.map((c: any) => {
+            if (!c || c.deletedAt) return c;
+            const is2DClip = !c.category || c.category === '2d';
+            const matchesRound = c.roundId === roundId;
+            const matchesVoucher =
+              (c.voucherNumber && (deletedVoucherNos.has(c.voucherNumber) || deletedVoucherIds.has(c.voucherNumber))) ||
+              (c.id && deletedVoucherIds.has(c.id));
+            if (is2DClip && (matchesRound || matchesVoucher)) {
+              rawClipsChanged = true;
+              return { ...c, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso };
+            }
+            return c;
+          });
+          if (rawClipsChanged) {
+            toSave['shwe_mingalar_copied_raw_texts'] = remainingRawClips;
           }
-          return c;
-        });
-        if (rawClipsChanged) {
-          toSave['shwe_mingalar_copied_raw_texts'] = remainingRawClips;
         }
       }
     } catch {
       // ignore malformed raw clips without overwriting storage
     }
 
-    let telegramChanged = false;
+    const resetOrderIds: string[] = [];
     try {
       const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
       if (tgStored) {
         const parsed = JSON.parse(tgStored);
         if (Array.isArray(parsed)) {
           const updatedTelegramOrders = parsed.map((o: any) => {
-            if (o.voucherId && deletedVoucherIds.has(o.voucherId)) {
-              telegramChanged = true;
+            const matchedById = o.voucherId && deletedVoucherIds.has(o.voucherId);
+            const matchedByNote =
+              (!o.category || o.category === '2d') &&
+              o.notes &&
+              Array.from(deletedVoucherNos).some((vNo) => vNo && String(o.notes).includes(vNo));
+            if (matchedById || matchedByNote) {
+              if (o.id) resetOrderIds.push(o.id);
               return { ...o, status: 'pending_review', voucherId: undefined };
             }
             return o;
           });
-          if (telegramChanged) {
+          if (resetOrderIds.length > 0) {
             toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = updatedTelegramOrders;
           }
         }
@@ -545,11 +568,15 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
       throw new Error('2D ပွဲစဉ်ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
     }
 
+    pruneRoundCommissionKeys('2d', roundId);
     if (rawClipsChanged && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
     }
-    if (telegramChanged && typeof window !== 'undefined') {
+    if (resetOrderIds.length > 0 && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('shwe_telegram_orders_updated'));
+      resetOrderIds.forEach((oid) => {
+        updateTelegramOrderOnServer(oid, { status: 'pending_review' }).catch(() => {});
+      });
     }
 
     setRounds(updatedRoundsRaw);
@@ -1223,13 +1250,17 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const resetToSampleData = useCallback(() => {
     setSettingsState(DEFAULT_2D_SETTINGS);
-    const freshRounds = generateUpToDate2DRounds(DEFAULT_2D_SETTINGS.defaultMultiplier, DEFAULT_2D_SETTINGS.defaultCommissionRate);
+    const freshRounds = sort2DRoundsCanonical(
+      generateUpToDate2DRounds(DEFAULT_2D_SETTINGS.defaultMultiplier, DEFAULT_2D_SETTINGS.defaultCommissionRate)
+    );
     setRounds(freshRounds);
     if (freshRounds.length > 0) setActiveRoundIdState(freshRounds[0].id);
     setVouchers(INITIAL_2D_VOUCHERS);
     setForwardSlips(INITIAL_2D_FORWARD_SLIPS);
     setLimits(INITIAL_2D_LIMITS);
     setBlockedNumbers(INITIAL_2D_BLOCKED);
+    clearRawClipsByCategory('2d');
+    pruneRoundCommissionKeys('2d');
   }, []);
 
   const clearAllData = useCallback(() => {
@@ -1237,6 +1268,8 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setForwardSlips([]);
     setLimits({});
     setBlockedNumbers({});
+    clearRawClipsByCategory('2d');
+    pruneRoundCommissionKeys('2d');
   }, []);
 
   // Dedicated 2D JSON Backup Export
@@ -1282,8 +1315,8 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
             const todayStr = getLocalDateString();
             const isPastDate = r.drawDate < todayStr;
 
-            // If the imported round is 'open', but it's a past date, change its status to 'closed'
-            if (mergedRound.status === 'open' && isPastDate) {
+            // If the imported round is 'open' and it's a past date (and not explicitly reopened for edit), change its status to 'closed'
+            if (mergedRound.status === 'open' && isPastDate && !mergedRound.reopenedForEdit) {
               mergedRound.status = 'closed';
             }
 

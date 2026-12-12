@@ -31,6 +31,7 @@ import {
   getCustomerCommissionRates,
   getAllRoundCustomerCommissions,
   resolveCustomerCommissionRate,
+  pruneRoundCommissionKeys,
   COMMISSION_UPDATED_EVENT
 } from '../utils/commissionUtils';
 import { calculateThreeDSingleRoundStatement, getVoucherGrossTurnover } from '../utils/statementUtils';
@@ -49,6 +50,7 @@ import { generateUUID } from '../utils/restorePoints';
 import { getDeviceShortCode } from '../utils/deviceId';
 import { assertDateOpen, dateOfRound } from '../utils/periodGuard';
 import { delete3DVouchersAndForwardsBatch } from '../utils/orphanCleanupUtils';
+import { sort3DRoundsCanonical } from '../utils/roundSortUtils';
 
 function normalizeLoaded3DVouchers(loaded: unknown): Voucher[] {
   if (!loaded || !Array.isArray(loaded)) return [];
@@ -65,42 +67,6 @@ function normalizeLoaded3DVouchers(loaded: unknown): Voucher[] {
     }
     return v;
   });
-}
-
-function prune3DRoundCommissionKeys(targetRoundId?: string) {
-  try {
-    const keys = ['shwe_round_customer_commissions_v1', 'shwe_round_upline_commissions_v1'];
-    const updates: Record<string, any> = {};
-    keys.forEach((storageKey) => {
-      const raw = localStorage.getItem(storageKey);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-      let keyModified = false;
-      if (targetRoundId) {
-        const specificKey = `3d-${targetRoundId}`;
-        if (Object.prototype.hasOwnProperty.call(parsed, specificKey)) {
-          delete parsed[specificKey];
-          keyModified = true;
-        }
-      } else {
-        Object.keys(parsed).forEach((k) => {
-          if (k.startsWith('3d-')) {
-            delete parsed[k];
-            keyModified = true;
-          }
-        });
-      }
-      if (keyModified) {
-        updates[storageKey] = parsed;
-      }
-    });
-    if (Object.keys(updates).length > 0 && saveMultipleAtomic(updates) && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(COMMISSION_UPDATED_EVENT));
-    }
-  } catch {
-    // ignore storage errors
-  }
 }
 
 interface LotteryContextType {
@@ -200,8 +166,8 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [rawRounds, setRounds] = useState<DrawRound[]>(() =>
     loadStoredData(STORAGE_KEYS.ROUNDS, INITIAL_ROUNDS)
   );
-  // Consumers never see tombstoned (deleted) rounds; storage keeps them.
-  const rounds = useMemo(() => rawRounds.filter(r => !(r as any).deletedAt), [rawRounds]);
+  // Consumers never see tombstoned (deleted) rounds; keep canonical sort (open/reopened first, then closed/settled latest-first).
+  const rounds = useMemo(() => sort3DRoundsCanonical(rawRounds.filter(r => !(r as any).deletedAt)), [rawRounds]);
 
   // 3D Round Rollover and Auto-Closing Check (Rule 7A) — run after startup migration finishes
   useEffect(() => {
@@ -252,16 +218,18 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const todayStr = getLocalDateString();
     if (saved) {
       const savedRound = rounds.find(r => r.id === saved);
-      if (savedRound && savedRound.drawDate === todayStr && savedRound.status === 'open') {
+      if (savedRound && (savedRound.reopenedForEdit || (savedRound.drawDate === todayStr && savedRound.status === 'open'))) {
         return saved;
       }
     }
+    const reopenedOpen = rounds.find(r => r.status === 'open' && r.reopenedForEdit);
+    if (reopenedOpen) return reopenedOpen.id;
     const todayOpen = rounds.find(r => r.drawDate === todayStr && r.status === 'open');
     if (todayOpen) return todayOpen.id;
     const openRound = rounds.find(r => r.status === 'open');
     if (openRound) return openRound.id;
     if (saved && rounds.some(r => r.id === saved)) return saved;
-    return rounds[0]?.id || 'round-default';
+    return rounds[0]?.id || '';
   });
 
   const [rawVouchers, setVouchers] = useState<Voucher[]>(() => {
@@ -439,7 +407,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         let nextReopened = data.reopenedForEdit;
         if (nextReopened === undefined) {
-          if (nextStatus === 'open' && isPastSchedule) {
+          if (nextStatus === 'open' && (isPastSchedule || r.status !== 'open')) {
             nextReopened = true;
           } else if (nextStatus === 'closed' || nextStatus === 'settled') {
             nextReopened = false;
@@ -454,13 +422,14 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Cascade Round Deletion (Rule 6B)
   const deleteRound = useCallback((roundId: string, reason: string = 'user-deleted') => {
-    assertDateOpen('3D', dateOfRound('3D', roundId), 'ပွဲစဉ်ဖျက်ခြင်း');
+    const targetRoundObj = rawRounds.find(r => r.id === roundId);
+    assertDateOpen('3D', targetRoundObj?.drawDate || dateOfRound('3D', roundId), 'ပွဲစဉ်ဖျက်ခြင်း');
     const nowIso = new Date().toISOString();
     // Tombstones only: nothing is physically removed (audit + merge safety)
     const updatedRounds = rawRounds.map(r =>
       r.id === roundId ? ({ ...r, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any) : r);
     const updatedVouchers = rawVouchers.map(v =>
-      v.roundId === roundId ? ({ ...v, deletedAt: nowIso, deletedReason: reason, deletedBy: 'user', updatedAt: nowIso } as any) : v);
+      v.roundId === roundId ? ({ ...v, status: 'cancelled' as const, deletedAt: nowIso, deletedReason: reason, deletedBy: 'user', updatedAt: nowIso } as any) : v);
     const updatedForwards = rawForwardSlips.map(f =>
       f.roundId === roundId ? ({ ...f, deletedAt: nowIso, deletedReason: reason, deletedBy: 'user', updatedAt: nowIso } as any) : f);
 
@@ -488,7 +457,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
               (c.id && deletedVoucherIds.has(c.id));
             if (is3DClip && (matchesRound || matchesVoucher)) {
               rawClipsChanged = true;
-              return { ...c, deletedAt: nowIso, deletedReason: reason };
+              return { ...c, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso };
             }
             return c;
           });
@@ -528,17 +497,21 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // ignore malformed telegram storage
     }
 
-    const remainingRounds = updatedRounds.filter(r => !(r as any).deletedAt);
-    const todayStr = getLocalDateString();
-    const todayOpen = remainingRounds.find(r => r.drawDate === todayStr && r.status === 'open');
-    const nextActiveId = todayOpen ? todayOpen.id : (remainingRounds[0]?.id || '');
+    const remainingRounds = sort3DRoundsCanonical(updatedRounds.filter(r => !(r as any).deletedAt));
+    let nextActiveId = activeRoundId;
+    if (!activeRoundId || activeRoundId === roundId || !remainingRounds.some(r => r.id === activeRoundId)) {
+      const todayStr = getLocalDateString();
+      const reopenedOpen = remainingRounds.find(r => r.status === 'open' && r.reopenedForEdit);
+      const todayOpen = remainingRounds.find(r => r.drawDate === todayStr && r.status === 'open');
+      nextActiveId = reopenedOpen ? reopenedOpen.id : (todayOpen ? todayOpen.id : (remainingRounds[0]?.id || ''));
+    }
     toSave[STORAGE_KEYS.ACTIVE_ROUND_ID] = nextActiveId;
 
     const saved = saveMultipleAtomic(toSave);
     if (!saved) {
       throw new Error('ပွဲစဉ်ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ (မူလဒေတာများကို ပြန်လည်ထိန်းသိမ်းထားပါသည်)');
     }
-    prune3DRoundCommissionKeys(roundId);
+    pruneRoundCommissionKeys('3d', roundId);
     if (rawClipsChanged && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
     }
@@ -552,7 +525,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setActiveRoundIdState(nextActiveId);
     setVouchers(updatedVouchers);
     setForwardSlips(updatedForwards);
-  }, [rawRounds, rawVouchers, rawForwardSlips]);
+  }, [activeRoundId, rawRounds, rawVouchers, rawForwardSlips]);
 
   const syncLiveRounds = useCallback(async () => {
     // Sync live 3D rounds if needed
@@ -1272,10 +1245,12 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const resetToSampleData = useCallback(() => {
     setSettingsState(DEFAULT_SETTINGS);
-    const freshRounds = generateUpToDate3DRounds(
-      DEFAULT_SETTINGS.defaultMultiplier,
-      DEFAULT_SETTINGS.defaultToddMultiplier,
-      DEFAULT_SETTINGS.defaultCommissionRate
+    const freshRounds = sort3DRoundsCanonical(
+      generateUpToDate3DRounds(
+        DEFAULT_SETTINGS.defaultMultiplier,
+        DEFAULT_SETTINGS.defaultToddMultiplier,
+        DEFAULT_SETTINGS.defaultCommissionRate
+      )
     );
     setRounds(freshRounds);
     if (freshRounds.length > 0) setActiveRoundIdState(freshRounds[0].id);
@@ -1284,7 +1259,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLimits(INITIAL_LIMITS);
     setBlockedNumbers(INITIAL_BLOCKED);
     clearRawClipsByCategory('3d');
-    prune3DRoundCommissionKeys();
+    pruneRoundCommissionKeys('3d');
   }, []);
 
   const clearAllData = useCallback(() => {
@@ -1293,7 +1268,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLimits({});
     setBlockedNumbers({});
     clearRawClipsByCategory('3d');
-    prune3DRoundCommissionKeys();
+    pruneRoundCommissionKeys('3d');
   }, []);
 
   const exportJSONBackup = useCallback(() => {

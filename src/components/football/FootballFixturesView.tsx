@@ -15,13 +15,17 @@ import {
   Filter,
   Search,
   SlidersHorizontal,
-  BookmarkPlus
+  BookmarkPlus,
+  AlertCircle,
+  Lock
 } from 'lucide-react';
 import { useFootball } from '../../context/FootballContext';
+import { usePeriod } from '../../context/PeriodContext';
 import { FootballMatch, MatchResultStatus } from '../../types';
 import { ManageLeaguesModal } from './ManageLeaguesModal';
 import { parseHandicapGoals } from '../../utils/footballUtils';
 import { getLocalDateString } from '../../utils/moneyUtils';
+import { sortFootballMatchesCanonical } from '../../utils/roundSortUtils';
 
 // Preset popular Asian handicap values in Myanmar football markets
 const HANDICAP_PRESETS = [
@@ -63,21 +67,25 @@ export const FootballFixturesView: React.FC = () => {
     setMatchScore,
     settleMatches,
     slips,
+    forwardSlips,
     leagues,
     allTeams,
     addLeague,
     addTeamToLeague
   } = useFootball();
+  const { isPeriodClosed } = usePeriod();
 
   const isMyanmar = settings.language === 'my';
 
   // League & Teams Management Modal
   const [isManageLeaguesOpen, setIsManageLeaguesOpen] = useState(false);
 
-  // Fixture Filter / Search
+  // Fixture Filter / Search & Inline Delete Confirmation
   const [selectedLeagueFilter, setSelectedLeagueFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'finished'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [deleteConfirmMatchId, setDeleteConfirmMatchId] = useState<string | null>(null);
+  const [fixtureActionError, setFixtureActionError] = useState<string | null>(null);
 
   // Add / Edit Match Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -319,9 +327,9 @@ export const FootballFixturesView: React.FC = () => {
     settleMatches();
   }, [matches, settleMatches]);
 
-  // Filtered matches
+  // Filtered & canonically sorted matches (non-finished at top, finished below latest date/time first)
   const filteredMatches = useMemo(() => {
-    return matches.filter(m => {
+    const filtered = matches.filter(m => {
       // Status filter
       if (statusFilter === 'open' && m.status === 'finished') return false;
       if (statusFilter === 'finished' && m.status !== 'finished') return false;
@@ -340,6 +348,7 @@ export const FootballFixturesView: React.FC = () => {
       }
       return true;
     });
+    return sortFootballMatchesCanonical(filtered);
   }, [matches, selectedLeagueFilter, statusFilter, searchQuery]);
 
   return (
@@ -461,6 +470,22 @@ export const FootballFixturesView: React.FC = () => {
           />
         </div>
       </div>
+
+      {fixtureActionError && (
+        <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl text-xs font-bold text-rose-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{fixtureActionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFixtureActionError(null)}
+            className="p-1 text-rose-500 hover:text-rose-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Fixtures List */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -646,32 +671,83 @@ export const FootballFixturesView: React.FC = () => {
                 </button>
               </div>
 
-              {/* Delete Match Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  const relatedSlips = slips.filter(s =>
-                    s.status !== 'cancelled' &&
-                    s.selections.some(sel => sel.matchId === match.id)
-                  );
-                  let confirmMsg = isMyanmar
-                    ? `"${match.homeTeam} vs ${match.awayTeam}" ပွဲစဉ်ကို ဖျက်ရန် သေချာပါသလား?`
-                    : 'Delete this fixture?';
-                  if (relatedSlips.length > 0) {
-                    confirmMsg = isMyanmar
-                      ? `သတိပေးချက်: ဤပွဲစဉ်နှင့် ဆက်စပ်နေသော ဘောင်ချာ (${relatedSlips.length}) စောင် ရှိနေပါသည်။ ပွဲဖျက်လိုက်ပါက ဘောင်ချာများ pending ဖြစ်ကျန်နေမည်ဖြစ်သည်။ ဆက်လက်ဖျက်ရန် သေချာပါသလား?`
-                      : `Warning: ${relatedSlips.length} active/settled vouchers are linked to this match. Deleting will leave them pending. Continue deleting?`;
-                  }
-                  if (window.confirm(confirmMsg)) {
-                    deleteMatch(match.id, 'User deleted via Fixtures View');
-                  }
-                }}
-                className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
-                title="ပွဲစဉ် ဖျက်မည်"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+              {/* Delete Match Button (Inline Confirmation, Period-Guarded) */}
+              {!isPeriodClosed('FB', match.matchDate) ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFixtureActionError(null);
+                    setDeleteConfirmMatchId(prev => (prev === match.id ? null : match.id));
+                  }}
+                  className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                  title="ပွဲစဉ် ဖျက်မည်"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              ) : (
+                <span
+                  className="text-slate-400 p-1.5 rounded-lg bg-slate-100 inline-flex items-center gap-1 text-[10px] font-bold"
+                  title="ကာလပိတ်ပြီး ဖြစ်၍ ဖျက်၍မရပါ"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                </span>
+              )}
             </div>
+
+            {deleteConfirmMatchId === match.id && (() => {
+              const relatedSlips = slips.filter(
+                s => s.status !== 'cancelled' && s.selections.some(sel => sel.matchId === match.id)
+              );
+              const singleSlips = relatedSlips.filter(s => s.selections.length <= 1);
+              const maungSlips = relatedSlips.filter(s => s.selections.length > 1);
+              const singleIds = new Set(singleSlips.map(s => s.id));
+              const singleNos = new Set(singleSlips.map(s => s.slipNo).filter(Boolean));
+              const fwdCount = forwardSlips.filter(
+                f => (f.slipId && singleIds.has(f.slipId)) || (f.slipNo && singleNos.has(f.slipNo))
+              ).length;
+
+              return (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl space-y-2 text-xs animate-in fade-in duration-150">
+                  <div className="font-black text-rose-900 flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>
+                      {isMyanmar
+                        ? `"${match.homeTeam} vs ${match.awayTeam}" ပွဲစဉ်ကို ဖျက်မည်လား?`
+                        : `Delete "${match.homeTeam} vs ${match.awayTeam}"?`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-rose-800 leading-relaxed">
+                    {isMyanmar
+                      ? `တစ်ပွဲဘောင်ချာ (${singleSlips.length}) စောင်၊ လွှဲဘောင်ချာ (${fwdCount}) စောင် ပယ်ဖျက်ပြီး၊ မောင်းဘောင်ချာ (${maungSlips.length}) စောင်တွင် ဤပွဲအား Void (1.0x) ပြုလုပ်၍ ပြန်တွက်ချက်ပေးပါမည်။`
+                      : `${singleSlips.length} single slip(s) and ${fwdCount} forward slip(s) will be deleted; ${maungSlips.length} maung slip(s) will void this leg at 1.0x and recalculate.`}
+                  </p>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDeleteConfirmMatchId(null)}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+                    >
+                      {isMyanmar ? 'မဖျက်တော့ပါ' : 'Cancel'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          deleteMatch(match.id, 'User deleted via Fixtures View');
+                          setDeleteConfirmMatchId(null);
+                          setFixtureActionError(null);
+                        } catch (err: any) {
+                          setFixtureActionError(err?.message || 'ပွဲစဉ် ဖျက်၍ မရပါ');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black cursor-pointer"
+                    >
+                      {isMyanmar ? 'အတည်ပြု ဖျက်မည်' : 'Confirm Delete'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         ))}
 

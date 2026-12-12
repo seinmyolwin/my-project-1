@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   X,
   Trophy,
@@ -23,16 +23,23 @@ import {
   Flame,
   RotateCcw,
   Globe2,
-  Star
+  Star,
+  Trash2,
+  Lock,
+  Unlock,
+  AlertCircle
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useLottery } from '../context/LotteryContext';
 import { useTwoDLottery } from '../context/TwoDLotteryContext';
 import { useFootball } from '../context/FootballContext';
+import { usePeriod } from '../context/PeriodContext';
 import { formatAmount, getToddWinningNumbers } from '../utils/lotteryUtils';
 import { parseHandicapGoals } from '../utils/footballUtils';
 import { BookieMode } from '../types';
 import { getLocalDateString } from '../utils/moneyUtils';
+import { TELEGRAM_STORAGE_KEYS } from '../utils/backupUtils';
+import { sortFootballMatchesCanonical } from '../utils/roundSortUtils';
 
 interface PreviousResultsModalProps {
   isOpen: boolean;
@@ -58,11 +65,24 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
   const lottery3D = useLottery();
   const lottery2D = useTwoDLottery();
   const football = useFootball();
+  const { isPeriodClosed: checkPeriodClosed } = usePeriod();
 
   // Search and Filter states
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'closed'>('all');
   const [sessionFilter2D, setSessionFilter2D] = useState<'all' | 'morning' | 'evening'>('all');
   const [leagueFilterFB, setLeagueFilterFB] = useState<string>('all');
+
+  // Delete / Reopen Inline State
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setDeleteConfirmId(null);
+      setActionError(null);
+    }
+  }, [isOpen, mode]);
 
   // Live Sync State
   const [isSyncing, setIsSyncing] = useState(false);
@@ -84,14 +104,107 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
     }
   };
 
-  // ==========================================
-  // 3D SETTLED ROUNDS & PREVIOUS RESULTS
-  // ==========================================
-  const settled3DRounds = lottery3D.rounds
-    .filter((r) => r.status === 'settled' || !!r.winningNumber)
-    .sort((a, b) => new Date(b.drawDate).getTime() - new Date(a.drawDate).getTime());
+  // Cascade count helpers for delete confirmation
+  const get3DCascadeCounts = (roundId: string) => {
+    const roundVouchers = lottery3D.vouchers.filter(v => v.roundId === roundId);
+    const vIds = new Set(roundVouchers.map(v => v.id));
+    const vNos = new Set(roundVouchers.map(v => v.voucherNo).filter(Boolean));
+    const fCount = lottery3D.forwardSlips.filter(f => f.roundId === roundId).length;
+    let rCount = 0;
+    try {
+      const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
+      if (rawStored) {
+        const parsed = JSON.parse(rawStored);
+        if (Array.isArray(parsed)) {
+          rCount = parsed.filter((c: any) => {
+            if (!c || c.deletedAt) return false;
+            const is3D = !c.category || c.category === '3d';
+            return is3D && (c.roundId === roundId || (c.voucherNumber && (vNos.has(c.voucherNumber) || vIds.has(c.voucherNumber))) || (c.id && vIds.has(c.id)));
+          }).length;
+        }
+      }
+    } catch { /* ignore */ }
+    let tgCount = 0;
+    try {
+      const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
+      if (tgStored) {
+        const parsed = JSON.parse(tgStored);
+        if (Array.isArray(parsed)) {
+          tgCount = parsed.filter((o: any) =>
+            (o.voucherId && vIds.has(o.voucherId)) ||
+            ((!o.category || o.category === '3d') && o.notes && Array.from(vNos).some(no => no && String(o.notes).includes(no)))
+          ).length;
+        }
+      }
+    } catch { /* ignore */ }
+    return { vCount: roundVouchers.length, fCount, rCount, tgCount };
+  };
 
-  const filtered3DRounds = settled3DRounds.filter((r) => {
+  const get2DCascadeCounts = (roundId: string) => {
+    const roundVouchers = lottery2D.vouchers.filter(v => v.roundId === roundId);
+    const vIds = new Set(roundVouchers.map(v => v.id));
+    const vNos = new Set(roundVouchers.map(v => v.voucherNo).filter(Boolean));
+    const fCount = lottery2D.forwardSlips.filter(f => f.roundId === roundId).length;
+    let rCount = 0;
+    try {
+      const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
+      if (rawStored) {
+        const parsed = JSON.parse(rawStored);
+        if (Array.isArray(parsed)) {
+          rCount = parsed.filter((c: any) => {
+            if (!c || c.deletedAt) return false;
+            const is2D = !c.category || c.category === '2d';
+            return is2D && (c.roundId === roundId || (c.voucherNumber && (vNos.has(c.voucherNumber) || vIds.has(c.voucherNumber))) || (c.id && vIds.has(c.id)));
+          }).length;
+        }
+      }
+    } catch { /* ignore */ }
+    let tgCount = 0;
+    try {
+      const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
+      if (tgStored) {
+        const parsed = JSON.parse(tgStored);
+        if (Array.isArray(parsed)) {
+          tgCount = parsed.filter((o: any) =>
+            (o.voucherId && vIds.has(o.voucherId)) ||
+            ((!o.category || o.category === '2d') && o.notes && Array.from(vNos).some(no => no && String(o.notes).includes(no)))
+          ).length;
+        }
+      }
+    } catch { /* ignore */ }
+    return { vCount: roundVouchers.length, fCount, rCount, tgCount };
+  };
+
+  const getFootballCascadeCounts = (matchId: string) => {
+    const relatedSlips = football.slips.filter(
+      s => s.status !== 'cancelled' && s.selections.some(sel => sel.matchId === matchId)
+    );
+    const singleSlips = relatedSlips.filter(s => s.selections.length <= 1);
+    const singleSlipsCount = singleSlips.length;
+    const maungSlipsCount = relatedSlips.filter(s => s.selections.length > 1).length;
+    const singleIds = new Set(singleSlips.map(s => s.id));
+    const singleNos = new Set(singleSlips.map(s => s.slipNo).filter(Boolean));
+    const forwardCount = football.forwardSlips.filter(
+      f => (f.slipId && singleIds.has(f.slipId)) || (f.slipNo && singleNos.has(f.slipNo))
+    ).length;
+    return {
+      totalSlips: relatedSlips.length,
+      singleSlipsCount,
+      maungSlipsCount,
+      forwardCount
+    };
+  };
+
+  // ==========================================
+  // 3D ROUNDS (ALL OPEN + CLOSED/SETTLED IN CANONICAL ORDER)
+  // ==========================================
+  const all3DRounds = lottery3D.rounds;
+  const open3DRounds = all3DRounds.filter((r) => r.status === 'open');
+  const settled3DRounds = all3DRounds.filter((r) => r.status === 'settled' || !!r.winningNumber);
+
+  const filtered3DRounds = all3DRounds.filter((r) => {
+    if (statusFilter === 'open' && r.status !== 'open') return false;
+    if (statusFilter === 'closed' && r.status === 'open') return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase().trim();
     return (
@@ -127,7 +240,7 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
         'တည့်ပေါက်ဆ (Multiplier)': `${typeof lottery3D.settings.defaultMultiplier === 'number' ? lottery3D.settings.defaultMultiplier : 0}x`,
         'ပတ်လည်ပေါက်ဆ (Todd Mult)': `${typeof lottery3D.settings.defaultToddMultiplier === 'number' ? lottery3D.settings.defaultToddMultiplier : 0}x`,
         'ကော်မရှင် (Commission)': `${typeof lottery3D.settings.defaultCommissionRate === 'number' ? lottery3D.settings.defaultCommissionRate : 0}%`,
-        'အခြေအနေ (Status)': r.status === 'settled' ? 'ပြီးဆုံး' : 'ဖွင့်လှစ်ဆဲ'
+        'အခြေအနေ (Status)': r.status === 'settled' ? 'ပြီးဆုံး' : r.status === 'closed' ? 'ပိတ်ပြီး' : 'ဖွင့်လှစ်ဆဲ'
       };
     });
 
@@ -138,13 +251,16 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
   };
 
   // ==========================================
-  // 2D SETTLED ROUNDS & PREVIOUS RESULTS
+  // 2D ROUNDS (ALL OPEN + CLOSED/SETTLED IN CANONICAL ORDER)
   // ==========================================
-  const settled2DRounds = lottery2D.rounds
-    .filter((r) => r.status === 'settled' || !!r.winningNumber)
-    .sort((a, b) => new Date(b.drawDate).getTime() - new Date(a.drawDate).getTime());
+  const all2DRounds = lottery2D.rounds;
+  const open2DRounds = all2DRounds.filter((r) => r.status === 'open');
+  const settled2DRounds = all2DRounds.filter((r) => r.status === 'settled' || !!r.winningNumber);
 
-  const filtered2DRounds = settled2DRounds.filter((r) => {
+  const filtered2DRounds = all2DRounds.filter((r) => {
+    if (statusFilter === 'open' && r.status !== 'open') return false;
+    if (statusFilter === 'closed' && r.status === 'open') return false;
+
     const isMorning = r.session === 'morning' || r.name.includes('မနက်') || r.name.includes('12:01');
     if (sessionFilter2D === 'morning' && !isMorning) return false;
     if (sessionFilter2D === 'evening' && isMorning) return false;
@@ -191,7 +307,7 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
         'နောက်ပိတ် (Tail)': tail,
         'ဘရိတ် (Brake)': brake,
         'ပေါက်ဆ (Multiplier)': `${r.multiplier || lottery2D.settings.defaultMultiplier || 0}x`,
-        'အခြေအနေ (Status)': r.status === 'settled' ? 'ပြီးဆုံး' : 'ဖွင့်လှစ်ဆဲ'
+        'အခြေအနေ (Status)': r.status === 'settled' ? 'ပြီးဆုံး' : r.status === 'closed' ? 'ပိတ်ပြီး' : 'ဖွင့်လှစ်ဆဲ'
       };
     });
 
@@ -202,13 +318,15 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
   };
 
   // ==========================================
-  // FOOTBALL FINISHED MATCHES & RESULTS
+  // FOOTBALL MATCHES (ALL OPEN/LIVE + FINISHED IN CANONICAL ORDER)
   // ==========================================
-  const finishedMatches = football.matches
-    .filter((m) => m.status === 'finished')
-    .sort((a, b) => new Date(b.matchDate).getTime() - new Date(a.matchDate).getTime());
+  const allMatches = useMemo(() => sortFootballMatchesCanonical(football.matches), [football.matches]);
+  const openMatches = useMemo(() => allMatches.filter((m) => m.status !== 'finished'), [allMatches]);
+  const finishedMatches = useMemo(() => allMatches.filter((m) => m.status === 'finished'), [allMatches]);
 
-  const filteredMatches = finishedMatches.filter((m) => {
+  const filteredMatches = allMatches.filter((m) => {
+    if (statusFilter === 'open' && m.status === 'finished') return false;
+    if (statusFilter === 'closed' && m.status !== 'finished') return false;
     if (leagueFilterFB !== 'all' && m.league !== leagueFilterFB) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase().trim();
@@ -416,8 +534,54 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
             />
           </div>
 
-          {/* Mode-Specific Filters */}
-          <div className="flex items-center gap-2">
+          {/* Mode-Specific & Status Filters */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Shared Status Filter Tabs (Never hide open rounds) */}
+            {(() => {
+              const totalCount =
+                mode === '3d' ? all3DRounds.length : mode === '2d' ? all2DRounds.length : allMatches.length;
+              const openCount =
+                mode === '3d' ? open3DRounds.length : mode === '2d' ? open2DRounds.length : openMatches.length;
+              const closedCount = Math.max(0, totalCount - openCount);
+              return (
+                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter('all')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                      statusFilter === 'all'
+                        ? 'bg-slate-900 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    အားလုံး ({totalCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter('open')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                      statusFilter === 'open'
+                        ? 'bg-emerald-600 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    ဖွင့်လှစ်ဆဲ ({openCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter('closed')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                      statusFilter === 'closed'
+                        ? 'bg-amber-600 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    ပိတ်/ပြီးဆုံး ({closedCount})
+                  </button>
+                </div>
+              );
+            })()}
+
             {mode === '2d' && (
               <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 text-xs">
                 <button
@@ -429,7 +593,7 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  အားလုံး ({settled2DRounds.length})
+                  အချိန်အားလုံး ({all2DRounds.length})
                 </button>
                 <button
                   type="button"
@@ -466,7 +630,7 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                   onChange={(e) => setLeagueFilterFB(e.target.value)}
                   className="bg-white border border-slate-300 text-slate-800 rounded-xl px-2.5 py-1.5 font-semibold text-xs focus:outline-hidden"
                 >
-                  <option value="all">လိဂ်အားလုံး ({finishedMatches.length} ပွဲ)</option>
+                  <option value="all">လိဂ်အားလုံး ({allMatches.length} ပွဲ)</option>
                   {football.leagues.map((l) => (
                     <option key={l.id} value={l.name}>
                       {l.name}
@@ -489,7 +653,22 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
         {/* MODAL BODY - STRICTLY ISOLATED TO ACTIVE MODE ONLY */}
         {/* ==================================================== */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-6 flex-1 bg-slate-50/50">
-          
+          {actionError && (
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionError(null)}
+                className="p-1 text-rose-500 hover:text-rose-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* ==================================================== */}
           {/* 1. THREE D (3D) MODE VIEW ONLY */}
           {/* ==================================================== */}
@@ -498,9 +677,9 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
               {/* 3D Overview Metrics */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-white p-3.5 rounded-2xl border border-indigo-100 shadow-2xs">
-                  <span className="text-[11px] font-bold text-slate-500 block mb-0.5">ပြီးဆုံးပွဲစဉ်မှတ်တမ်း</span>
+                  <span className="text-[11px] font-bold text-slate-500 block mb-0.5">စုစုပေါင်း / ဖွင့်လှစ်ဆဲ</span>
                   <div className="text-xl font-black text-indigo-950 font-mono">
-                    {settled3DRounds.length} <span className="text-xs font-normal text-slate-500">ကြိမ်</span>
+                    {all3DRounds.length} <span className="text-xs font-bold text-emerald-600">(ဖွင့်ဆဲ {open3DRounds.length})</span>
                   </div>
                 </div>
 
@@ -555,13 +734,13 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
               <div className="space-y-3">
                 <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                   <Trophy className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>၃ လုံး ပြီးဆုံးခဲ့သော ပွဲစဉ်မှတ်တမ်းများ ({filtered3DRounds.length})</span>
+                  <span>၃ လုံး ပွဲစဉ်များနှင့် ရလဒ်မှတ်တမ်းများ ({filtered3DRounds.length})</span>
                 </h3>
 
                 {filtered3DRounds.length === 0 ? (
                   <div className="text-center py-12 bg-white rounded-2xl border border-slate-200">
                     <p className="text-slate-500 font-medium text-sm">
-                      {searchQuery ? 'ရှာဖွေမှုနှင့် ကိုက်ညီသော ၃ လုံး မှတ်တမ်း မရှိပါ။' : 'ပြီးဆုံးခဲ့သော ၃ လုံး ပွဲစဉ်မှတ်တမ်း မရှိသေးပါ။'}
+                      {searchQuery ? 'ရှာဖွေမှုနှင့် ကိုက်ညီသော ၃ လုံး မှတ်တမ်း မရှိပါ။' : '၃ လုံး ပွဲစဉ်မှတ်တမ်း မရှိသေးပါ။'}
                     </p>
                   </div>
                 ) : (
@@ -572,19 +751,25 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                         : [];
 
                       const isActive = round.id === lottery3D.activeRoundId;
+                      const isClosedPeriod = checkPeriodClosed('3D', round.drawDate);
+                      const isConfirmingDelete = deleteConfirmId === round.id;
 
                       return (
                         <div
                           key={round.id}
                           className={`bg-white rounded-2xl p-4 sm:p-5 border transition-all shadow-2xs space-y-4 relative ${
-                            isActive
+                            round.status === 'open'
+                              ? round.reopenedForEdit
+                                ? 'border-amber-400 ring-2 ring-amber-200/60 bg-amber-50/15'
+                                : 'border-emerald-400 ring-2 ring-emerald-200/50 bg-emerald-50/15'
+                              : isActive
                               ? 'border-indigo-400 ring-2 ring-indigo-200/60 bg-indigo-50/20'
                               : 'border-slate-200 hover:border-slate-300'
                           }`}
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div>
-                              <div className="flex items-center gap-2 mb-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
                                 <span className="px-2 py-0.5 rounded-md text-[11px] font-black bg-indigo-100 text-indigo-800 border border-indigo-200">
                                   အိုးစည်လေး (3D)
                                 </span>
@@ -592,9 +777,26 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                                   <Calendar className="w-3.5 h-3.5 text-slate-400" />
                                   {round.drawDate}
                                 </span>
+                                {round.status === 'open' ? (
+                                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${
+                                    round.reopenedForEdit
+                                      ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                      : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                  }`}>
+                                    {round.reopenedForEdit ? '🔄 ပြန်ဖွင့်ပြင်ဆင်ဆဲ' : '🟢 ဖွင့်လှစ်ဆဲ'}
+                                  </span>
+                                ) : round.status === 'closed' ? (
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                    🔒 ပိတ်ပြီး (ရလဒ်မထွက်သေး)
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                    ✓ ပြီးဆုံး
+                                  </span>
+                                )}
                                 {isActive && (
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                    လက်ရှိဖွင့်ထားဆဲ
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-600 text-white">
+                                    လက်ရှိရွေးထား
                                   </span>
                                 )}
                               </div>
@@ -602,14 +804,18 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                             </div>
 
                             {/* Large 3D Winning Number Pill */}
-                            <div className="flex flex-col items-center">
+                            <div className="flex flex-col items-center shrink-0">
                               <span className="text-[10px] uppercase font-black text-slate-400 mb-1 flex items-center gap-1">
                                 {round.status === 'settled' && !!round.winningNumber && (
                                   <Star className="w-3 h-3 fill-amber-400 text-amber-500 shrink-0" />
                                 )}
                                 <span>တည့်ပေါက်ဂဏန်း</span>
                               </span>
-                              <div className="px-4 h-14 rounded-2xl bg-gradient-to-br from-indigo-600 via-indigo-700 to-indigo-900 text-amber-300 flex items-center justify-center font-mono text-3xl font-black shadow-md border-2 border-indigo-400 tracking-wider">
+                              <div className={`px-4 h-14 rounded-2xl flex items-center justify-center font-mono text-3xl font-black shadow-md border-2 tracking-wider ${
+                                round.winningNumber
+                                  ? 'bg-gradient-to-br from-indigo-600 via-indigo-700 to-indigo-900 text-amber-300 border-indigo-400'
+                                  : 'bg-slate-100 text-slate-400 border-slate-200'
+                              }`}>
                                 {round.winningNumber || '---'}
                               </div>
                             </div>
@@ -642,7 +848,7 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                               <strong className="text-slate-900">{typeof lottery3D.settings.defaultToddMultiplier === 'number' ? lottery3D.settings.defaultToddMultiplier : 0}x</strong>
                             </div>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -650,9 +856,9 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                                   if (onSelectRound3D) onSelectRound3D(round.id);
                                   onClose();
                                 }}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs transition-colors cursor-pointer border border-indigo-200"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs transition-colors cursor-pointer border border-indigo-200"
                               >
-                                <span>စာရင်းဖွင့်ကြည့်မည်</span>
+                                <span>စာရင်းဖွင့်</span>
                                 <ArrowRight className="w-3 h-3" />
                               </button>
 
@@ -664,13 +870,91 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                                     onGoToWinningPayouts3D();
                                     onClose();
                                   }}
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs transition-colors cursor-pointer border border-amber-200"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs transition-colors cursor-pointer border border-amber-200"
                                 >
-                                  <span>ပေါက်ဘောင်ချာစစ်</span>
+                                  <span>ပေါက်စစ်</span>
                                 </button>
+                              )}
+
+                              {round.status === 'closed' && !isClosedPeriod && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    try {
+                                      setActionError(null);
+                                      lottery3D.updateRound(round.id, { status: 'open', reopenedForEdit: true });
+                                      lottery3D.setActiveRoundId(round.id);
+                                    } catch (err: any) {
+                                      setActionError(err?.message || 'ပွဲစဉ် ပြန်ဖွင့်၍ မရပါ');
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-xs transition-colors cursor-pointer border border-emerald-200"
+                                  title="ပွဲစဉ်အား ပြန်ဖွင့်၍ ဒေတာပြင်ဆင်မည်"
+                                >
+                                  <Unlock className="w-3 h-3" />
+                                  <span>ပြန်ဖွင့်မည်</span>
+                                </button>
+                              )}
+
+                              {!isClosedPeriod ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActionError(null);
+                                    setDeleteConfirmId(isConfirmingDelete ? null : round.id);
+                                  }}
+                                  className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-colors cursor-pointer"
+                                  title="ပွဲစဉ်တစ်ခုလုံးနှင့် ဆက်စပ်ဒေတာအားလုံး ဖျက်မည်"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-400 text-[10px] font-bold" title="ကာလပိတ်ပြီး ဖြစ်၍ ဖျက်၍မရပါ">
+                                  <Lock className="w-3 h-3" />
+                                </span>
                               )}
                             </div>
                           </div>
+
+                          {/* Inline Cascading Delete Confirmation */}
+                          {isConfirmingDelete && (() => {
+                            const counts = get3DCascadeCounts(round.id);
+                            return (
+                              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-2 text-xs animate-in fade-in duration-150">
+                                <div className="font-black text-rose-900 flex items-center gap-1.5">
+                                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                                  <span>"{round.name}" ပွဲစဉ်တစ်ခုလုံးကို ဖျက်မည်လား?</span>
+                                </div>
+                                <p className="text-[11px] text-rose-800 leading-relaxed">
+                                  ဘောင်ချာ ({counts.vCount}) စောင်၊ လွှဲဘောင်ချာ ({counts.fCount}) စောင်၊ မူရင်းစာသား ({counts.rCount}) ခု နှင့် Telegram ({counts.tgCount}) ခု အားလုံး ပျက်သွားပါမည်။
+                                </p>
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteConfirmId(null)}
+                                    className="px-3 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    မဖျက်တော့ပါ
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      try {
+                                        lottery3D.deleteRound(round.id);
+                                        setDeleteConfirmId(null);
+                                        setActionError(null);
+                                      } catch (err: any) {
+                                        setActionError(err?.message || 'ပွဲစဉ် ဖျက်၍ မရပါ');
+                                      }
+                                    }}
+                                    className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black cursor-pointer"
+                                  >
+                                    အတည်ပြု ဖျက်မည်
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })}
@@ -688,9 +972,9 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
               {/* 2D Overview Metrics */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-white p-3.5 rounded-2xl border border-teal-100 shadow-2xs">
-                  <span className="text-[11px] font-bold text-slate-500 block mb-0.5">ပြီးဆုံး ၂ လုံးပွဲစဉ်များ</span>
+                  <span className="text-[11px] font-bold text-slate-500 block mb-0.5">စုစုပေါင်း / ဖွင့်လှစ်ဆဲ</span>
                   <div className="text-xl font-black text-teal-950 font-mono">
-                    {settled2DRounds.length} <span className="text-xs font-normal text-slate-500">ကြိမ်</span>
+                    {all2DRounds.length} <span className="text-xs font-bold text-emerald-600">(ဖွင့်ဆဲ {open2DRounds.length})</span>
                   </div>
                 </div>
 
@@ -745,13 +1029,13 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
               <div className="space-y-3">
                 <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                   <Trophy className="w-3.5 h-3.5 text-teal-600" />
-                  <span>၂ လုံး ပြီးဆုံးခဲ့သော ပွဲစဉ်မှတ်တမ်းများ ({filtered2DRounds.length})</span>
+                  <span>၂ လုံး ပွဲစဉ်များနှင့် ရလဒ်မှတ်တမ်းများ ({filtered2DRounds.length})</span>
                 </h3>
 
                 {filtered2DRounds.length === 0 ? (
                   <div className="text-center py-12 bg-white rounded-2xl border border-slate-200">
                     <p className="text-slate-500 font-medium text-sm">
-                      {searchQuery ? 'ရှာဖွေမှုနှင့် ကိုက်ညီသော ၂ လုံး မှတ်တမ်း မရှိပါ။' : 'ပြီးဆုံးခဲ့သော ၂ လုံး ပွဲစဉ်မှတ်တမ်း မရှိသေးပါ။'}
+                      {searchQuery ? 'ရှာဖွေမှုနှင့် ကိုက်ညီသော ၂ လုံး မှတ်တမ်း မရှိပါ။' : '၂ လုံး ပွဲစဉ်မှတ်တမ်း မရှိသေးပါ။'}
                     </p>
                   </div>
                 ) : (
@@ -761,19 +1045,25 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                       const isActive = round.id === lottery2D.activeRoundId;
                       const num = round.winningNumber;
                       const brake = num ? (parseInt(num[0], 10) + parseInt(num[1], 10)) % 10 : null;
+                      const isClosedPeriod = checkPeriodClosed('2D', round.drawDate);
+                      const isConfirmingDelete = deleteConfirmId === round.id;
 
                       return (
                         <div
                           key={round.id}
                           className={`bg-white rounded-2xl p-4 sm:p-5 border transition-all shadow-2xs space-y-4 relative ${
-                            isActive
+                            round.status === 'open'
+                              ? round.reopenedForEdit
+                                ? 'border-amber-400 ring-2 ring-amber-200/60 bg-amber-50/15'
+                                : 'border-emerald-400 ring-2 ring-emerald-200/50 bg-emerald-50/15'
+                              : isActive
                               ? 'border-teal-400 ring-2 ring-teal-200/60 bg-teal-50/20'
                               : 'border-slate-200 hover:border-slate-300'
                           }`}
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div>
-                              <div className="flex items-center gap-2 mb-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
                                 <span
                                   className={`px-2 py-0.5 rounded-md text-[11px] font-black flex items-center gap-1 ${
                                     isMorning
@@ -788,9 +1078,26 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                                   <Calendar className="w-3.5 h-3.5 text-slate-400" />
                                   {round.drawDate}
                                 </span>
+                                {round.status === 'open' ? (
+                                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${
+                                    round.reopenedForEdit
+                                      ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                      : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                  }`}>
+                                    {round.reopenedForEdit ? '🔄 ပြန်ဖွင့်ပြင်ဆင်ဆဲ' : '🟢 ဖွင့်လှစ်ဆဲ'}
+                                  </span>
+                                ) : round.status === 'closed' ? (
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                    🔒 ပိတ်ပြီး (ရလဒ်မထွက်သေး)
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                    ✓ ပြီးဆုံး
+                                  </span>
+                                )}
                                 {isActive && (
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                    လက်ရှိဖွင့်ထားဆဲ
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-600 text-white">
+                                    လက်ရှိရွေးထား
                                   </span>
                                 )}
                               </div>
@@ -798,14 +1105,18 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                             </div>
 
                             {/* Large 2D Winning Number Badge */}
-                            <div className="flex flex-col items-center">
+                            <div className="flex flex-col items-center shrink-0">
                               <span className="text-[10px] uppercase font-black text-slate-400 mb-1 flex items-center gap-1">
                                 {round.status === 'settled' && !!round.winningNumber && (
                                   <Star className="w-3 h-3 fill-amber-400 text-amber-500 shrink-0" />
                                 )}
                                 <span>ထွက်ဂဏန်း</span>
                               </span>
-                              <div className="w-16 h-14 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-500 text-amber-950 flex items-center justify-center font-mono text-3xl font-black shadow-md border-2 border-amber-300 tracking-wider">
+                              <div className={`w-16 h-14 rounded-2xl flex items-center justify-center font-mono text-3xl font-black shadow-md border-2 tracking-wider ${
+                                round.winningNumber
+                                  ? 'bg-gradient-to-br from-amber-400 to-amber-500 text-amber-950 border-amber-300'
+                                  : 'bg-slate-100 text-slate-400 border-slate-200'
+                              }`}>
                                 {round.winningNumber || '--'}
                               </div>
                             </div>
@@ -837,10 +1148,10 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                           {/* Action Buttons */}
                           <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="text-slate-500 text-[11px]">
-                              {round.winningNumber ? 'ထွက်ဂဏန်း ရှင်းပြီး' : 'ရလဒ်မထွက်သေး'}
+                              {round.winningNumber ? 'ထွက်ဂဏန်း ရှင်းပြီး' : round.status === 'open' ? 'ဖွင့်လှစ်ထားဆဲ' : 'ရလဒ်မထွက်သေး'}
                             </span>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -848,9 +1159,9 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                                   if (onSelectRound2D) onSelectRound2D(round.id);
                                   onClose();
                                 }}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs transition-colors cursor-pointer border border-teal-200"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs transition-colors cursor-pointer border border-teal-200"
                               >
-                                <span>စာရင်းဖွင့်ကြည့်မည်</span>
+                                <span>စာရင်းဖွင့်</span>
                                 <ArrowRight className="w-3 h-3" />
                               </button>
 
@@ -862,13 +1173,91 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                                     onGoToWinningPayouts2D();
                                     onClose();
                                   }}
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs transition-colors cursor-pointer border border-amber-200"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs transition-colors cursor-pointer border border-amber-200"
                                 >
-                                  <span>ပေါက်ဘောင်ချာစစ်</span>
+                                  <span>ပေါက်စစ်</span>
                                 </button>
+                              )}
+
+                              {round.status === 'closed' && !isClosedPeriod && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    try {
+                                      setActionError(null);
+                                      lottery2D.updateRound(round.id, { status: 'open', reopenedForEdit: true });
+                                      lottery2D.setActiveRoundId(round.id);
+                                    } catch (err: any) {
+                                      setActionError(err?.message || '2D ပွဲစဉ် ပြန်ဖွင့်၍ မရပါ');
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-xs transition-colors cursor-pointer border border-emerald-200"
+                                  title="2D ပွဲစဉ်အား ပြန်ဖွင့်၍ ဒေတာပြင်ဆင်မည်"
+                                >
+                                  <Unlock className="w-3 h-3" />
+                                  <span>ပြန်ဖွင့်မည်</span>
+                                </button>
+                              )}
+
+                              {!isClosedPeriod ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActionError(null);
+                                    setDeleteConfirmId(isConfirmingDelete ? null : round.id);
+                                  }}
+                                  className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-colors cursor-pointer"
+                                  title="ပွဲစဉ်တစ်ခုလုံးနှင့် ဆက်စပ်ဒေတာအားလုံး ဖျက်မည်"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-400 text-[10px] font-bold" title="ကာလပိတ်ပြီး ဖြစ်၍ ဖျက်၍မရပါ">
+                                  <Lock className="w-3 h-3" />
+                                </span>
                               )}
                             </div>
                           </div>
+
+                          {/* Inline Cascading Delete Confirmation */}
+                          {isConfirmingDelete && (() => {
+                            const counts = get2DCascadeCounts(round.id);
+                            return (
+                              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-2 text-xs animate-in fade-in duration-150">
+                                <div className="font-black text-rose-900 flex items-center gap-1.5">
+                                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                                  <span>"{round.name}" ပွဲစဉ်တစ်ခုလုံးကို ဖျက်မည်လား?</span>
+                                </div>
+                                <p className="text-[11px] text-rose-800 leading-relaxed">
+                                  ဘောင်ချာ ({counts.vCount}) စောင်၊ လွှဲဘောင်ချာ ({counts.fCount}) စောင်၊ မူရင်းစာသား ({counts.rCount}) ခု နှင့် Telegram ({counts.tgCount}) ခု အားလုံး ပျက်သွားပါမည်။
+                                </p>
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteConfirmId(null)}
+                                    className="px-3 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    မဖျက်တော့ပါ
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      try {
+                                        lottery2D.deleteRound(round.id);
+                                        setDeleteConfirmId(null);
+                                        setActionError(null);
+                                      } catch (err: any) {
+                                        setActionError(err?.message || '2D ပွဲစဉ် ဖျက်၍ မရပါ');
+                                      }
+                                    }}
+                                    className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black cursor-pointer"
+                                  >
+                                    အတည်ပြု ဖျက်မည်
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })}
@@ -886,9 +1275,9 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
               {/* Football Overview Metrics */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-white p-3.5 rounded-2xl border border-emerald-100 shadow-2xs">
-                  <span className="text-[11px] font-bold text-slate-500 block mb-0.5">ပြီးဆုံးပွဲစဉ်များ</span>
+                  <span className="text-[11px] font-bold text-slate-500 block mb-0.5">စုစုပေါင်း / ကစားဆဲ ပွဲစဉ်</span>
                   <div className="text-xl font-black text-emerald-950 font-mono">
-                    {finishedMatches.length} <span className="text-xs font-normal text-slate-500">ပွဲ</span>
+                    {allMatches.length} <span className="text-xs font-bold text-amber-600">(ဖွင့်ဆဲ {openMatches.length})</span>
                   </div>
                 </div>
 
@@ -914,17 +1303,17 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                 </div>
               </div>
 
-              {/* Finished Matches List */}
+              {/* Matches List (Open/Live at top, Finished latest-date-first below) */}
               <div className="space-y-3">
                 <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                   <Trophy className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>ဘောလုံး ပြီးဆုံးခဲ့သော ပွဲစဉ်ရလဒ်များနှင့် အဖြေများ ({filteredMatches.length})</span>
+                  <span>ဘောလုံး ပွဲစဉ်များနှင့် ရလဒ်မှတ်တမ်းများ ({filteredMatches.length})</span>
                 </h3>
 
                 {filteredMatches.length === 0 ? (
                   <div className="text-center py-12 bg-white rounded-2xl border border-slate-200">
                     <p className="text-slate-500 font-medium text-sm">
-                      {searchQuery ? 'ရှာဖွေမှုနှင့် ကိုက်ညီသော ဘောလုံးပွဲစဉ် မရှိပါ။' : 'ပြီးဆုံးခဲ့သော ဘောလုံးပွဲစဉ် မှတ်တမ်း မရှိသေးပါ။'}
+                      {searchQuery ? 'ရှာဖွေမှုနှင့် ကိုက်ညီသော ဘောလုံးပွဲစဉ် မရှိပါ။' : 'ဘောလုံးပွဲစဉ် မှတ်တမ်း မရှိသေးပါ။'}
                     </p>
                   </div>
                 ) : (
@@ -933,8 +1322,11 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                       const hScore = m.homeScore ?? 0;
                       const aScore = m.awayScore ?? 0;
                       const totalGoals = hScore + aScore;
+                      const isFinished = m.status === 'finished';
+                      const isClosedPeriod = checkPeriodClosed('FB', m.matchDate);
+                      const isConfirmingDelete = deleteConfirmId === m.id;
 
-                      // Evaluate Handicap Outcome
+                      // Evaluate Handicap Outcome (when finished)
                       const line = parseHandicapGoals(m.handicapValue);
                       let homeSpread = 0;
                       if (m.handicapTeam === 'home') homeSpread = -line;
@@ -957,7 +1349,7 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                         handicapColor = 'bg-emerald-100 text-emerald-900 border-emerald-300';
                       }
 
-                      // Evaluate Over/Under Outcome
+                      // Evaluate Over/Under Outcome (when finished)
                       const ouLine = parseHandicapGoals(m.overUnderValue);
                       const ouDiff = totalGoals - ouLine;
                       let goalLabel = 'သရေ';
@@ -979,17 +1371,34 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                       return (
                         <div
                           key={m.id}
-                          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 hover:border-slate-300 shadow-2xs space-y-3.5 transition-all"
+                          className={`bg-white rounded-2xl p-4 sm:p-5 border shadow-2xs space-y-3.5 transition-all ${
+                            !isFinished
+                              ? m.status === 'live'
+                                ? 'border-rose-400 ring-2 ring-rose-200/50'
+                                : 'border-emerald-300 bg-emerald-50/10'
+                              : 'border-slate-200 hover:border-slate-300'
+                          }`}
                         >
-                          <div className="flex items-center justify-between text-xs text-slate-500">
-                            <span className="font-bold text-slate-800 flex items-center gap-1.5">
-                              <Shield className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>{m.league}</span>
+                          <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                            <span className="font-bold text-slate-800 flex items-center gap-1.5 min-w-0 truncate">
+                              <Shield className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span className="truncate">{m.league}</span>
                             </span>
-                            <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-600">
-                              <Calendar className="w-3 h-3 text-slate-400" />
-                              {m.matchDate} ({m.kickoffTime})
-                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                                <Calendar className="w-3 h-3 text-slate-400" />
+                                {m.matchDate} ({m.kickoffTime})
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                m.status === 'finished'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : m.status === 'live'
+                                  ? 'bg-rose-100 text-rose-800 animate-pulse'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {m.status === 'finished' ? 'ပွဲပြီး' : m.status === 'live' ? 'LIVE' : m.status === 'postponed' ? 'ရွှေ့ဆိုင်း' : m.status === 'void' ? 'ပယ်ဖျက်' : 'ကစားမည်'}
+                              </span>
+                            </div>
                           </div>
 
                           {/* Match Score Display */}
@@ -1005,9 +1414,15 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                               )}
                             </div>
 
-                            <div className="px-3.5 py-1.5 bg-slate-800 border border-slate-700 text-emerald-400 font-mono font-black text-xl rounded-xl shadow-xs">
-                              {hScore} - {aScore}
-                            </div>
+                            {m.status === 'finished' || m.status === 'live' ? (
+                              <div className="px-3.5 py-1.5 bg-slate-800 border border-slate-700 text-emerald-400 font-mono font-black text-xl rounded-xl shadow-xs">
+                                {hScore} - {aScore}
+                              </div>
+                            ) : (
+                              <div className="px-3 py-1.5 bg-slate-800 border border-slate-700 text-amber-300 font-mono font-black text-xs rounded-xl shadow-xs">
+                                VS
+                              </div>
+                            )}
 
                             <div className="flex-1 text-left pl-2">
                               <span className="font-black text-sm block leading-tight truncate">
@@ -1021,47 +1436,118 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                             </div>
                           </div>
 
-                          {/* Handicap & Goal Settlement Results */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                            <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80 space-y-1">
-                              <span className="text-[10px] font-bold text-slate-400 uppercase block">
-                                ဘော်ဒီ အဖြေရလဒ်:
-                              </span>
-                              <div className={`px-2 py-1 rounded-lg text-xs font-black border ${handicapColor}`}>
-                                {handicapLabel}
+                          {/* Handicap & Goal Settlement Results (only when finished) or Open Odds Strip */}
+                          {isFinished ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80 space-y-1">
+                                <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                                  ဘော်ဒီ အဖြေရလဒ်:
+                                </span>
+                                <div className={`px-2 py-1 rounded-lg text-xs font-black border ${handicapColor}`}>
+                                  {handicapLabel}
+                                </div>
+                              </div>
+
+                              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80 space-y-1">
+                                <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                                  ဂိုးပေါင်း ({m.overUnderValue} / စုစုပေါင်း {totalGoals} ဂိုး):
+                                </span>
+                                <div className={`px-2 py-1 rounded-lg text-xs font-black border ${goalColor}`}>
+                                  {goalLabel}
+                                </div>
                               </div>
                             </div>
-
-                            <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80 space-y-1">
-                              <span className="text-[10px] font-bold text-slate-400 uppercase block">
-                                ဂိုးပေါင်း ({m.overUnderValue} / စုစုပေါင်း {totalGoals} ဂိုး):
+                          ) : (
+                            <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80 flex items-center justify-between text-xs text-slate-700">
+                              <span>
+                                ဘော်ဒီ: <strong className="text-slate-900">{m.handicapTeam === 'home' ? m.homeTeam : m.handicapTeam === 'away' ? m.awayTeam : 'တူတူ'} {m.handicapValue}</strong>
                               </span>
-                              <div className={`px-2 py-1 rounded-lg text-xs font-black border ${goalColor}`}>
-                                {goalLabel}
-                              </div>
+                              <span>
+                                ဂိုးပေါင်း: <strong className="text-slate-900">{m.overUnderValue}</strong>
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Link to view tickets on that date + Delete Match */}
+                          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                            <span className="text-slate-500 text-[11px]">
+                              ရေကြေး: ဘော်ဒီ {m.bodyOdds} | ဂိုးပေါင်း {m.goalOdds}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {onGoToFootballSlips && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    football.setActiveDate(m.matchDate);
+                                    onGoToFootballSlips();
+                                    onClose();
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs transition-colors cursor-pointer border border-emerald-200"
+                                >
+                                  <span>စာရင်းကြည့်မည်</span>
+                                  <ArrowRight className="w-3 h-3" />
+                                </button>
+                              )}
+
+                              {!isClosedPeriod ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActionError(null);
+                                    setDeleteConfirmId(isConfirmingDelete ? null : m.id);
+                                  }}
+                                  className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-colors cursor-pointer"
+                                  title="ပွဲစဉ်နှင့် ဆက်စပ်ဒေတာအားလုံး ဖျက်မည်"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-400 text-[10px] font-bold" title="ကာလပိတ်ပြီး ဖြစ်၍ ဖျက်၍မရပါ">
+                                  <Lock className="w-3 h-3" />
+                                </span>
+                              )}
                             </div>
                           </div>
 
-                          {/* Link to view tickets on that date */}
-                          {onGoToFootballSlips && (
-                            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                              <span className="text-slate-500 text-[11px]">
-                                ရေကြေး: ဘော်ဒီ {m.bodyOdds} | ဂိုးပေါင်း {m.goalOdds}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  football.setActiveDate(m.matchDate);
-                                  onGoToFootballSlips();
-                                  onClose();
-                                }}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs transition-colors cursor-pointer border border-emerald-200"
-                              >
-                                <span>ထိုရက်စွဲ စာရင်းကြည့်မည်</span>
-                                <ArrowRight className="w-3 h-3" />
-                              </button>
-                            </div>
-                          )}
+                          {/* Inline Cascading Delete Confirmation for Football Match */}
+                          {isConfirmingDelete && (() => {
+                            const counts = getFootballCascadeCounts(m.id);
+                            return (
+                              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-2 text-xs animate-in fade-in duration-150">
+                                <div className="font-black text-rose-900 flex items-center gap-1.5">
+                                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                                  <span>"{m.homeTeam} vs {m.awayTeam}" ပွဲစဉ်ကို ဖျက်မည်လား?</span>
+                                </div>
+                                <p className="text-[11px] text-rose-800 leading-relaxed">
+                                  တစ်ပွဲဘောင်ချာ ({counts.singleSlipsCount}) စောင်၊ လွှဲဘောင်ချာ ({counts.forwardCount}) စောင် ဖျက်သိမ်းပြီး၊ မောင်းဘောင်ချာ ({counts.maungSlipsCount}) စောင်တွင် ဤပွဲအား Void (1.0x) ပြုလုပ်၍ ပြန်တွက်ချက်ပေးပါမည်။
+                                </p>
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteConfirmId(null)}
+                                    className="px-3 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    မဖျက်တော့ပါ
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      try {
+                                        football.deleteMatch(m.id, 'Deleted from Results History Modal');
+                                        setDeleteConfirmId(null);
+                                        setActionError(null);
+                                      } catch (err: any) {
+                                        setActionError(err?.message || 'ဘောလုံးပွဲစဉ် ဖျက်၍ မရပါ');
+                                      }
+                                    }}
+                                    className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black cursor-pointer"
+                                  >
+                                    အတည်ပြု ဖျက်မည်
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })}

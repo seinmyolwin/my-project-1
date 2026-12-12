@@ -17,6 +17,7 @@ import { usePeriod } from '../../context/PeriodContext';
 import { TwoDDrawRound } from '../../types';
 import { getLocalDateString } from '../../utils/moneyUtils';
 import { verifyOwnerPassword } from '../../utils/securityUtils';
+import { TELEGRAM_STORAGE_KEYS } from '../../utils/backupUtils';
 
 interface TwoDRoundManagerModalProps {
   isOpen: boolean;
@@ -47,6 +48,8 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
   const [reopenTargetRound, setReopenTargetRound] = useState<TwoDDrawRound | null>(null);
   const [reopenPassword, setReopenPassword] = useState('');
   const [reopenError, setReopenError] = useState<string | null>(null);
+  const [closeTargetRound, setCloseTargetRound] = useState<TwoDDrawRound | null>(null);
+  const [deleteTargetRound, setDeleteTargetRound] = useState<TwoDDrawRound | null>(null);
   const [roundActionError, setRoundActionError] = useState<string | null>(null);
   const [roundActionSuccess, setRoundActionSuccess] = useState<string | null>(null);
 
@@ -66,6 +69,8 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
       setReopenTargetRound(null);
       setReopenPassword('');
       setReopenError(null);
+      setCloseTargetRound(null);
+      setDeleteTargetRound(null);
       setRoundActionError(null);
       setRoundActionSuccess(null);
       setEditingRoundId(null);
@@ -119,10 +124,51 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
     }
   };
 
+  const getCascadeCounts = (roundId: string) => {
+    const roundVouchers = vouchers.filter(v => v.roundId === roundId);
+    const vIds = new Set(roundVouchers.map(v => v.id));
+    const vNos = new Set(roundVouchers.map(v => v.voucherNo).filter(Boolean));
+    const fCount = forwardSlips.filter(f => f.roundId === roundId).length;
+    let rCount = 0;
+    try {
+      const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
+      if (rawStored) {
+        const parsed = JSON.parse(rawStored);
+        if (Array.isArray(parsed)) {
+          rCount = parsed.filter((c: any) => {
+            if (!c || c.deletedAt) return false;
+            const is2D = !c.category || c.category === '2d';
+            return is2D && (c.roundId === roundId || (c.voucherNumber && (vNos.has(c.voucherNumber) || vIds.has(c.voucherNumber))) || (c.id && vIds.has(c.id)));
+          }).length;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    let tgCount = 0;
+    try {
+      const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
+      if (tgStored) {
+        const parsed = JSON.parse(tgStored);
+        if (Array.isArray(parsed)) {
+          tgCount = parsed.filter((o: any) =>
+            (o.voucherId && vIds.has(o.voucherId)) ||
+            ((!o.category || o.category === '2d') && o.notes && Array.from(vNos).some(no => no && String(o.notes).includes(no)))
+          ).length;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { vCount: roundVouchers.length, fCount, rCount, tgCount };
+  };
+
   const handleRequestReopenSettled = (round: TwoDDrawRound) => {
     const closedPeriod = checkPeriodClosed('2D', round.drawDate);
     if (closedPeriod) return;
     setEditingRoundId(null);
+    setCloseTargetRound(null);
+    setDeleteTargetRound(null);
     setReopenTargetRound(round);
     setReopenPassword('');
     setReopenError(null);
@@ -136,13 +182,15 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
       return;
     }
     try {
+      const targetId = reopenTargetRound.id;
       const targetName = reopenTargetRound.name;
-      clearWinningSettlement(reopenTargetRound.id);
+      clearWinningSettlement(targetId);
+      setActiveRoundId(targetId);
       setReopenTargetRound(null);
       setReopenPassword('');
       setReopenError(null);
       setRoundActionError(null);
-      setRoundActionSuccess(`[${targetName}] 2D ပွဲစဉ်ကို ပြန်လည်ပြင်ဆင်ရန် ဖွင့်လှစ်ပြီးပါပြီ`);
+      setRoundActionSuccess(`[${targetName}] 2D ပွဲစဉ်ကို ပြန်လည်ပြင်ဆင်ရန် ဖွင့်လှစ်ပြီး ထိပ်ဆုံးတွင် ပြသထားပါပြီ`);
     } catch (err: any) {
       setReopenError(err?.message || 'ပွဲစဉ်ပြန်ဖွင့်၍ မရပါ');
     }
@@ -160,20 +208,57 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
 
     try {
       if (round.status === 'open') {
-        if (window.confirm(isMyanmar
-          ? `[${round.name}] ပွဲစဉ်ကို ပိတ်သိမ်းရန် သေချာပါသလား?\n\n(ပွဲစဉ်ပိတ်ထားစဉ်အတွင်း ဂဏန်းများနှင့် ထိုးကြေးများ ရိုက်ထည့်နိုင်သော်လည်း အရောင်းဘောင်ချာ မှတ်တမ်းမယူပါ/စာရင်းမသွင်းပါ)`
-          : 'Are you sure you want to close this round?')) {
-          updateRound(round.id, { status: 'closed' });
-          setRoundActionError(null);
-          setRoundActionSuccess(`[${round.name}] 2D ပွဲစဉ်ကို ပိတ်သိမ်းပြီးပါပြီ`);
-        }
+        setEditingRoundId(null);
+        setReopenTargetRound(null);
+        setDeleteTargetRound(null);
+        setCloseTargetRound(round);
       } else {
-        updateRound(round.id, { status: 'open' });
+        updateRound(round.id, { status: 'open', reopenedForEdit: true });
+        setActiveRoundId(round.id);
+        setCloseTargetRound(null);
+        setDeleteTargetRound(null);
         setRoundActionError(null);
-        setRoundActionSuccess(`[${round.name}] 2D ပွဲစဉ်ကို ပြန်လည်ဖွင့်လှစ်ပြီးပါပြီ`);
+        setRoundActionSuccess(`[${round.name}] 2D ပွဲစဉ်ကို ပြန်လည်ဖွင့်လှစ်ပြီး ထိပ်ဆုံးတွင် ပြသထားပါပြီ`);
       }
     } catch (err: any) {
       setRoundActionError(err?.message || '2D ပွဲစဉ်အခြေအနေ ပြောင်းလဲ၍ မရပါ');
+    }
+  };
+
+  const handleConfirmCloseRound = () => {
+    if (!closeTargetRound) return;
+    try {
+      updateRound(closeTargetRound.id, { status: 'closed', reopenedForEdit: false });
+      setRoundActionError(null);
+      setRoundActionSuccess(`[${closeTargetRound.name}] 2D ပွဲစဉ်ကို ပိတ်သိမ်းပြီး ရက်စွဲအစဉ်အလိုက် စီစဉ်ပြီးပါပြီ`);
+      setCloseTargetRound(null);
+    } catch (err: any) {
+      setRoundActionError(err?.message || '2D ပွဲစဉ် ပိတ်သိမ်း၍ မရပါ');
+    }
+  };
+
+  const handleRequestDeleteRound = (round: TwoDDrawRound) => {
+    if (checkPeriodClosed('2D', round.drawDate)) {
+      setRoundActionError('ဤပွဲစဉ်သည် ကာလပိတ်ပြီးဖြစ်သောကြောင့် ဖျက်၍ မရပါ');
+      return;
+    }
+    setEditingRoundId(null);
+    setReopenTargetRound(null);
+    setCloseTargetRound(null);
+    setDeleteTargetRound(round);
+    setRoundActionError(null);
+  };
+
+  const handleConfirmDeleteRound = () => {
+    if (!deleteTargetRound) return;
+    try {
+      const deletedName = deleteTargetRound.name;
+      deleteRound(deleteTargetRound.id);
+      setDeleteTargetRound(null);
+      setRoundActionError(null);
+      setRoundActionSuccess(`[${deletedName}] 2D ပွဲစဉ်နှင့် ဆက်စပ်ဒေတာအားလုံးကို ဖျက်သိမ်းပြီးပါပြီ`);
+    } catch (err: any) {
+      setRoundActionError(err?.message || '2D ပွဲစဉ် ဖျက်သိမ်း၍ မရပါ');
     }
   };
 
@@ -309,7 +394,9 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
                     {activeRound.status === 'open' && (
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-600 text-white shadow-2xs">
                         <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                        {isMyanmar ? 'ဖွင့်လှစ်ဆဲ' : 'Open'}
+                        {activeRound.reopenedForEdit
+                          ? (isMyanmar ? 'ပြန်ဖွင့်ပြင်ဆင်ဆဲ' : 'Reopened')
+                          : (isMyanmar ? 'ဖွင့်လှစ်ဆဲ' : 'Open')}
                       </span>
                     )}
                     {activeRound.status === 'closed' && (
@@ -385,6 +472,14 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
                           <span>{isMyanmar ? 'ပြန်ဖွင့်ပြင်မည်' : 'Reopen / Edit'}</span>
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => handleRequestDeleteRound(activeRound)}
+                        className="p-2 bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-300 hover:border-rose-300 rounded-xl transition-all cursor-pointer shadow-2xs"
+                        title="ဤပွဲစဉ်နှင့် ဆက်စပ်ဒေတာအားလုံး ဖျက်မည်"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </>
                   )}
                 </div>
@@ -537,6 +632,70 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
           </form>
         )}
 
+        {/* Inline Close 2D Round Confirmation */}
+        {closeTargetRound && (
+          <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 space-y-3 animate-in fade-in duration-150">
+            <div className="flex items-start gap-2 text-rose-950 text-xs font-bold">
+              <Lock className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>
+                [{closeTargetRound.name}] 2D ပွဲစဉ်ကို ပိတ်သိမ်းရန် သေချာပါသလား? (ပိတ်လိုက်သည်နှင့် ရက်စွဲစဉ်အလိုက် စာရင်းထဲသို့ ပြန်စီသွားပါမည်)
+              </span>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCloseTargetRound(null)}
+                className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-xs rounded-xl cursor-pointer"
+              >
+                မလုပ်တော့ပါ
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmCloseRound}
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl cursor-pointer"
+              >
+                ပွဲစဉ်ပိတ်မည်
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Delete 2D Round Confirmation */}
+        {deleteTargetRound && (() => {
+          const counts = getCascadeCounts(deleteTargetRound.id);
+          return (
+            <div className="bg-rose-50 border-2 border-rose-400 rounded-2xl p-4 space-y-3 animate-in fade-in duration-150">
+              <div className="flex items-start gap-2 text-rose-950 text-xs font-bold">
+                <Trash2 className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p>
+                    [{deleteTargetRound.name}] ({deleteTargetRound.drawDate}) 2D ပွဲစဉ်တစ်ခုလုံးကို ဖျက်သိမ်းရန် သေချာပါသလား?
+                  </p>
+                  <p className="text-[11px] font-medium text-rose-800">
+                    ဆက်စပ်ဒေတာအားလုံး (ဘောင်ချာ {counts.vCount} ခု၊ ဒိုင်လွှဲ {counts.fCount} ခု၊ မူရင်းစာသား {counts.rCount} ခု၊ Telegram {counts.tgCount} ခု နှင့် ပွဲစဉ်ကော်မရှင်များ) အကုန်ဖျက်သိမ်းပြီး စာရင်းချုပ်များ အလိုအလျောက် ပြန်လည်မှန်ကန်သွားပါမည်။
+                  </p>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteTargetRound(null)}
+                  className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-xs rounded-xl cursor-pointer"
+                >
+                  မဖျက်တော့ပါ
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteRound}
+                  className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl cursor-pointer"
+                >
+                  ပွဲစဉ်နှင့် ဒေတာအားလုံး ဖျက်မည်
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* SECTION 2: Create New Round Form */}
         <form onSubmit={handleCreate} className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-3.5">
           <div className="flex items-center gap-1.5 text-xs font-black text-slate-900 uppercase tracking-wider">
@@ -613,29 +772,31 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
 
         {/* SECTION 3: Existing Rounds List */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <span className="text-xs font-bold text-slate-600">
-              {isMyanmar ? 'ရှိပြီးသား ပွဲစဉ်မှတ်တမ်းများ:' : 'All Draw Rounds:'}
+              {isMyanmar ? 'ရှိပြီးသား ပွဲစဉ်မှတ်တမ်းများ (ဖွင့်ဆဲအပေါ်ဆုံး • ပိတ်ပြီး နောက်ဆုံးရက်အလိုက်):' : 'All Draw Rounds (Open First • Latest Date First):'}
             </span>
-            <span className="text-[11px] text-slate-400">
-              ({rounds.length} Rounds)
+            <span className="text-[11px] text-slate-500 font-bold">
+              ဖွင့်ဆဲ {rounds.filter(r => r.status === 'open').length} • ပိတ်ပြီး {rounds.filter(r => r.status !== 'open').length}
             </span>
           </div>
 
-          <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+          <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
             {rounds.map(r => {
               const isCurrent = r.id === activeRoundId;
               return (
                 <div
                   key={r.id}
-                  className={`p-3 rounded-xl border flex items-center justify-between text-xs transition-all ${
+                  className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-xs transition-all ${
                     isCurrent
                       ? 'bg-teal-50/70 border-teal-300 ring-1 ring-teal-200'
+                      : r.status === 'open'
+                      ? 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-300'
                       : 'bg-white border-slate-200 hover:border-slate-300'
                   }`}
                 >
                   <div className="space-y-0.5">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="font-bold text-slate-900">{r.name}</span>
                       {isCurrent && (
                         <span className="px-2 py-0.5 bg-teal-600 text-white font-black text-[10px] rounded-md">
@@ -655,7 +816,9 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
                           </span>
                         ) : (
                           <span className="font-bold text-emerald-600">
-                            {isMyanmar ? 'ဖွင့်လှစ်ဆဲ' : 'Open'}
+                            {r.reopenedForEdit
+                              ? (isMyanmar ? 'ပြန်ဖွင့်ပြင်ဆင်ဆဲ' : 'Reopened')
+                              : (isMyanmar ? 'ဖွင့်လှစ်ဆဲ' : 'Open')}
                           </span>
                         )}
                       </span>
@@ -737,36 +900,10 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
                       </button>
                     )}
 
-                    {rounds.length > 1 && !checkPeriodClosed('2D', r.drawDate) && (
+                    {!checkPeriodClosed('2D', r.drawDate) && (
                       <button
                         type="button"
-                        onClick={() => {
-                          const vCount = vouchers.filter(v => v.roundId === r.id).length;
-                          const fCount = forwardSlips.filter(f => f.roundId === r.id).length;
-                          let rCount = 0;
-                          try {
-                            const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
-                            if (rawStored) {
-                              const parsed = JSON.parse(rawStored);
-                              if (Array.isArray(parsed)) {
-                                rCount = parsed.filter((c: any) => c.roundId === r.id).length;
-                              }
-                            }
-                          } catch {
-                            // ignore
-                          }
-                          const confirmMsg = isMyanmar
-                            ? `[${r.name}] ပွဲစဉ်ကို ဖျက်ရန် သေချာပါသလား?\n(ဘောင်ချာ ${vCount} ခု၊ ဒိုင်လွှဲ ${fCount} ခု၊ မူရင်းစာသား ${rCount} ခု ပါ ဖျက်မည်)`
-                            : `Are you sure you want to delete [${r.name}]?\n(Will delete ${vCount} vouchers, ${fCount} forward slips, ${rCount} raw texts)`;
-                          if (window.confirm(confirmMsg)) {
-                            try {
-                              deleteRound(r.id);
-                              setRoundActionError(null);
-                            } catch (err: any) {
-                              setRoundActionError(err?.message || '2D ပွဲစဉ် ဖျက်သိမ်း၍ မရပါ');
-                            }
-                          }
-                        }}
+                        onClick={() => handleRequestDeleteRound(r)}
                         className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer transition-colors"
                         title="ဖျက်မည်"
                       >

@@ -37,7 +37,9 @@ import {
 } from '../utils/commissionUtils';
 import { getResolvedVoucherCommission, getResolvedForwardCommission } from '../utils/statementUtils';
 import { TELEGRAM_STORAGE_KEYS } from '../utils/backupUtils';
+import { updateTelegramOrderOnServer } from '../utils/telegramIntegration';
 import { deleteFootballSlipsAndForwardsBatch } from '../utils/orphanCleanupUtils';
+import { sortFootballMatchesCanonical } from '../utils/roundSortUtils';
 
 
 interface FootballContextType {
@@ -95,7 +97,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [rawMatches, setMatches] = useState<FootballMatch[]>(() =>
     loadStoredData(STORAGE_KEYS.MATCHES_FOOTBALL, INITIAL_FOOTBALL_MATCHES)
   );
-  const matches = useMemo(() => rawMatches.filter(m => !(m as any).deletedAt), [rawMatches]);
+  const matches = useMemo(() => sortFootballMatchesCanonical(rawMatches.filter(m => !(m as any).deletedAt)), [rawMatches]);
 
   const [activeDate, setActiveDateState] = useState<string>(() => {
     const saved = loadStoredData<string>(STORAGE_KEYS.ACTIVE_DATE_FOOTBALL, '');
@@ -213,10 +215,12 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const matchIdsToDelete = new Set(matchesToDelete.map(m => m.id));
 
     const updatedMatches = rawMatches.map(m => matchIdsToDelete.has(m.id) ? ({ ...m, deletedAt: nowIso, deletedReason: 'league-deleted' } as any) : m);
-    const matchesMap = updatedMatches.reduce((acc, m) => {
-      acc[m.id] = m;
-      return acc;
-    }, {} as { [id: string]: FootballMatch });
+    const matchesMap = updatedMatches
+      .filter(m => !(m as any).deletedAt)
+      .reduce((acc, m) => {
+        acc[m.id] = m;
+        return acc;
+      }, {} as { [id: string]: FootballMatch });
 
     const settledSlipIds = new Set<string>();
     const updatedSlips = rawSlips.map(slip => {
@@ -417,7 +421,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Automated match results settlement for all active tickets
   const settleMatches = useCallback((customMatches?: FootballMatch[]) => {
-    const targetMatches = customMatches || matches;
+    const targetMatches = (customMatches || matches).filter(m => !(m as any).deletedAt);
     const matchesMap = targetMatches.reduce((acc, m) => {
       acc[m.id] = m;
       return acc;
@@ -536,13 +540,196 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   }, [settleMatches]);
 
-  const deleteMatch = useCallback((id: string, reason: string) => {
-    setMatches(prev => {
-      const updated = prev.map(m => m.id === id ? { ...m, ...createTombstone(reason) } : m);
-      settleMatches(updated);
-      return updated;
+  const deleteMatch = useCallback((id: string, reason: string = 'user-deleted') => {
+    const targetMatch = rawMatches.find(m => m.id === id);
+    if (targetMatch?.matchDate) {
+      assertDateOpen('FB', targetMatch.matchDate, 'ပွဲစဉ်ဖျက်ခြင်း');
+    }
+    const nowIso = new Date().toISOString();
+    const updatedMatches = rawMatches.map(m =>
+      m.id === id ? ({ ...m, ...createTombstone(reason), updatedAt: nowIso } as any) : m
+    );
+    const activeMatchesMap = updatedMatches
+      .filter(m => !(m as any).deletedAt)
+      .reduce((acc, m) => {
+        acc[m.id] = m;
+        return acc;
+      }, {} as { [id: string]: FootballMatch });
+
+    const deletedSingleSlipIds = new Set<string>();
+    const deletedSingleSlipNos = new Set<string>();
+    const updatedSlipMap = new Map<string, FootballSlip>();
+    const updatedSlipByNo = new Map<string, FootballSlip>();
+
+    const updatedSlips = rawSlips.map(slip => {
+      if ((slip as any).deletedAt || slip.status === 'cancelled') return slip;
+      const slipDate = toLocalDateKey(slip.roundDate) || toLocalDateKey(slip.createdAt);
+      if (isDateClosed('FB', slipDate)) return slip;
+
+      const hasMatch = slip.selections.some(s => s.matchId === id);
+      if (!hasMatch) return slip;
+
+      const onlyThisMatch = slip.selections.length > 0 && slip.selections.every(s => s.matchId === id);
+      if (onlyThisMatch) {
+        deletedSingleSlipIds.add(slip.id);
+        if (slip.slipNo) deletedSingleSlipNos.add(slip.slipNo);
+        return {
+          ...slip,
+          status: 'cancelled' as const,
+          deletedAt: nowIso,
+          deletedReason: reason,
+          deletedBy: 'user',
+          updatedAt: nowIso
+        } as any;
+      }
+
+      const workingSlip: FootballSlip = {
+        ...slip,
+        selections: slip.selections.map(s =>
+          s.matchId === id ? { ...s, outcome: 'void' as const, odds: 1.0 } : s
+        )
+      };
+      const res = calculateSlipSettlement(workingSlip, activeMatchesMap);
+      const nextSlip: FootballSlip = res.outcome !== 'pending'
+        ? {
+            ...workingSlip,
+            status: 'settled' as const,
+            outcome: res.outcome,
+            actualPayout: res.actualPayout,
+            selections: res.evaluatedSelections,
+            updatedAt: nowIso
+          } as FootballSlip
+        : {
+            ...workingSlip,
+            status: 'active' as const,
+            outcome: 'pending' as const,
+            actualPayout: undefined,
+            selections: res.evaluatedSelections,
+            updatedAt: nowIso
+          } as FootballSlip;
+      updatedSlipMap.set(nextSlip.id, nextSlip);
+      if (nextSlip.slipNo) updatedSlipByNo.set(nextSlip.slipNo, nextSlip);
+      return nextSlip;
     });
-  }, [settleMatches]);
+
+    const updatedFwds = rawForwardSlips.map(fwd => {
+      if ((fwd as any).deletedAt) return fwd;
+      const matchesDeletedParent =
+        (fwd.slipId && deletedSingleSlipIds.has(fwd.slipId)) ||
+        (fwd.slipNo && deletedSingleSlipNos.has(fwd.slipNo));
+      if (matchesDeletedParent) {
+        return {
+          ...fwd,
+          deletedAt: nowIso,
+          deletedReason: reason,
+          deletedBy: 'user',
+          updatedAt: nowIso
+        } as any;
+      }
+
+      const parentSlip =
+        (fwd.slipId ? updatedSlipMap.get(fwd.slipId) : undefined) ||
+        (fwd.slipNo ? updatedSlipByNo.get(fwd.slipNo) : undefined);
+      if (!parentSlip) return fwd;
+
+      if (parentSlip.status === 'settled') {
+        const pStake = Number(parentSlip.stakeAmount) || 0;
+        const mult = pStake > 0 ? (parentSlip.actualPayout || 0) / pStake : 0;
+        return {
+          ...fwd,
+          status: 'settled' as const,
+          actualPayout: safeRound((fwd.stakeAmount || 0) * mult),
+          updatedAt: nowIso
+        } as FootballForwardSlip;
+      }
+      return {
+        ...fwd,
+        status: 'active' as const,
+        actualPayout: undefined,
+        updatedAt: nowIso
+      } as FootballForwardSlip;
+    });
+
+    const toSave: Record<string, any> = {
+      [STORAGE_KEYS.MATCHES_FOOTBALL]: updatedMatches,
+      [STORAGE_KEYS.SLIPS_FOOTBALL]: updatedSlips,
+      [STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL]: updatedFwds
+    };
+
+    let rawClipsChanged = false;
+    try {
+      const rawStored = localStorage.getItem('shwe_mingalar_copied_raw_texts');
+      if (rawStored) {
+        const parsed = JSON.parse(rawStored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const updatedClips = parsed.map((c: any) => {
+            if (!c || c.deletedAt) return c;
+            const isFBClip = !c.category || c.category === 'football';
+            const matchesMatch = c.matchId === id;
+            const matchesVoucher =
+              (c.voucherNumber && (deletedSingleSlipNos.has(c.voucherNumber) || deletedSingleSlipIds.has(c.voucherNumber))) ||
+              (c.id && deletedSingleSlipIds.has(c.id));
+            if (isFBClip && (matchesMatch || matchesVoucher)) {
+              rawClipsChanged = true;
+              return { ...c, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso };
+            }
+            return c;
+          });
+          if (rawClipsChanged) {
+            toSave['shwe_mingalar_copied_raw_texts'] = updatedClips;
+          }
+        }
+      }
+    } catch {
+      // ignore malformed raw clips
+    }
+
+    const resetOrderIds: string[] = [];
+    try {
+      const tgStored = localStorage.getItem(TELEGRAM_STORAGE_KEYS.ORDERS);
+      if (tgStored) {
+        const parsed = JSON.parse(tgStored);
+        if (Array.isArray(parsed)) {
+          const updatedOrders = parsed.map((o: any) => {
+            const matchedById = o.voucherId && deletedSingleSlipIds.has(o.voucherId);
+            const matchedByNote =
+              (!o.category || o.category === 'football') &&
+              o.notes &&
+              Array.from(deletedSingleSlipNos).some((sNo) => sNo && String(o.notes).includes(sNo));
+            if (matchedById || matchedByNote) {
+              if (o.id) resetOrderIds.push(o.id);
+              return { ...o, status: 'pending_review', voucherId: undefined };
+            }
+            return o;
+          });
+          if (resetOrderIds.length > 0) {
+            toSave[TELEGRAM_STORAGE_KEYS.ORDERS] = updatedOrders;
+          }
+        }
+      }
+    } catch {
+      // ignore malformed telegram orders
+    }
+
+    const saved = saveMultipleAtomic(toSave);
+    if (!saved) {
+      throw new Error('ဘောလုံးပွဲစဉ် ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+    }
+
+    if (rawClipsChanged && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_raw_clips_updated'));
+    }
+    if (resetOrderIds.length > 0 && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shwe_telegram_orders_updated'));
+      resetOrderIds.forEach((oid) => {
+        updateTelegramOrderOnServer(oid, { status: 'pending_review' }).catch(() => {});
+      });
+    }
+
+    setMatches(updatedMatches);
+    setSlips(updatedSlips);
+    setForwardSlips(updatedFwds);
+  }, [rawMatches, rawSlips, rawForwardSlips]);
 
   const setMatchScore = useCallback((id: string, homeScore: number, awayScore: number) => {
     const nowIso = new Date().toISOString();
