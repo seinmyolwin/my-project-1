@@ -230,22 +230,25 @@ export function parseQuickBetText(
         }
       }
 
-      // Check for 3D direct / rumble ratio pattern (e.g. "123 456 1000/200", "123=1000/200", "123=1000r200")
+      // Check for 3D direct / rumble ratio pattern (e.g. "123 1000/500", "123 1000r500", "123 1000@500", "123=500r200")
       const slash3DMatch =
         myanmarConverted.match(/^(.+?)\s*(?:=|:|-|\s)\s*(\d+)\s*\/\s*(\d+)\s*$/) ||
-        myanmarConverted.match(/^(.+?)\s+(\d+)\s*\/\s*(\d+)\s*$/) ||
-        myanmarConverted.match(/^(.+?)\s*(?:=|:|-|\s)\s*(\d{4,})\s*[rR@]\s*(\d+)\s*$/);
+        myanmarConverted.match(/^(.+?)\s*(?:=|:|-|\s)\s*(\d+)\s*@\s*(\d+)\s*$/) ||
+        myanmarConverted.match(/^(.+?)\s*(?:=|:|-|\s)\s*(\d+)[rR](\d+)\s*$/) ||
+        myanmarConverted.match(/^(.+?)\s*(?:=|:|-)\s*(\d+)\s*[rR]\s*(\d+)\s*$/) ||
+        myanmarConverted.match(/^(.+?)\s+(\d{4,})\s*[rR]\s*(\d+)\s*$/) ||
+        myanmarConverted.match(/^(.+?)\s*(?:=|:|-|\s)\s*(\d+)\s*အာ\s*(\d+)\s*$/);
       if (slash3DMatch) {
         const numbersRaw = slash3DMatch[1].trim();
         const straightAmt = parseInt(slash3DMatch[2], 10);
         const rumbleAmt = parseInt(slash3DMatch[3], 10);
 
         if (!isNaN(straightAmt) && straightAmt > 0 && !isNaN(rumbleAmt) && rumbleAmt > 0) {
-          const numTokens = numbersRaw.replace(/[=:\-,;*+]/g, ' ').split(/\s+/).filter(Boolean);
+          const numTokens = numbersRaw.replace(/[=:\-,;*+\/]/g, ' ').split(/\s+/).filter(Boolean);
           for (const tok of numTokens) {
             const cleanNum = tok.replace(/[^0-9]/g, '');
             if (cleanNum.length === 3) {
-              // 1. Straight item
+              // 1. Straight item (ဒဲ့)
               items.push({
                 id: `item-${generateUUID()}`,
                 number: cleanNum,
@@ -255,23 +258,25 @@ export function parseQuickBetText(
                 originalInput: `${cleanNum} ဒဲ့ (${straightAmt})`
               });
 
-              // 2. Rumble items (all unique permutations)
-              const perms = getPermutations(cleanNum);
-              const groupId = `r3d-batch-${Date.now()}-${idCounter++}-${generateUUID()}`;
-              perms.forEach(p => {
-                items.push({
-                  id: `item-${generateUUID()}`,
-                  number: p,
-                  amount: rumbleAmt,
-                  isRumble: true,
-                  betType: 'rumble',
-                  groupId,
-                  originalNumber: cleanNum,
-                  originalAmount: rumbleAmt,
-                  permutations: perms,
-                  originalInput: `${cleanNum} အာ (${rumbleAmt})`
+              // 2. Remaining rumble items (ပတ်လည်ကျန်ဂဏန်းများသာ — ဂဏန်းတကွက် နှစ်ခါထပ်မယူပါ)
+              const remainingPerms = getPermutations(cleanNum).filter(p => p !== cleanNum);
+              if (remainingPerms.length > 0) {
+                const groupId = `r3d-batch-${Date.now()}-${idCounter++}-${generateUUID()}`;
+                remainingPerms.forEach(p => {
+                  items.push({
+                    id: `item-${generateUUID()}`,
+                    number: p,
+                    amount: rumbleAmt,
+                    isRumble: true,
+                    betType: 'rumble',
+                    groupId,
+                    originalNumber: cleanNum,
+                    originalAmount: rumbleAmt,
+                    permutations: remainingPerms,
+                    originalInput: `${cleanNum} အာ (${rumbleAmt})`
+                  });
                 });
-              });
+              }
             } else {
               errors.push(`ဂဏန်း [${tok}] သည် ၃ လုံး (000-999) မဟုတ်ပါ`);
             }

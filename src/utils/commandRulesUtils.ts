@@ -229,11 +229,11 @@ export const DEFAULT_COMMAND_RULES: CommandRule[] = [
   {
     id: 'rule-3d-ratio-slash',
     module: '3d',
-    name: 'ဒဲ့ နှင့် အာ သီးသန့်ခွဲထိုးခြင်း [၁၀၀၀/၂၀၀]',
-    syntaxPattern: '[ဂဏန်းများ] [ဒဲ့ကြေး]/[အာကြေး]',
-    exampleInput: '123 456 1000/200',
-    exampleOutput: '123 ဒဲ့ ၁၀၀၀၊ 456 ဒဲ့ ၁၀၀၀၊ 123 R/ပတ် ၂၀၀၊ 456 R/ပတ် ၂၀၀',
-    description: '၃ လုံးဂဏန်းများကို ဒဲ့ (Straight) အတွက် ပထမထိုးကြေး (၁၀၀၀) ယူပြီး၊ အာ (Rumble) အတွက် ဒုတိယထိုးကြေး (၂၀၀) အဖြစ် အလိုအလျောက် ခွဲယူပါသည်',
+    name: 'ဒဲ့ နှင့် ပတ်လည်ကျန် ခွဲထိုးခြင်း [၁၀၀၀/၅၀၀]',
+    syntaxPattern: '[ဂဏန်း] [ဒဲ့ကြေး]/[ကျန်ပတ်လည်ကြေး] (သို့ r / @)',
+    exampleInput: '123 1000/500 သို့ 123 1000r500 သို့ 123 1000@500',
+    exampleOutput: '123=1000 (ဒဲ့)၊ 132=500, 213=500, 231=500, 312=500, 321=500 (တစ်ကွက် ၂ ခါထပ်မယူပါ)',
+    description: '၃ လုံးဂဏန်းကို ရှေ့ထိုးကြေး (၁၀၀၀) ဖြင့် ဒဲ့ယူပြီး၊ နောက်ထိုးကြေး (၅၀၀) ကို ကျန်ပတ်လည်ဂဏန်းများအတွက်သာ ခွဲယူပါသည် (/, r, @ အားလုံး အတူတူဖြစ်သည်)',
     isCustom: false,
     isEnabled: true,
     category: 'ratio'
@@ -561,21 +561,23 @@ export function tryExpandCustomNumberSetRule(
               originalInput: `${rule.name} အာ (${num})`
             });
           } else {
-            const perms = getPermutations(num);
-            const groupId = `r3d-custom-${generateUUID()}`;
-            perms.forEach((p) => {
-              items.push({
-                number: p,
-                amount: rumbleAmt,
-                isRumble: true,
-                betType: 'rumble',
-                groupId,
-                originalNumber: num,
-                originalAmount: rumbleAmt,
-                permutations: perms,
-                originalInput: `${rule.name} R (${num})`
+            const remainingPerms = getPermutations(num).filter((p) => p !== num);
+            if (remainingPerms.length > 0) {
+              const groupId = `r3d-custom-${generateUUID()}`;
+              remainingPerms.forEach((p) => {
+                items.push({
+                  number: p,
+                  amount: rumbleAmt,
+                  isRumble: true,
+                  betType: 'rumble',
+                  groupId,
+                  originalNumber: num,
+                  originalAmount: rumbleAmt,
+                  permutations: remainingPerms,
+                  originalInput: `${rule.name} R (${num})`
+                });
               });
-            });
+            }
           }
         }
         return { matched: true, items };

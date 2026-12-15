@@ -458,7 +458,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       aliased3D !== rawInput ||
       /\d\s*(?:ဘရိတ်|ထိပ်|ပိတ်)/i.test(aliased3D) ||
       /\b\d\s*[bB]\s*\d+/.test(aliased3D) ||
-      /\d{3}\s*(?:=|:|-|\s)\s*\d{3,}\s*(?:\/|[rR@])\s*\d+/.test(aliased3D);
+      /\d{3}\s*(?:=|:|-|\s)\s*\d{2,}\s*(?:\/|[rR@]|အာ)\s*\d+/.test(aliased3D);
 
     if (isCustomOrCommand3D) {
       const previewAmt = Math.max(1, parseInt(convertMyanmarToEnglishDigits(amountInput).trim(), 10) || 1);
@@ -577,7 +577,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       aliased3D !== rawInput ||
       /\d\s*(?:ဘရိတ်|ထိပ်|ပိတ်)/i.test(aliased3D) ||
       /\b\d\s*[bB]\s*\d+/.test(aliased3D) ||
-      /\d{3}\s*(?:=|:|-|\s)\s*\d{3,}\s*(?:\/|[rR@])\s*\d+/.test(aliased3D);
+      /\d{3}\s*(?:=|:|-|\s)\s*\d{2,}\s*(?:\/|[rR@]|အာ)\s*\d+/.test(aliased3D);
 
     if (isCustomOrCommand3D) {
       const fallbackAmt = parseInt(convertMyanmarToEnglishDigits(amountInput).trim(), 10) || 0;

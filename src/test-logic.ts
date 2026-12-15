@@ -1846,6 +1846,61 @@ async function runFullTestSuite() {
     'pruneRoundCommissionKeys removes only the deleted round customer/upline commission keys and preserves all others'
   );
 
+  // ----------------------------------------------------
+  // SECTION 15: 3D Direct / Remaining Rumble Ratio (/, r, @)
+  // ----------------------------------------------------
+  console.log('\n--- 15. 3D Direct / Remaining Rumble Ratio Tests ---');
+  const check3DRatio = (input: string, expectedStraightAmt: number, expectedRumbleAmt: number) => {
+    const res = parseQuickBetText(input, 0);
+    const items = res.items;
+    const nums = items.map(i => i.number);
+    const uniqueNums = new Set(nums);
+    const straightItem = items.find(i => i.number === '123');
+    const rumbleItems = items.filter(i => i.number !== '123');
+    return (
+      items.length === 6 &&
+      uniqueNums.size === 6 &&
+      straightItem?.amount === expectedStraightAmt &&
+      straightItem?.betType === 'straight' &&
+      !straightItem?.isRumble &&
+      rumbleItems.length === 5 &&
+      rumbleItems.every(i => i.amount === expectedRumbleAmt && i.betType === 'rumble' && i.isRumble)
+    );
+  };
+
+  assert(
+    check3DRatio('123 1000/500', 1000, 500) &&
+      check3DRatio('123 1000r500', 1000, 500) &&
+      check3DRatio('123 1000@500', 1000, 500) &&
+      check3DRatio('၁၂၃ ၁၀၀၀/၅၀၀', 1000, 500) &&
+      check3DRatio('၁၂၃ ၁၀၀၀r၅၀၀', 1000, 500) &&
+      check3DRatio('၁၂၃ ၁၀၀၀@၅၀၀', 1000, 500) &&
+      check3DRatio('123 500r200', 500, 200) &&
+      check3DRatio('123 500@200', 500, 200),
+    '3D 1000/500, 1000r500, 1000@500 take straight (1000) once and remaining 5 permutations (500) with zero duplicates'
+  );
+
+  const ratioDupDigit = parseQuickBetText('112 1000/500', 0).items;
+  assert(
+    ratioDupDigit.length === 3 &&
+      new Set(ratioDupDigit.map(i => i.number)).size === 3 &&
+      ratioDupDigit.find(i => i.number === '112')?.amount === 1000 &&
+      ratioDupDigit.filter(i => i.number !== '112').every(i => i.amount === 500),
+    '3D double-digit ratio (112 1000/500) takes 112=1000 and remaining 2 permutations (121, 211)=500'
+  );
+
+  const ratioTriple = parseQuickBetText('111 1000/500', 0).items;
+  assert(
+    ratioTriple.length === 1 && ratioTriple[0].number === '111' && ratioTriple[0].amount === 1000,
+    '3D triple-digit ratio (111 1000/500) takes 111=1000 once without duplicating'
+  );
+
+  const standardMultiRumble = parseQuickBetText('123 456 R 500', 0).items;
+  assert(
+    standardMultiRumble.length === 12 && standardMultiRumble.every(i => i.amount === 500 && i.isRumble),
+    '3D standard multi-number rumble (123 456 R 500) still expands all 12 permutations at 500'
+  );
+
   console.log(`\n====================================================`);
   console.log(`ALL ${passedTests}/${totalTests} TESTS PASSED SUCCESSFULLY!`);
   console.log(`====================================================\n`);
