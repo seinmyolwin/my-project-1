@@ -25,7 +25,8 @@ import {
   ChevronUp,
   ChevronDown,
   Terminal,
-  FileText
+  FileText,
+  PictureInPicture2
 } from 'lucide-react';
 import { useLottery } from '../context/LotteryContext';
 import { useTwoDLottery } from '../context/TwoDLotteryContext';
@@ -62,6 +63,8 @@ interface HeaderProps {
   onOpenCommandRules?: () => void;
   onLockApp?: () => void;
   onOpenRawClipsModal?: () => void;
+  onOpenViberPopup?: () => void;
+  isViberPopupActive?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -82,7 +85,9 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenTelegramHub,
   onOpenCommandRules,
   onLockApp,
-  onOpenRawClipsModal
+  onOpenRawClipsModal,
+  onOpenViberPopup,
+  isViberPopupActive
 }) => {
   // Contexts
   const lottery3D = useLottery();
@@ -371,6 +376,23 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <FileText className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                     <span className="inline text-[11px] sm:text-xs">မူရင်းစာသား</span>
+                  </button>
+                )}
+
+                {/* Viber Pop-up / Mini Window Trigger */}
+                {onOpenViberPopup && (enabledModes['2d'] || enabledModes['3d']) && (
+                  <button
+                    type="button"
+                    onClick={onOpenViberPopup}
+                    className={`px-2 sm:px-2.5 py-1.5 border text-xs font-bold rounded-xl flex items-center gap-1 transition-all cursor-pointer shadow-xs active:scale-95 shrink-0 ${
+                      isViberPopupActive
+                        ? 'bg-violet-600 border-violet-400 text-white ring-2 ring-violet-400/40'
+                        : 'bg-violet-950/60 hover:bg-violet-900 border-violet-500/50 text-violet-200'
+                    }`}
+                    title="Viber ပေါ်တွင် Pop-up / Mini Window အဖြစ် ဖွင့်သုံးရန် (2D / 3D)"
+                  >
+                    <PictureInPicture2 className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                    <span className="inline text-[11px] sm:text-xs">Pop-up</span>
                   </button>
                 )}
 

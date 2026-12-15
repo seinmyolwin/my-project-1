@@ -118,6 +118,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
 
   const isMyanmar = settings.language === 'my';
 
+  const rootRef = useRef<HTMLDivElement>(null);
   // Customer info
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -232,8 +233,9 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
         }
       }
     };
-    window.addEventListener('paste', handleGlobalImagePaste);
-    return () => window.removeEventListener('paste', handleGlobalImagePaste);
+    const targetWin = rootRef.current?.ownerDocument?.defaultView || window;
+    targetWin.addEventListener('paste', handleGlobalImagePaste);
+    return () => targetWin.removeEventListener('paste', handleGlobalImagePaste);
   }, []);
 
   const handleApplyInlineScannedText = async (
@@ -1650,7 +1652,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
   };
 
   return (
-    <div className="max-w-7xl mx-auto p-3 sm:p-6 space-y-6">
+    <div ref={rootRef} className="max-w-7xl mx-auto p-3 sm:p-6 space-y-6">
       {/* Toast Alert */}
       {toastNotification && (
         <div

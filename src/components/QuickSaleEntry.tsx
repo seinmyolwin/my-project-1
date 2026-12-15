@@ -98,6 +98,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
 
   const isMyanmar = settings.language === 'my';
 
+  const rootRef = useRef<HTMLDivElement>(null);
   // Form State
   const [customerName, setCustomerName] = useState('အထွေထွေ');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -248,8 +249,9 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
         }
       }
     };
-    window.addEventListener('paste', handleGlobalImagePaste);
-    return () => window.removeEventListener('paste', handleGlobalImagePaste);
+    const targetWin = rootRef.current?.ownerDocument?.defaultView || window;
+    targetWin.addEventListener('paste', handleGlobalImagePaste);
+    return () => targetWin.removeEventListener('paste', handleGlobalImagePaste);
   }, []);
 
   // Over-limit Decision Modal state
@@ -1342,7 +1344,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
   const quickAmounts = [500, 1000, 2000, 3000, 5000, 10000, 20000];
 
   return (
-    <div className="max-w-7xl mx-auto p-3 sm:p-6 space-y-6">
+    <div ref={rootRef} className="max-w-7xl mx-auto p-3 sm:p-6 space-y-6">
       {/* Floating / Top Toast Notification */}
       {toastNotification && (
         <div

@@ -4,12 +4,14 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { LogOut } from 'lucide-react';
 import { LotteryProvider, useLottery } from './context/LotteryContext';
 import { TwoDLotteryProvider, useTwoDLottery } from './context/TwoDLotteryContext';
 import { FootballProvider, useFootball } from './context/FootballContext';
 import { PeriodProvider } from './context/PeriodContext';
 import { Header } from './components/Header';
+import { ViberMiniBar, ViberPipMainNotice, useViberFloatingWindow } from './components/ViberPopupShell';
 import { BookieMode, Voucher, TwoDVoucher, FootballSlip } from './types';
 
 // 3D Components
@@ -222,6 +224,32 @@ function AppContent() {
     items: any[];
   } | null>(null);
   const [isRawClipsModalOpen, setIsRawClipsModalOpen] = useState(false);
+  const {
+    pipMountNode,
+    isPipOpen,
+    isMiniMode,
+    isViberActive,
+    openPopup,
+    closePopup
+  } = useViberFloatingWindow();
+  const [lastPopupVoucher, setLastPopupVoucher] = useState<
+    { mode: '3d'; voucher: Voucher } | { mode: '2d'; voucher: TwoDVoucher } | null
+  >(null);
+
+  const handleOpenViberPopup = useCallback(async () => {
+    if (dealerMode === 'football') {
+      if (enabledModes['2d']) setDealerMode('2d');
+      else if (enabledModes['3d']) setDealerMode('3d');
+    }
+    await openPopup();
+  }, [dealerMode, enabledModes, openPopup]);
+
+  useEffect(() => {
+    if (!isAuthenticated && isViberActive) {
+      closePopup();
+    }
+  }, [isAuthenticated, isViberActive, closePopup]);
+
   const [focusedVoucherTarget, setFocusedVoucherTarget] = useState<{
     category: '3d' | '2d' | 'football';
     voucherNo: string;
@@ -338,8 +366,14 @@ function AppContent() {
   const { showExitToast } = useDoubleBackToExit({
     hasActiveModal,
     closeActiveModal,
-    isSubTab,
-    goToMainTab
+    isSubTab: isSubTab || isMiniMode,
+    goToMainTab: () => {
+      if (isMiniMode) {
+        closePopup();
+      } else {
+        goToMainTab();
+      }
+    }
   });
 
   // Sync document title with active mode
@@ -445,130 +479,295 @@ function AppContent() {
     return <LoginForm onLoginSuccess={handleLoginSuccess} />;
   }
 
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans selection:bg-indigo-500 selection:text-white">
-      {/* Universal Multi-Bookie Header */}
-      <Header
-        dealerMode={dealerMode}
-        setDealerMode={setDealerMode}
-        activeTab={currentActiveTab}
-        setActiveTab={handleSetTab}
-        enabledModes={enabledModes}
-        onOpenSettings={() => setIsPinPromptOpen(true)}
-        onOpenNotifications={() => setIsNotificationsOpen(true)}
-        onOpenRoundManager={handleOpenRoundManager}
-        onOpenLimitsManager={() => handleOpenLimitsModal()}
-        onOpenForwardModal={() => handleOpenForwardModal()}
-        onOpenHelp={() => setIsHelpOpen(true)}
-        onOpenStatements={() => handleOpenStatements(dealerMode)}
-        onOpenPreviousResults={() => setIsPreviousResultsOpen(true)}
-        onOpenTitleModal={() => setIsTitleModalOpen(true)}
-        onOpenTelegramHub={() => setIsTelegramHubOpen(true)}
-        onOpenCommandRules={() => setIsCommandRulesOpen(true)}
-        onLockApp={handleLockApp}
+  const popupMode: '3d' | '2d' =
+    dealerMode === '3d' && enabledModes['3d']
+      ? '3d'
+      : dealerMode === '2d' && enabledModes['2d']
+      ? '2d'
+      : enabledModes['2d']
+      ? '2d'
+      : '3d';
+
+  const renderPopupSalesEntry = (inPip: boolean) => {
+    const focusIfPip = () => {
+      if (inPip) {
+        try {
+          window.focus();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    if (popupMode === '3d') {
+      return (
+        <QuickSaleEntry
+          onVoucherCreated={(v) => {
+            setLastPopupVoucher({ mode: '3d', voucher: v });
+            if (!inPip) setPrintingVoucher3D(v);
+          }}
+          onOpenForwardModal={(num, amt) => {
+            handleOpenForwardModal(num, amt);
+            focusIfPip();
+          }}
+          onOpenRoundManager={() => {
+            handleOpenRoundManager();
+            focusIfPip();
+          }}
+          onOpenCommandRules={() => {
+            setIsCommandRulesOpen(true);
+            focusIfPip();
+          }}
+          onOpenRawClipsModal={() => {
+            setFocusedClipTarget(null);
+            setIsRawClipsModalOpen(true);
+            focusIfPip();
+          }}
+          onOpenTelegramHub={() => {
+            setIsTelegramHubOpen(true);
+            focusIfPip();
+          }}
+          externalCartBatch={externalCartInjection?.mode === '3d' ? externalCartInjection : null}
+          onExternalCartConsumed={() =>
+            setExternalCartInjection((prev) => (prev?.mode === '3d' ? null : prev))
+          }
+        />
+      );
+    }
+
+    return (
+      <TwoDQuickSaleEntry
+        onVoucherCreated={(v) => {
+          setLastPopupVoucher({ mode: '2d', voucher: v });
+          if (!inPip) setPrintingVoucher2D(v);
+        }}
+        onOpenForwardModal={(num, amt) => {
+          handleOpenForwardModal(num, amt);
+          focusIfPip();
+        }}
+        onOpenLimitsManager={(num) => {
+          handleOpenLimitsModal(num);
+          focusIfPip();
+        }}
+        onOpenRoundManager={() => {
+          handleOpenRoundManager();
+          focusIfPip();
+        }}
+        onOpenCommandRules={() => {
+          setIsCommandRulesOpen(true);
+          focusIfPip();
+        }}
         onOpenRawClipsModal={() => {
           setFocusedClipTarget(null);
           setIsRawClipsModalOpen(true);
+          focusIfPip();
         }}
+        onOpenTelegramHub={() => {
+          setIsTelegramHubOpen(true);
+          focusIfPip();
+        }}
+        externalCartBatch={externalCartInjection?.mode === '2d' ? externalCartInjection : null}
+        onExternalCartConsumed={() =>
+          setExternalCartInjection((prev) => (prev?.mode === '2d' ? null : prev))
+        }
       />
+    );
+  };
+
+  const viberMiniBarProps = {
+    dealerMode: popupMode,
+    onSelectMode: (m: '3d' | '2d') => {
+      setDealerMode(m);
+      if (m === '3d') setActiveTab3D('sales');
+      else setActiveTab2D('sales');
+    },
+    enabledModes,
+    rounds3D: lottery3D.rounds,
+    activeRoundId3D: lottery3D.activeRound?.id || lottery3D.activeRoundId || '',
+    onSelectRound3D: (id: string) => lottery3D.setActiveRoundId(id),
+    rounds2D: lottery2D.rounds,
+    activeRoundId2D: lottery2D.activeRound?.id || lottery2D.activeRoundId || '',
+    onSelectRound2D: (id: string) => lottery2D.setActiveRoundId(id),
+    lastSavedVoucherLabel: lastPopupVoucher ? lastPopupVoucher.voucher.voucherNo : null,
+    onClickLastSavedVoucher: lastPopupVoucher
+      ? () => {
+          if (lastPopupVoucher.mode === '3d') {
+            setPrintingVoucher3D(lastPopupVoucher.voucher);
+          } else {
+            setPrintingVoucher2D(lastPopupVoucher.voucher);
+          }
+          if (isPipOpen) {
+            try {
+              window.focus();
+            } catch {
+              // ignore
+            }
+          }
+        }
+      : undefined,
+    onClose: closePopup
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans selection:bg-indigo-500 selection:text-white">
+      {/* Compact Mini Mode Header (Tablet Pop-up / Split-Screen) OR Full Universal Header */}
+      {isMiniMode ? (
+        <ViberMiniBar {...viberMiniBarProps} isPipWindow={false} />
+      ) : (
+        <Header
+          dealerMode={dealerMode}
+          setDealerMode={setDealerMode}
+          activeTab={currentActiveTab}
+          setActiveTab={handleSetTab}
+          enabledModes={enabledModes}
+          onOpenSettings={() => setIsPinPromptOpen(true)}
+          onOpenNotifications={() => setIsNotificationsOpen(true)}
+          onOpenRoundManager={handleOpenRoundManager}
+          onOpenLimitsManager={() => handleOpenLimitsModal()}
+          onOpenForwardModal={() => handleOpenForwardModal()}
+          onOpenHelp={() => setIsHelpOpen(true)}
+          onOpenStatements={() => handleOpenStatements(dealerMode)}
+          onOpenPreviousResults={() => setIsPreviousResultsOpen(true)}
+          onOpenTitleModal={() => setIsTitleModalOpen(true)}
+          onOpenTelegramHub={() => setIsTelegramHubOpen(true)}
+          onOpenCommandRules={() => setIsCommandRulesOpen(true)}
+          onLockApp={handleLockApp}
+          onOpenRawClipsModal={() => {
+            setFocusedClipTarget(null);
+            setIsRawClipsModalOpen(true);
+          }}
+          onOpenViberPopup={handleOpenViberPopup}
+          isViberPopupActive={isViberActive}
+        />
+      )}
 
       {/* Main View Area with Mobile Swipe Gestures */}
-      <main className="pb-10 pt-1.5 min-h-[75vh]" {...swipeHandlers}>
-        {/* Prominent Quick Results Banner */}
-        <div className="max-w-7xl mx-auto px-2 sm:px-4 mb-2">
-          <QuickResultsBanner
-            mode={dealerMode}
-            onOpenHistory={() => setIsPreviousResultsOpen(true)}
-            onOpenStatement={(date) => handleOpenStatements(dealerMode, date)}
-          />
-        </div>
-
-        {/* ======================= 3D LOTTERY VIEWS ======================= */}
-        {dealerMode === '3d' && (
+      <main className={isMiniMode ? 'pb-8 pt-1' : 'pb-10 pt-1.5 min-h-[75vh]'} {...(isMiniMode ? {} : swipeHandlers)}>
+        {isMiniMode ? (
+          renderPopupSalesEntry(false)
+        ) : (
           <>
-            {activeTab3D === 'sales' && (
-              <QuickSaleEntry
-                onVoucherCreated={(v) => setPrintingVoucher3D(v)}
-                onOpenForwardModal={handleOpenForwardModal}
-                onOpenRoundManager={handleOpenRoundManager}
-                onOpenCommandRules={() => setIsCommandRulesOpen(true)}
-                onOpenRawClipsModal={() => {
-                  setFocusedClipTarget(null);
-                  setIsRawClipsModalOpen(true);
-                }}
-                onOpenTelegramHub={() => setIsTelegramHubOpen(true)}
-                externalCartBatch={externalCartInjection?.mode === '3d' ? externalCartInjection : null}
-                onExternalCartConsumed={() =>
-                  setExternalCartInjection((prev) => (prev?.mode === '3d' ? null : prev))
-                }
+            {/* Prominent Quick Results Banner */}
+            <div className="max-w-7xl mx-auto px-2 sm:px-4 mb-2">
+              <QuickResultsBanner
+                mode={dealerMode}
+                onOpenHistory={() => setIsPreviousResultsOpen(true)}
+                onOpenStatement={(date) => handleOpenStatements(dealerMode, date)}
               />
+            </div>
+
+            {/* ======================= 3D LOTTERY VIEWS ======================= */}
+            {dealerMode === '3d' && (
+              <>
+                {activeTab3D === 'sales' && (
+                  isPipOpen ? (
+                    <ViberPipMainNotice
+                      dealerMode="3d"
+                      onGoToLedger={() => setActiveTab3D('ledger')}
+                      onGoToVouchers={() => setActiveTab3D('vouchers')}
+                      onOpenRawClips={() => {
+                        setFocusedClipTarget(null);
+                        setIsRawClipsModalOpen(true);
+                      }}
+                      onClosePopup={closePopup}
+                    />
+                  ) : (
+                    <QuickSaleEntry
+                      onVoucherCreated={(v) => setPrintingVoucher3D(v)}
+                      onOpenForwardModal={handleOpenForwardModal}
+                      onOpenRoundManager={handleOpenRoundManager}
+                      onOpenCommandRules={() => setIsCommandRulesOpen(true)}
+                      onOpenRawClipsModal={() => {
+                        setFocusedClipTarget(null);
+                        setIsRawClipsModalOpen(true);
+                      }}
+                      onOpenTelegramHub={() => setIsTelegramHubOpen(true)}
+                      externalCartBatch={externalCartInjection?.mode === '3d' ? externalCartInjection : null}
+                      onExternalCartConsumed={() =>
+                        setExternalCartInjection((prev) => (prev?.mode === '3d' ? null : prev))
+                      }
+                    />
+                  )
+                )}
+
+                {activeTab3D === 'ledger' && (
+                  <LiveLedgerView
+                    onOpenForwardModal={handleOpenForwardModal}
+                    onOpenLimitsManager={handleOpenLimitsModal}
+                  />
+                )}
+
+                {activeTab3D === 'winning' && (
+                  <WinningPayoutView onOpenStatement={() => handleOpenStatements('3d')} />
+                )}
+
+                {activeTab3D === 'vouchers' && (
+                  <VouchersView
+                    onOpenPrintVoucher={(v) => setPrintingVoucher3D(v)}
+                    onOpenForwardAllModal={() => handleOpenForwardModal(undefined, undefined, true)}
+                    focusedVoucher={focusedVoucherTarget?.category === '3d' ? focusedVoucherTarget : null}
+                    onClearFocusedVoucher={() => setFocusedVoucherTarget(null)}
+                    onOpenRawClipsModal={() => {
+                      if (focusedVoucherTarget?.category === '3d' && focusedVoucherTarget.voucherNo) {
+                        handleOpenRawClip({ category: '3d', voucherNumber: focusedVoucherTarget.voucherNo });
+                      } else {
+                        setFocusedClipTarget(null);
+                        setIsRawClipsModalOpen(true);
+                      }
+                    }}
+                    onOpenRawClipForVoucher={(v) =>
+                      handleOpenRawClip({
+                        category: '3d',
+                        voucherNumber: v.voucherNo,
+                        roundId: v.roundId,
+                        customerName: v.customerName
+                      })
+                    }
+                  />
+                )}
+              </>
             )}
 
-            {activeTab3D === 'ledger' && (
-              <LiveLedgerView
-                onOpenForwardModal={handleOpenForwardModal}
-                onOpenLimitsManager={handleOpenLimitsModal}
-              />
-            )}
+            {/* ======================= 2D LOTTERY VIEWS ======================= */}
+            {dealerMode === '2d' && (
+              <>
+                {activeTab2D === 'sales' && (
+                  isPipOpen ? (
+                    <ViberPipMainNotice
+                      dealerMode="2d"
+                      onGoToLedger={() => setActiveTab2D('ledger')}
+                      onGoToVouchers={() => setActiveTab2D('vouchers')}
+                      onOpenRawClips={() => {
+                        setFocusedClipTarget(null);
+                        setIsRawClipsModalOpen(true);
+                      }}
+                      onClosePopup={closePopup}
+                    />
+                  ) : (
+                    <TwoDQuickSaleEntry
+                      onVoucherCreated={(v) => setPrintingVoucher2D(v)}
+                      onOpenForwardModal={handleOpenForwardModal}
+                      onOpenRoundManager={handleOpenRoundManager}
+                      onOpenCommandRules={() => setIsCommandRulesOpen(true)}
+                      onOpenRawClipsModal={() => {
+                        setFocusedClipTarget(null);
+                        setIsRawClipsModalOpen(true);
+                      }}
+                      onOpenTelegramHub={() => setIsTelegramHubOpen(true)}
+                      externalCartBatch={externalCartInjection?.mode === '2d' ? externalCartInjection : null}
+                      onExternalCartConsumed={() =>
+                        setExternalCartInjection((prev) => (prev?.mode === '2d' ? null : prev))
+                      }
+                    />
+                  )
+                )}
 
-            {activeTab3D === 'winning' && (
-              <WinningPayoutView onOpenStatement={() => handleOpenStatements('3d')} />
-            )}
-
-            {activeTab3D === 'vouchers' && (
-              <VouchersView
-                onOpenPrintVoucher={(v) => setPrintingVoucher3D(v)}
-                onOpenForwardAllModal={() => handleOpenForwardModal(undefined, undefined, true)}
-                focusedVoucher={focusedVoucherTarget?.category === '3d' ? focusedVoucherTarget : null}
-                onClearFocusedVoucher={() => setFocusedVoucherTarget(null)}
-                onOpenRawClipsModal={() => {
-                  if (focusedVoucherTarget?.category === '3d' && focusedVoucherTarget.voucherNo) {
-                    handleOpenRawClip({ category: '3d', voucherNumber: focusedVoucherTarget.voucherNo });
-                  } else {
-                    setFocusedClipTarget(null);
-                    setIsRawClipsModalOpen(true);
-                  }
-                }}
-                onOpenRawClipForVoucher={(v) =>
-                  handleOpenRawClip({
-                    category: '3d',
-                    voucherNumber: v.voucherNo,
-                    roundId: v.roundId,
-                    customerName: v.customerName
-                  })
-                }
-              />
-            )}
-          </>
-        )}
-
-        {/* ======================= 2D LOTTERY VIEWS ======================= */}
-        {dealerMode === '2d' && (
-           <>
-            {activeTab2D === 'sales' && (
-              <TwoDQuickSaleEntry
-                onVoucherCreated={(v) => setPrintingVoucher2D(v)}
-                onOpenForwardModal={handleOpenForwardModal}
-                onOpenRoundManager={handleOpenRoundManager}
-                onOpenCommandRules={() => setIsCommandRulesOpen(true)}
-                onOpenRawClipsModal={() => {
-                  setFocusedClipTarget(null);
-                  setIsRawClipsModalOpen(true);
-                }}
-                onOpenTelegramHub={() => setIsTelegramHubOpen(true)}
-                externalCartBatch={externalCartInjection?.mode === '2d' ? externalCartInjection : null}
-                onExternalCartConsumed={() =>
-                  setExternalCartInjection((prev) => (prev?.mode === '2d' ? null : prev))
-                }
-              />
-            )}
-
-            {activeTab2D === 'ledger' && (
-              <TwoDLiveLedgerView
-                onOpenForwardModal={handleOpenForwardModal}
-                onOpenLimitsManager={(num) => handleOpenLimitsModal(num)}
-              />
-            )}
+                {activeTab2D === 'ledger' && (
+                  <TwoDLiveLedgerView
+                    onOpenForwardModal={handleOpenForwardModal}
+                    onOpenLimitsManager={(num) => handleOpenLimitsModal(num)}
+                  />
+                )}
 
             {activeTab2D === 'winning' && (
               <TwoDWinningPayoutView onOpenStatement={() => handleOpenStatements('2d')} />
@@ -645,7 +844,19 @@ function AppContent() {
             )}
           </>
         )}
+          </>
+        )}
       </main>
+
+      {/* Document Picture-in-Picture Floating Window Portal (PC Viber Pop-up) */}
+      {pipMountNode &&
+        createPortal(
+          <div className="min-h-screen bg-slate-50 text-slate-900 font-sans selection:bg-indigo-500 selection:text-white pb-6">
+            <ViberMiniBar {...viberMiniBarProps} isPipWindow={true} />
+            {renderPopupSalesEntry(true)}
+          </div>,
+          pipMountNode
+        )}
 
       {/* ======================= MODALS & DRAWERS ======================= */}
 

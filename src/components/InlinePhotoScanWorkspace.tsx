@@ -97,6 +97,7 @@ export const InlinePhotoScanWorkspace: React.FC<InlinePhotoScanWorkspaceProps> =
   const [cameraFacingMode, setCameraFacingMode] = useState<'environment' | 'user'>('environment');
   const [cameraError, setCameraError] = useState<string | null>(null);
 
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const imageStageRef = useRef<HTMLDivElement>(null);
@@ -186,15 +187,16 @@ export const InlinePhotoScanWorkspace: React.FC<InlinePhotoScanWorkspaceProps> =
       dragRef.current = null;
     };
 
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
+    const targetWin = workspaceRef.current?.ownerDocument?.defaultView || window;
+    targetWin.addEventListener('pointermove', handlePointerMove);
+    targetWin.addEventListener('pointerup', handlePointerUp);
+    targetWin.addEventListener('pointercancel', handlePointerUp);
     return () => {
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
+      targetWin.removeEventListener('pointermove', handlePointerMove);
+      targetWin.removeEventListener('pointerup', handlePointerUp);
+      targetWin.removeEventListener('pointercancel', handlePointerUp);
     };
-  }, []);
+  }, [isOpen]);
 
   const beginDrag = (e: React.PointerEvent, type: DragInteraction['type']) => {
     e.preventDefault();
@@ -558,7 +560,7 @@ export const InlinePhotoScanWorkspace: React.FC<InlinePhotoScanWorkspaceProps> =
       : 'bg-indigo-600 hover:bg-indigo-700 text-white';
 
   return (
-    <div className={`bg-white border-2 ${accentBorder} rounded-2xl shadow-md overflow-hidden animate-in fade-in duration-200`}>
+    <div ref={workspaceRef} className={`bg-white border-2 ${accentBorder} rounded-2xl shadow-md overflow-hidden animate-in fade-in duration-200`}>
       {/* Compact Workspace Header */}
       <div className={`${accentHeaderBg} text-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2`}>
         <div className="flex items-center gap-2">
