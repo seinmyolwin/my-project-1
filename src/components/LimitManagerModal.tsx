@@ -585,7 +585,7 @@ export const LimitManagerModal: React.FC<LimitManagerModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {filteredLimits.map(([num, lmt]) => {
                       const limitVal = typeof lmt === 'number' ? lmt : Number(lmt) || 0;
-                      const sold = aggregates[num]?.totalSold || 0;
+                      const sold = Math.max(0, aggregates[num]?.retainedAmount ?? 0);
                       const quota = Math.max(0, limitVal - sold);
                       const pct = limitVal > 0 ? Math.round((sold / limitVal) * 100) : 0;
                       const isEditing = editingNumber === num;

@@ -1382,7 +1382,8 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
       item.retainedAmount = safeRound(item.totalSold - item.forwardedAmount);
       item.estimatedPayout = mult > 0 ? safeRound(item.retainedAmount * mult) : 0;
 
-      const usageRatio = item.limit > 0 ? item.totalSold / item.limit : 0;
+      const netRetained = Math.max(0, item.retainedAmount);
+      const usageRatio = item.limit > 0 ? netRetained / item.limit : 0;
       if (item.isBlocked || usageRatio >= 1.0) {
         item.riskLevel = 'danger';
       } else if (usageRatio >= (settings.lowStockAlertPercentage / 100)) {
@@ -1420,13 +1421,14 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     (Object.values(aggregates) as TwoDNumberAggregate[]).forEach(agg => {
       if (agg.limit <= 0) return;
-      const pct = Math.round((agg.totalSold / agg.limit) * 100);
+      const netRetained = Math.max(0, agg.retainedAmount);
+      const pct = Math.round((netRetained / agg.limit) * 100);
 
       if (agg.isBlocked) {
         alerts.push({
           id: `alert-2d-${agg.number}-blk`,
           number: agg.number,
-          soldAmount: agg.totalSold,
+          soldAmount: netRetained,
           limit: agg.limit,
           percentage: pct,
           timestamp: new Date().toISOString(),
@@ -1436,7 +1438,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
         alerts.push({
           id: `alert-2d-${agg.number}-full`,
           number: agg.number,
-          soldAmount: agg.totalSold,
+          soldAmount: netRetained,
           limit: agg.limit,
           percentage: pct,
           timestamp: new Date().toISOString(),
@@ -1446,7 +1448,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
         alerts.push({
           id: `alert-2d-${agg.number}-near`,
           number: agg.number,
-          soldAmount: agg.totalSold,
+          soldAmount: netRetained,
           limit: agg.limit,
           percentage: pct,
           timestamp: new Date().toISOString(),

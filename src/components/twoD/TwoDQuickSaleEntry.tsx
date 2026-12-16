@@ -130,16 +130,24 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
   } = useTwoDLottery();
 
   const pendingBlockedStats = useMemo(() => {
-    let count = 0;
+    const uniqueNums = new Set<string>();
     let total = 0;
     for (const b of activeRoundBlockedBets) {
       if (b.status === 'pending') {
-        count += 1;
+        const cleanNum = String(b.number || '').trim().padStart(2, '0');
+        uniqueNums.add(cleanNum);
         total += b.amount;
       }
     }
-    return { count, total };
-  }, [activeRoundBlockedBets]);
+    for (const agg of Object.values(aggregates)) {
+      const retained = Math.max(0, agg.retainedAmount ?? (agg.totalSold - (agg.forwardedAmount || 0)));
+      if (agg.isBlocked && retained > 0) {
+        uniqueNums.add(agg.number);
+        total += retained;
+      }
+    }
+    return { count: uniqueNums.size, total };
+  }, [activeRoundBlockedBets, aggregates]);
 
   const isMyanmar = settings.language === 'my';
 
@@ -1626,9 +1634,9 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
 
     let hasOverLimit = false;
     itemSums.forEach((addedAmt, num) => {
-      const currentSold = aggregates[num]?.totalSold || 0;
+      const currentRetained = Math.max(0, aggregates[num]?.retainedAmount ?? ((aggregates[num]?.totalSold || 0) - (aggregates[num]?.forwardedAmount || 0)));
       const lmt = getNumberLimit(num);
-      if (lmt > 0 && currentSold + addedAmt > lmt) {
+      if (lmt > 0 && currentRetained + addedAmt > lmt) {
         hasOverLimit = true;
       }
     });

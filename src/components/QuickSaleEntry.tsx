@@ -41,7 +41,6 @@ import {
 } from '../utils/rawClipsUtils';
 import { getTelegramOrders } from '../utils/telegramIntegration';
 import { InlinePhotoScanWorkspace } from './InlinePhotoScanWorkspace';
-import { OverLimitConfirmModal, OverLimitItemInfo } from './OverLimitConfirmModal';
 import { CustomerNameAutocomplete } from './CustomerNameAutocomplete';
 import {
   getUplineCommission,
@@ -98,22 +97,29 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
     vouchers,
     isNumberBlocked,
     getNumberLimit,
-    addForwardSlip,
     activeRoundBlockedBets,
     recordBlockedBets
   } = useLottery();
 
   const pendingBlockedStats = useMemo(() => {
-    let count = 0;
+    const uniqueNums = new Set<string>();
     let total = 0;
     for (const b of activeRoundBlockedBets) {
       if (b.status === 'pending') {
-        count += 1;
+        const cleanNum = String(b.number || '').trim().padStart(3, '0');
+        uniqueNums.add(cleanNum);
         total += b.amount;
       }
     }
-    return { count, total };
-  }, [activeRoundBlockedBets]);
+    for (const agg of Object.values(aggregates)) {
+      const retained = Math.max(0, agg.retainedAmount ?? (agg.totalSold - (agg.forwardedAmount || 0)));
+      if (agg.isBlocked && retained > 0) {
+        uniqueNums.add(agg.number);
+        total += retained;
+      }
+    }
+    return { count: uniqueNums.size, total };
+  }, [activeRoundBlockedBets, aggregates]);
 
   const isMyanmar = settings.language === 'my';
 
@@ -273,9 +279,6 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
     return () => targetWin.removeEventListener('paste', handleGlobalImagePaste);
   }, []);
 
-  // Over-limit Decision Modal state
-  const [isOverLimitModalOpen, setIsOverLimitModalOpen] = useState(false);
-  const [pendingOverLimitItems, setPendingOverLimitItems] = useState<OverLimitItemInfo[]>([]);
   const [isSavingVoucher, setIsSavingVoucher] = useState(false);
   const isSavingRef = useRef(false);
   const lastSubmitTimeRef = useRef<number>(0);
@@ -572,9 +575,9 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
     const agg = aggregates[num];
     const isBlocked = isNumberBlocked(num);
     const limit = getNumberLimit(num);
-    const currentSold = agg ? agg.totalSold : 0;
+    const currentRetained = agg ? Math.max(0, agg.retainedAmount ?? (agg.totalSold - (agg.forwardedAmount || 0))) : 0;
     const amt = parseInt(amountInput, 10) || 0;
-    const totalWillBe = currentSold + amt;
+    const totalWillBe = currentRetained + amt;
 
     if (isBlocked) {
       return {
@@ -585,13 +588,13 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
     if (limit > 0 && totalWillBe > limit) {
       return {
         type: 'warning',
-        message: `⚠️ ဂဏန်း [${num}] သတ်မှတ်ထိုးကြေး ကျော်လွန်နေပါသည် (ရောင်းပြီး: ${formatAmount(currentSold, settings.currency)} / ဘရိတ်: ${formatAmount(limit, settings.currency)}) - ဘောင်ချာထုတ်ချိန်တွင် ဒိုင်ကြီးဆီ ဆက်တင်နိုင်ပါသည်`
+        message: `⚠️ ဂဏန်း [${num}] သတ်မှတ်ထိုးကြေး ကျော်လွန်နေပါသည် (ကိုယ်ယူထားငွေ: ${formatAmount(currentRetained, settings.currency)} / ဘရိတ်: ${formatAmount(limit, settings.currency)}) - စာရင်းချုပ်မှ ဒိုင်ကြီးဆီ စုစည်းလွှဲတင်နိုင်ပါသည်`
       };
     }
     if (limit > 0 && (totalWillBe / limit) >= (settings.lowStockAlertPercentage / 100)) {
       return {
         type: 'warning',
-        message: `ဂဏန်း [${num}] လက်ကျန်နည်းနေပါသည် (${Math.round((totalWillBe / limit) * 100)}% ရောင်းပြီး)`
+        message: `ဂဏန်း [${num}] လက်ကျန်နည်းနေပါသည် (${Math.round((totalWillBe / limit) * 100)}% ပြည့်နေသည်)`
       };
     }
     return null;
@@ -1329,157 +1332,8 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       return;
     }
 
-    // 2. Over-Limit Check across cart items (Recorded separately for batch forwarding)
-    const cartTotals = new Map<string, number>();
-    stagedItems.forEach(item => {
-      cartTotals.set(item.number, (cartTotals.get(item.number) || 0) + item.amount);
-    });
-
-    let hasOverLimit = false;
-    const overLimitItemsInfo: OverLimitItemInfo[] = [];
-
-    cartTotals.forEach((totalInCart, num) => {
-      const limit = getNumberLimit(num);
-      const existingSold = aggregates[num]?.totalSold || 0;
-      if (limit > 0 && (existingSold + totalInCart > limit)) {
-        hasOverLimit = true;
-        overLimitItemsInfo.push({
-          id: `overlimit-${num}-${Date.now()}`,
-          number: num,
-          limit: limit,
-          existingSold: existingSold,
-          originalAmount: totalInCart,
-          excessAmount: Math.max(0, existingSold + totalInCart - limit),
-          remainingQuota: Math.max(0, limit - existingSold),
-          action: 'forward_excess'
-        });
-      }
-    });
-
-    if (hasOverLimit) {
-      setPendingOverLimitItems(overLimitItemsInfo);
-      setIsOverLimitModalOpen(true);
-      isSavingRef.current = false;
-      setIsSavingVoucher(false);
-      return;
-    }
-
-    // Save voucher directly to ledger without interrupting the user
+    // Save voucher directly to ledger without interrupting the user (matching 2D)
     finalizeAndSaveVoucher(stagedItems);
-  };
-
-  // Confirm over-limit resolution from OverLimitConfirmModal
-  const handleConfirmOverLimit = (
-    decisions: OverLimitItemInfo[],
-    masterAgentName: string,
-    masterAgentPhone: string,
-    commissionRate: number
-  ) => {
-    const forwardItems: { number: string; amount: number }[] = [];
-    const forwardNotesList: string[] = [];
-
-    const decisionMap = new Map<string, OverLimitItemInfo>();
-    decisions.forEach(d => decisionMap.set(d.number, d));
-
-    const finalItems: BetItem[] = [];
-    const forwardedNumbers = new Set<string>();
-    const capQuotaMap = new Map<string, number>();
-
-    // Iterate stagedItems directly in exact chronological entry order (never auto-sort via plain object keys)
-    stagedItems.forEach(item => {
-      const num = item.number;
-      const decision = decisionMap.get(num);
-
-      if (!decision) {
-        // Not an over-limit number, keep as is
-        finalItems.push(item);
-        return;
-      }
-
-      if (decision.action === 'forward_excess') {
-        // Retain customer's full bet on slip in original entry order, forward excess once per number
-        finalItems.push(item);
-        if (!forwardedNumbers.has(num) && decision.excessAmount > 0) {
-          forwardedNumbers.add(num);
-          forwardItems.push({ number: num, amount: decision.excessAmount });
-          forwardNotesList.push(`${num} (+${formatAmount(decision.excessAmount, settings.currency)})`);
-        }
-      } else if (decision.action === 'forward_all') {
-        // Retain on customer slip in original entry order, forward all once per number
-        finalItems.push(item);
-        if (!forwardedNumbers.has(num) && decision.originalAmount > 0) {
-          forwardedNumbers.add(num);
-          forwardItems.push({ number: num, amount: decision.originalAmount });
-          forwardNotesList.push(`${num} (အားလုံး ${formatAmount(decision.originalAmount, settings.currency)})`);
-        }
-      } else if (decision.action === 'accept_locally') {
-        // Dealer retains 100% locally
-        finalItems.push(item);
-      } else if (decision.action === 'cap_at_limit') {
-        // Only accept up to remaining quota on the customer slip in original entry order
-        const rem = capQuotaMap.has(num) ? capQuotaMap.get(num)! : decision.remainingQuota;
-        const retainAmt = Math.min(item.amount, rem);
-        capQuotaMap.set(num, rem - retainAmt);
-        if (retainAmt > 0) {
-          finalItems.push({
-            ...item,
-            amount: retainAmt
-          });
-        }
-      } else if (decision.action === 'reject') {
-        // Completely discard this number
-      }
-    });
-
-    // Create Master Dealer Forward Slip if any items forwarded
-    let forwardNotes = '';
-    if (forwardItems.length > 0) {
-      const fwdTotal = forwardItems.reduce((acc, i) => acc + i.amount, 0);
-      const resolvedAgent = (masterAgentName || settings.defaultMasterAgentName || '').trim();
-      if (!resolvedAgent) {
-        alert('ဒိုင်ချုပ်အမည် သတ်မှတ်ပါ');
-        return;
-      }
-      const commRate = typeof commissionRate === 'number'
-        ? commissionRate
-        : getUplineCommission(resolvedAgent, settings.defaultCommissionRate ?? 0, '3d');
-      const commAmt = commRate > 0 ? safeRound((fwdTotal * commRate) / 100) : 0;
-      const netPaid = Math.max(0, safeRound(fwdTotal - commAmt));
-
-      try {
-        addForwardSlip({
-          roundId: activeRound?.id || 'default',
-          masterAgentName: resolvedAgent,
-          masterAgentPhone: (masterAgentPhone || settings.defaultMasterAgentPhone || '').trim(),
-          items: forwardItems,
-          totalAmount: fwdTotal,
-          commissionRate: commRate,
-          commissionAmount: commAmt,
-          netPaid,
-          notes: `ဖောက်သည် ${customerName || 'အထွေထွေ'} ၏ ဘောင်ချာမှ သတ်မှတ်ထိုးကြေး ပိုလျှံငွေ အထက်တင်ခြင်း`
-        });
-      } catch (err: any) {
-        playWarningSound();
-        alert(err?.message || 'အထက်ဒိုင်သို့ လွှဲတင်ရာတွင် အမှားရှိနေပါသည်');
-        return;
-      }
-
-      forwardNotes = `(ဒိုင်ကြီးဆီ ဆက်တင်ငွေ: ${forwardNotesList.join(', ')})`;
-    }
-
-    setIsOverLimitModalOpen(false);
-    setPendingOverLimitItems([]);
-
-    if (finalItems.length > 0) {
-      if (isSavingRef.current) return;
-      isSavingRef.current = true;
-      setIsSavingVoucher(true);
-      finalizeAndSaveVoucher(finalItems, forwardNotes);
-    } else {
-      alert(isMyanmar ? 'ထိုးဂဏန်းများ အားလုံး ပယ်ဖျက်လိုက်သဖြင့် ဘောင်ချာမထုတ်ပါ' : 'All bets rejected, voucher not created.');
-      setStagedItems([]);
-      setStagedRawSources([]);
-    }
   };
 
   const quickAmounts = [500, 1000, 2000, 3000, 5000, 10000, 20000];
@@ -2418,18 +2272,6 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
         </div>
 
       </div>
-
-      {/* Over-Limit / Dealer Forwarding Decision Modal */}
-      <OverLimitConfirmModal
-        isOpen={isOverLimitModalOpen}
-        onClose={() => {
-          setIsOverLimitModalOpen(false);
-          setPendingOverLimitItems([]);
-        }}
-        overLimitItems={pendingOverLimitItems}
-        customerName={customerName}
-        onConfirm={handleConfirmOverLimit}
-      />
     </div>
   );
 };

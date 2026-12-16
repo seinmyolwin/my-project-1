@@ -491,7 +491,7 @@ export function exportLedgerMatrixExcel(
     'ကန့်သတ်ငွေ (Limit)': a.limit,
     'ဒိုင်ကာ/အခြေအနေ': a.isBlocked
       ? 'ဒိုင်ကာ (Blocked)'
-      : a.totalSold >= a.limit && a.limit > 0
+      : Math.max(0, a.retainedAmount) >= a.limit && a.limit > 0
       ? 'ဘရိတ်ပြည့် (Full)'
       : 'ပုံမှန် (Safe)'
   }));

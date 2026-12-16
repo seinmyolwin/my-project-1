@@ -14,8 +14,11 @@ import {
   List,
   Search,
   AlertTriangle,
-  Clock
+  Clock,
+  FileSpreadsheet,
+  Receipt
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { useLottery } from '../context/LotteryContext';
 import { useTwoDLottery } from '../context/TwoDLotteryContext';
 import { BlockedBetRecord, BlockedBetSource, BlockedBetStatus } from '../types';
@@ -26,6 +29,7 @@ export interface ForwardPreloadItem {
   number: string;
   amount: number;
   blockedRecordIds?: string[];
+  pulledBlockedIds?: string[];
 }
 
 interface BlockedBetsReserveModalProps {
@@ -35,11 +39,25 @@ interface BlockedBetsReserveModalProps {
   onForwardSelected: (items: ForwardPreloadItem[]) => void;
 }
 
+interface VoucherBlockedEntry {
+  voucherId: string;
+  voucherNo: string;
+  customerName: string;
+  amount: number;
+  betType: string;
+  createdAt: string;
+}
+
 interface GroupedBlockedBet {
   number: string;
   totalAmount: number;
+  pendingReserveAmount: number;
+  voucherSold: number;
+  voucherForwarded: number;
+  voucherRetained: number;
   records: BlockedBetRecord[];
   recordIds: string[];
+  voucherEntries: VoucherBlockedEntry[];
   customersSummary: Array<{ name: string; amount: number; count: number }>;
   latestCreatedAt: string;
 }
@@ -66,6 +84,11 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
   const is3D = mode === '3d';
   const activeRound = is3D ? lottery3d.activeRound : lottery2d.activeRound;
   const currency = is3D ? lottery3d.settings.currency : lottery2d.settings.currency;
+  const activeRoundVouchers = is3D
+    ? lottery3d.activeRoundVouchers
+    : lottery2d.activeRoundVouchers;
+  const aggregates = is3D ? lottery3d.aggregates : lottery2d.aggregates;
+  const isNumberBlocked = is3D ? lottery3d.isNumberBlocked : lottery2d.isNumberBlocked;
   const activeRoundBlockedBets = is3D
     ? lottery3d.activeRoundBlockedBets
     : lottery2d.activeRoundBlockedBets;
@@ -95,19 +118,96 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
     return (activeRound.status === 'settled' || activeRound.status === 'closed') && !activeRound.reopenedForEdit;
   }, [activeRound]);
 
-  // Split by status
+  // Collect all already-in-voucher bets whose numbers are currently blocked
+  const voucherBlockedMap = useMemo(() => {
+    const padLen = is3D ? 3 : 2;
+    const map = new Map<
+      string,
+      {
+        number: string;
+        voucherSold: number;
+        voucherForwarded: number;
+        voucherRetained: number;
+        entries: VoucherBlockedEntry[];
+        latestCreatedAt: string;
+      }
+    >();
+
+    for (const v of activeRoundVouchers) {
+      if (v.status === 'cancelled' || (v as any).deletedAt) continue;
+      for (const it of v.items || []) {
+        const cleanNum = String(it.number || '').trim().padStart(padLen, '0');
+        const agg = (aggregates as Record<string, any>)[cleanNum];
+        if (!isNumberBlocked(cleanNum) && !agg?.isBlocked) continue;
+        const amt = Number(it.amount) || 0;
+        if (amt <= 0) continue;
+
+        let cur = map.get(cleanNum);
+        if (!cur) {
+          cur = {
+            number: cleanNum,
+            voucherSold: 0,
+            voucherForwarded: 0,
+            voucherRetained: 0,
+            entries: [],
+            latestCreatedAt: v.createdAt || ''
+          };
+          map.set(cleanNum, cur);
+        }
+        cur.voucherSold += amt;
+        cur.entries.push({
+          voucherId: v.id,
+          voucherNo: v.voucherNo || '',
+          customerName: (v.customerName || 'အထွေထွေ').trim() || 'အထွေထွေ',
+          amount: amt,
+          betType: it.betType || 'straight',
+          createdAt: v.createdAt || ''
+        });
+        if ((v.createdAt || '') > cur.latestCreatedAt) {
+          cur.latestCreatedAt = v.createdAt || '';
+        }
+      }
+    }
+
+    // Reconcile against live aggregates (accounts for forwarded amounts and edge cases)
+    for (const agg of Object.values(aggregates) as Array<any>) {
+      if (!agg?.isBlocked) continue;
+      const cleanNum = String(agg.number || '').trim().padStart(padLen, '0');
+      const sold = Number(agg.totalSold) || 0;
+      const fwd = Math.max(0, Number(agg.forwardedAmount) || 0);
+      const retained = Math.max(0, sold - fwd);
+      if (sold <= 0 && !map.has(cleanNum)) continue;
+
+      const cur = map.get(cleanNum) || {
+        number: cleanNum,
+        voucherSold: sold,
+        voucherForwarded: fwd,
+        voucherRetained: retained,
+        entries: [],
+        latestCreatedAt: ''
+      };
+      cur.voucherSold = Math.max(cur.voucherSold, sold);
+      cur.voucherForwarded = fwd;
+      cur.voucherRetained = Math.max(0, cur.voucherSold - fwd);
+      map.set(cleanNum, cur);
+    }
+
+    return map;
+  }, [activeRoundVouchers, aggregates, isNumberBlocked, is3D]);
+
+  // Split reserve logs by status + include voucher-retained totals
   const { pendingBets, forwardedBets, dismissedBets, summary } = useMemo(() => {
     const pending: BlockedBetRecord[] = [];
     const forwarded: BlockedBetRecord[] = [];
     const dismissed: BlockedBetRecord[] = [];
-    let pendingAmount = 0;
+    let reservePendingAmount = 0;
     let forwardedAmount = 0;
     let dismissedAmount = 0;
 
     for (const b of activeRoundBlockedBets) {
       if (b.status === 'pending') {
         pending.push(b);
-        pendingAmount += b.amount;
+        reservePendingAmount += b.amount;
       } else if (b.status === 'forwarded') {
         forwarded.push(b);
         forwardedAmount += b.forwardedAmount ?? b.amount;
@@ -117,66 +217,110 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
       }
     }
 
+    let voucherRetainedAmount = 0;
+    let voucherEntriesCount = 0;
+    for (const vInfo of voucherBlockedMap.values()) {
+      if (vInfo.voucherRetained > 0) {
+        voucherRetainedAmount += vInfo.voucherRetained;
+        voucherEntriesCount += vInfo.entries.length || 1;
+      }
+    }
+
     return {
       pendingBets: pending,
       forwardedBets: forwarded,
       dismissedBets: dismissed,
       summary: {
-        pendingCount: pending.length,
-        pendingAmount,
+        pendingCount: pending.length + voucherEntriesCount,
+        pendingAmount: reservePendingAmount + voucherRetainedAmount,
+        reservePendingAmount,
+        voucherRetainedAmount,
         forwardedCount: forwarded.length,
         forwardedAmount,
         dismissedCount: dismissed.length,
         dismissedAmount
       }
     };
-  }, [activeRoundBlockedBets]);
+  }, [activeRoundBlockedBets, voucherBlockedMap]);
 
-  // Group pending bets by number
+  // Consolidate pending reserve logs + already-in-voucher retained blocked amounts by number
   const groupedPending = useMemo<GroupedBlockedBet[]>(() => {
     const map = new Map<string, GroupedBlockedBet>();
     const padLen = is3D ? 3 : 2;
-    for (const b of pendingBets) {
-      const num = String(b.number || '').trim().padStart(padLen, '0');
+
+    const ensureGroup = (num: string, createdAt: string): GroupedBlockedBet => {
       let grp = map.get(num);
       if (!grp) {
         grp = {
           number: num,
           totalAmount: 0,
+          pendingReserveAmount: 0,
+          voucherSold: 0,
+          voucherForwarded: 0,
+          voucherRetained: 0,
           records: [],
           recordIds: [],
+          voucherEntries: [],
           customersSummary: [],
-          latestCreatedAt: b.createdAt
+          latestCreatedAt: createdAt
         };
         map.set(num, grp);
       }
-      grp.totalAmount += b.amount;
+      if (createdAt && createdAt > grp.latestCreatedAt) {
+        grp.latestCreatedAt = createdAt;
+      }
+      return grp;
+    };
+
+    for (const b of pendingBets) {
+      const num = String(b.number || '').trim().padStart(padLen, '0');
+      const grp = ensureGroup(num, b.createdAt);
+      grp.pendingReserveAmount += b.amount;
       grp.records.push(b);
       grp.recordIds.push(b.id);
-      if (b.createdAt > grp.latestCreatedAt) {
-        grp.latestCreatedAt = b.createdAt;
-      }
     }
 
-    const result = Array.from(map.values()).map((grp) => {
-      const custMap = new Map<string, { name: string; amount: number; count: number }>();
-      for (const r of grp.records) {
-        const cname = r.customerName?.trim() || 'အမည်မသိ';
-        const existing = custMap.get(cname);
-        if (existing) {
-          existing.amount += r.amount;
-          existing.count += 1;
-        } else {
-          custMap.set(cname, { name: cname, amount: r.amount, count: 1 });
+    for (const vInfo of voucherBlockedMap.values()) {
+      if (vInfo.voucherRetained <= 0 && !map.has(vInfo.number)) continue;
+      const grp = ensureGroup(vInfo.number, vInfo.latestCreatedAt);
+      grp.voucherSold = vInfo.voucherSold;
+      grp.voucherForwarded = vInfo.voucherForwarded;
+      grp.voucherRetained = vInfo.voucherRetained;
+      grp.voucherEntries = vInfo.entries;
+    }
+
+    const result = Array.from(map.values())
+      .map((grp) => {
+        grp.totalAmount = grp.pendingReserveAmount + grp.voucherRetained;
+        const custMap = new Map<string, { name: string; amount: number; count: number }>();
+        for (const r of grp.records) {
+          const cname = r.customerName?.trim() || 'အမည်မသိ';
+          const existing = custMap.get(cname);
+          if (existing) {
+            existing.amount += r.amount;
+            existing.count += 1;
+          } else {
+            custMap.set(cname, { name: cname, amount: r.amount, count: 1 });
+          }
         }
-      }
-      grp.customersSummary = Array.from(custMap.values()).sort((a, b) => b.amount - a.amount);
-      return grp;
-    });
+        for (const ve of grp.voucherEntries) {
+          const cname = ve.customerName?.trim() || 'အထွေထွေ';
+          const existing = custMap.get(cname);
+          if (existing) {
+            existing.amount += ve.amount;
+            existing.count += 1;
+          } else {
+            custMap.set(cname, { name: cname, amount: ve.amount, count: 1 });
+          }
+        }
+        grp.customersSummary = Array.from(custMap.values()).sort((a, b) => b.amount - a.amount);
+        return grp;
+      })
+      .filter((grp) => grp.totalAmount > 0);
 
     result.sort((a, b) => b.totalAmount - a.totalAmount || a.number.localeCompare(b.number));
     return result;
-  }, [pendingBets, is3D]);
+  }, [pendingBets, voucherBlockedMap, is3D]);
 
   // Auto-select all pending numbers when modal opens
   useEffect(() => {
@@ -209,9 +353,34 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
     if (!q) return groupedPending;
     return groupedPending.filter(g =>
       g.number.toLowerCase().includes(q) ||
-      g.customersSummary.some(c => c.name.toLowerCase().includes(q))
+      g.customersSummary.some(c => c.name.toLowerCase().includes(q)) ||
+      g.voucherEntries.some(ve => ve.voucherNo.toLowerCase().includes(q))
     );
   }, [groupedPending, searchQuery]);
+
+  const filteredVoucherEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list: Array<VoucherBlockedEntry & { number: string; voucherRetained: number; voucherForwarded: number }> = [];
+    for (const vInfo of voucherBlockedMap.values()) {
+      if (vInfo.voucherRetained <= 0) continue;
+      for (const ve of vInfo.entries) {
+        if (
+          !q ||
+          vInfo.number.toLowerCase().includes(q) ||
+          ve.customerName.toLowerCase().includes(q) ||
+          ve.voucherNo.toLowerCase().includes(q)
+        ) {
+          list.push({
+            ...ve,
+            number: vInfo.number,
+            voucherRetained: vInfo.voucherRetained,
+            voucherForwarded: vInfo.voucherForwarded
+          });
+        }
+      }
+    }
+    return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [voucherBlockedMap, searchQuery]);
 
   const filteredEntries = useMemo(() => {
     let list = activeRoundBlockedBets;
@@ -237,11 +406,14 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
       const items: ForwardPreloadItem[] = chosenGroups.map(g => ({
         number: g.number,
         amount: g.totalAmount,
-        blockedRecordIds: g.recordIds
+        // IMPORTANT: if voucher stock already exists for this number, leave blockedRecordIds undefined so
+        // reconcileForwardedBlockedBets consumes existing voucher stock first before creating new vouchers!
+        blockedRecordIds: g.voucherRetained > 0 ? undefined : g.recordIds,
+        pulledBlockedIds: g.recordIds
       }));
       const ids = chosenGroups.flatMap(g => g.recordIds);
       const totalAmount = chosenGroups.reduce((s, g) => s + g.totalAmount, 0);
-      return { items, ids, totalAmount, countLabel: `${chosenGroups.length} ကွက် (${ids.length} ကြိမ်)` };
+      return { items, ids, totalAmount, countLabel: `${chosenGroups.length} ကွက်` };
     }
 
     // Individual entries mode on pending tab
@@ -256,15 +428,19 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
       cur.ids.push(r.id);
       groupedMap.set(num, cur);
     }
-    const items: ForwardPreloadItem[] = Array.from(groupedMap.entries()).map(([number, info]) => ({
-      number,
-      amount: info.amount,
-      blockedRecordIds: info.ids
-    }));
+    const items: ForwardPreloadItem[] = Array.from(groupedMap.entries()).map(([number, info]) => {
+      const vRetained = voucherBlockedMap.get(number)?.voucherRetained || 0;
+      return {
+        number,
+        amount: info.amount,
+        blockedRecordIds: vRetained > 0 ? undefined : info.ids,
+        pulledBlockedIds: info.ids
+      };
+    });
     const ids = chosenRecords.map(r => r.id);
     const totalAmount = chosenRecords.reduce((s, r) => s + r.amount, 0);
     return { items, ids, totalAmount, countLabel: `${chosenRecords.length} ကြိမ်` };
-  }, [statusTab, viewMode, selectedNumbers, filteredGroupedPending, selectedEntryIds, filteredEntries, is3D]);
+  }, [statusTab, viewMode, selectedNumbers, filteredGroupedPending, selectedEntryIds, filteredEntries, is3D, voucherBlockedMap]);
 
   if (!isOpen) return null;
 
@@ -335,7 +511,8 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
       {
         number: grp.number,
         amount: grp.totalAmount,
-        blockedRecordIds: grp.recordIds
+        blockedRecordIds: grp.voucherRetained > 0 ? undefined : grp.recordIds,
+        pulledBlockedIds: grp.recordIds
       }
     ]);
   };
@@ -367,6 +544,96 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
     } catch {
       playWarningSound();
     }
+  };
+
+  const handleExportExcel = () => {
+    if (groupedPending.length === 0 && activeRoundBlockedBets.length === 0 && voucherBlockedMap.size === 0) {
+      playWarningSound();
+      return;
+    }
+
+    const summaryRows = groupedPending.map((g, idx) => ({
+      'စဉ်': idx + 1,
+      'ပိတ်ဂဏန်း': g.number,
+      'ဘောင်ချာဝင်ပြီး (ကျပ်)': g.voucherSold,
+      'အထက်တင်ပြီး (ကျပ်)': g.voucherForwarded,
+      'ဘောင်ချာကျန် (ကျပ်)': g.voucherRetained,
+      'မှတ်တမ်းကျန် (ကျပ်)': g.pendingReserveAmount,
+      'စုစုပေါင်း ထုတ်ယူ/တင်ရန် (ကျပ်)': g.totalAmount,
+      'ထိုးသားစာရင်း': g.customersSummary
+        .map(c => `${c.name} (${c.amount}${c.count > 1 ? ` x${c.count}` : ''})`)
+        .join(', ')
+    }));
+
+    const detailRows: Array<Record<string, string | number>> = [];
+    for (const vInfo of voucherBlockedMap.values()) {
+      for (const ve of vInfo.entries) {
+        detailRows.push({
+          'အရင်းအမြစ်': 'ဘောင်ချာဝင်ပြီး',
+          'ဘောင်ချာ / စလစ်': ve.voucherNo || '-',
+          'ပိတ်ဂဏန်း': vInfo.number,
+          'ထိုးသူအမည်': ve.customerName,
+          'ထိုးကြေး (ကျပ်)': ve.amount,
+          'အခြေအနေ': vInfo.voucherRetained > 0 ? `ကျန် ${vInfo.voucherRetained}` : 'တင်ပြီး',
+          'အချိန်': ve.createdAt ? new Date(ve.createdAt).toLocaleString('en-GB') : ''
+        });
+      }
+    }
+    for (const b of activeRoundBlockedBets) {
+      const statusLabel =
+        b.status === 'pending'
+          ? 'တင်ရန်ကျန်'
+          : b.status === 'forwarded'
+          ? `တင်ပြီး (${b.forwardedTo || ''})`
+          : 'ပယ်ထား';
+      detailRows.push({
+        'အရင်းအမြစ်': SOURCE_LABELS[b.source || 'other'] || 'မှတ်တမ်း',
+        'ဘောင်ချာ / စလစ်': b.forwardedSlipNo || '-',
+        'ပိတ်ဂဏန်း': b.number,
+        'ထိုးသူအမည်': b.customerName || 'အမည်မသိ',
+        'ထိုးကြေး (ကျပ်)': b.amount,
+        'အခြေအနေ': statusLabel,
+        'အချိန်': b.createdAt ? new Date(b.createdAt).toLocaleString('en-GB') : ''
+      });
+    }
+
+    const wb = XLSX.utils.book_new();
+    const ws1 = XLSX.utils.json_to_sheet(
+      summaryRows.length > 0
+        ? summaryRows
+        : [{ 'မှတ်ချက်': 'တင်ရန်ကျန် ပိတ်ဂဏန်း မရှိပါ' }]
+    );
+    ws1['!cols'] = [
+      { wch: 6 },
+      { wch: 12 },
+      { wch: 18 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 22 },
+      { wch: 42 }
+    ];
+    XLSX.utils.book_append_sheet(wb, ws1, 'ဂဏန်းအလိုက် စုစည်းချုပ်');
+
+    const ws2 = XLSX.utils.json_to_sheet(
+      detailRows.length > 0
+        ? detailRows
+        : [{ 'မှတ်ချက်': 'အသေးစိတ်မှတ်တမ်း မရှိပါ' }]
+    );
+    ws2['!cols'] = [
+      { wch: 16 },
+      { wch: 18 },
+      { wch: 12 },
+      { wch: 20 },
+      { wch: 16 },
+      { wch: 20 },
+      { wch: 22 }
+    ];
+    XLSX.utils.book_append_sheet(wb, ws2, 'ဘောင်ချာနှင့် မှတ်တမ်း');
+
+    const roundTag = (activeRound?.drawDate || activeRound?.name || 'round').replace(/[^\w\u1000-\u109F-]+/g, '_');
+    XLSX.writeFile(wb, `Blocked_Numbers_${is3D ? '3D' : '2D'}_${roundTag}.xlsx`);
+    playSuccessSound();
   };
 
   const formatTime = (iso: string) => {
@@ -433,12 +700,17 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
             }`}
           >
             <div className="text-[11px] font-bold text-amber-700 flex items-center justify-between">
-              <span>တင်ရန်ကျန်</span>
-              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">{summary.pendingCount}</span>
+              <span>တင်ရန်ကျန် (စုစည်း)</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">{groupedPending.length} ကွက်</span>
             </div>
             <div className="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 font-mono truncate">
               {formatAmount(summary.pendingAmount, currency)}
             </div>
+            {(summary.voucherRetainedAmount > 0 || summary.reservePendingAmount > 0) && (
+              <div className="text-[10px] text-amber-700/90 mt-0.5 truncate font-mono">
+                ဘောင်ချာ: {formatAmount(summary.voucherRetainedAmount, '')} • မှတ်တမ်း: {formatAmount(summary.reservePendingAmount, '')}
+              </div>
+            )}
           </button>
 
           <button
@@ -581,12 +853,12 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
               <div className="py-12 text-center text-slate-400">
                 <Lock className="w-10 h-10 mx-auto mb-2 opacity-30" />
                 <p className="text-sm font-bold text-slate-600">
-                  {pendingBets.length === 0
+                  {groupedPending.length === 0
                     ? 'တင်ရန်ကျန် ပိတ်ဂဏန်းထိုးကြေး မရှိသေးပါ'
                     : 'ရှာဖွေမှုနှင့် ကိုက်ညီသော ဂဏန်းမတွေ့ပါ'}
                 </p>
                 <p className="text-xs mt-1 text-slate-400">
-                  ပိတ်ဂဏန်းများသို့ ထိုးကြေးတက်လာပါက ဤနေရာတွင် အလိုအလျောက် သီးသန့်စုစည်းမှတ်ထားပေးပါမည်။
+                  ပိတ်ဂဏန်းများသို့ ဘောင်ချာထဲဝင်ပြီးသား (သို့) မှတ်တမ်းကျန် ထိုးကြေးများကို ဤနေရာတွင် အလိုအလျောက် စုစည်းပေးပါမည်။
                 </p>
               </div>
             ) : (
@@ -622,9 +894,20 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
                             <span className="text-sm sm:text-base font-extrabold text-slate-900 font-mono">
                               {formatAmount(grp.totalAmount, currency)}
                             </span>
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800">
-                              {grp.records.length} ကြိမ်
-                            </span>
+                            {grp.voucherRetained > 0 && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200 flex items-center gap-1">
+                                <Receipt className="w-3 h-3" />
+                                <span>
+                                  ဘောင်ချာဝင်ပြီး: {formatAmount(grp.voucherRetained, '')}
+                                  {grp.voucherForwarded > 0 ? ` (တင်ပြီး ${formatAmount(grp.voucherForwarded, '')} နှုတ်ပြီး)` : ''}
+                                </span>
+                              </span>
+                            )}
+                            {grp.pendingReserveAmount > 0 && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800">
+                                မှတ်တမ်း: {formatAmount(grp.pendingReserveAmount, '')} ({grp.records.length} ကြိမ်)
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-slate-600 truncate mt-0.5">
                             {grp.customersSummary
@@ -639,37 +922,94 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
                           type="button"
                           disabled={isRoundClosedOrSettled}
                           onClick={() => handleForwardSingleGroup(grp)}
-                          className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs font-bold flex items-center gap-1 transition-colors"
+                          className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
                           title="ဤဂဏန်းကို အထက်ဒိုင်သို့ တင်မည်"
                         >
                           <ArrowUpRight className="w-3.5 h-3.5" />
                           <span className="hidden sm:inline">တင်မည်</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playDeleteSound();
-                            dismissBlockedBets({ ids: grp.recordIds, roundId: activeRound?.id });
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700 text-xs font-bold flex items-center gap-1 transition-colors"
-                          title="မတင်တော့ပါ (ပယ်မည်)"
-                        >
-                          <Ban className="w-3.5 h-3.5" />
-                          <span className="hidden sm:inline">မတင်ပါ</span>
-                        </button>
+                        {grp.recordIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playDeleteSound();
+                              dismissBlockedBets({ ids: grp.recordIds, roundId: activeRound?.id });
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                            title="မှတ်တမ်းကျန်များကို မတင်တော့ပါ (ပယ်မည်)"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">မတင်ပါ</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
                 );
               })
             )
-          ) : filteredEntries.length === 0 ? (
+          ) : filteredEntries.length === 0 && (statusTab !== 'pending' && statusTab !== 'all' || filteredVoucherEntries.length === 0) ? (
             <div className="py-12 text-center text-slate-400">
               <Clock className="w-10 h-10 mx-auto mb-2 opacity-30" />
               <p className="text-sm font-bold text-slate-600">မှတ်တမ်းမရှိပါ</p>
             </div>
           ) : (
-            filteredEntries.map((rec) => {
+            <>
+              {(statusTab === 'pending' || statusTab === 'all') && filteredVoucherEntries.length > 0 && (
+                <div className="space-y-2 pb-2">
+                  <div className="text-[11px] font-extrabold text-rose-700 flex items-center gap-1.5 px-1">
+                    <Receipt className="w-3.5 h-3.5" />
+                    <span>ဘောင်ချာထဲဝင်ပြီးသော ပိတ်ဂဏန်းများ ({filteredVoucherEntries.length} ကြိမ်)</span>
+                  </div>
+                  {filteredVoucherEntries.map((ve, idx) => (
+                    <div
+                      key={`${ve.voucherId}-${ve.number}-${idx}`}
+                      className="rounded-xl border border-rose-200 bg-rose-50/50 p-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-mono text-sm font-extrabold shrink-0">
+                          {ve.number}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-extrabold text-sm text-slate-900">
+                              {formatAmount(ve.amount, currency)}
+                            </span>
+                            <span className="text-xs font-bold text-slate-700 truncate">
+                              {ve.customerName}
+                            </span>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
+                              ဘောင်ချာ {ve.voucherNo}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-mono">
+                              {formatTime(ve.createdAt)}
+                            </span>
+                          </div>
+                          {ve.voucherForwarded > 0 && (
+                            <div className="text-[10px] text-slate-500 mt-0.5">
+                              (အထက်တင်ပြီး: {formatAmount(ve.voucherForwarded, '')} • ကျန်: {formatAmount(ve.voucherRetained, currency)})
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isRoundClosedOrSettled}
+                        onClick={() => {
+                          playSuccessSound();
+                          onForwardSelected([{ number: ve.number, amount: ve.voucherRetained }]);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 disabled:opacity-40 text-indigo-700 text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                        title="ကျန်ငွေကို အထက်ဒိုင်သို့ တင်မည်"
+                      >
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">တင်မည်</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {filteredEntries.map((rec) => {
               const isPending = rec.status === 'pending';
               const isSelected = isPending && selectedEntryIds.includes(rec.id);
               const srcLabel = SOURCE_LABELS[rec.source || 'other'] || 'အခြား';
@@ -815,7 +1155,8 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
                   </div>
                 </div>
               );
-            })
+              })}
+            </>
           )}
         </div>
 
@@ -845,6 +1186,17 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
               </div>
 
               <div className="flex items-center gap-2 flex-wrap justify-end">
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  disabled={groupedPending.length === 0 && activeRoundBlockedBets.length === 0 && voucherBlockedMap.size === 0}
+                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="ဘောင်ချာဝင်ပြီးနှင့် မှတ်တမ်းကျန် ပိတ်ဂဏန်းများကို Excel ဖြင့် စုစည်းထုတ်ယူမည်"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Excel ထုတ်မည်</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={handleCopyLines}

@@ -43,7 +43,7 @@ interface ForwardSlipsModalProps {
   initialNumber?: string;
   initialAmount?: number;
   initialForwardAll?: boolean;
-  initialItems?: Array<{ number: string; amount: number; blockedRecordIds?: string[] }>;
+  initialItems?: Array<{ number: string; amount: number; blockedRecordIds?: string[]; pulledBlockedIds?: string[] }>;
 }
 
 interface DraftForwardItem {
@@ -55,6 +55,7 @@ interface DraftForwardItem {
   forwardAmount: number;
   selected: boolean;
   blockedRecordIds?: string[];
+  pulledBlockedIds?: string[];
 }
 
 export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
@@ -128,14 +129,24 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
   const [reconciledBlockedInfo, setReconciledBlockedInfo] = useState<{ count: number; amount: number } | null>(null);
   const [copySuccess, setCopySuccess] = useState(false);
 
-  // Compute all excess 3D numbers from active round aggregates
+  // Compute all excess (or blocked with retained stock) 3D numbers from active round aggregates
   const excessList: DraftForwardItem[] = useMemo(() => {
     const list: DraftForwardItem[] = [];
     const allAggs = Object.values(aggregates) as NumberAggregate[];
 
     allAggs.forEach((agg) => {
       const netSold = Math.max(0, agg.totalSold - (agg.forwardedAmount || 0));
-      if (agg.limit > 0 && netSold > agg.limit) {
+      if (agg.isBlocked && netSold > 0) {
+        list.push({
+          id: `excess-3d-${agg.number}`,
+          number: agg.number,
+          totalSold: agg.totalSold,
+          limit: agg.limit,
+          excessAmount: netSold,
+          forwardAmount: netSold,
+          selected: true
+        });
+      } else if (agg.limit > 0 && netSold > agg.limit) {
         const excess = netSold - agg.limit;
         list.push({
           id: `excess-3d-${agg.number}`,
@@ -195,20 +206,35 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
   const isRoundSettledOrClosed = activeRound?.status === 'settled' || activeRound?.status === 'closed';
 
   const pendingBlockedGroups = useMemo(() => {
-    const map = new Map<string, { number: string; amount: number; ids: string[] }>();
+    const map = new Map<string, { number: string; amount: number; reserveAmount: number; voucherNetSold: number; ids: string[] }>();
     for (const b of activeRoundBlockedBets) {
       if (b.status !== 'pending') continue;
       const num = String(b.number || '').trim().padStart(3, '0');
-      const cur = map.get(num) || { number: num, amount: 0, ids: [] };
+      const cur = map.get(num) || { number: num, amount: 0, reserveAmount: 0, voucherNetSold: 0, ids: [] };
+      cur.reserveAmount += b.amount;
       cur.amount += b.amount;
       cur.ids.push(b.id);
       map.set(num, cur);
     }
+    for (const agg of Object.values(aggregates) as NumberAggregate[]) {
+      const netSold = Math.max(0, agg.totalSold - (agg.forwardedAmount || 0));
+      if (agg.isBlocked && netSold > 0) {
+        const cur = map.get(agg.number) || { number: agg.number, amount: 0, reserveAmount: 0, voucherNetSold: 0, ids: [] };
+        cur.voucherNetSold = netSold;
+        cur.amount = cur.reserveAmount + netSold;
+        map.set(agg.number, cur);
+      }
+    }
     return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
-  }, [activeRoundBlockedBets]);
+  }, [activeRoundBlockedBets, aggregates]);
 
   const pendingBlockedTotal = useMemo(
     () => pendingBlockedGroups.reduce((sum, g) => sum + g.amount, 0),
+    [pendingBlockedGroups]
+  );
+
+  const pendingBlockedRecordIds = useMemo(
+    () => pendingBlockedGroups.flatMap((g) => g.ids),
     [pendingBlockedGroups]
   );
 
@@ -246,7 +272,8 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
             excessAmount: it.amount,
             forwardAmount: it.amount,
             selected: true,
-            blockedRecordIds: it.blockedRecordIds
+            blockedRecordIds: it.blockedRecordIds,
+            pulledBlockedIds: it.pulledBlockedIds ?? it.blockedRecordIds
           };
         });
       setDraftItems(preloaded);
@@ -282,17 +309,19 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
         const existingIdx = next.findIndex((i) => i.number === grp.number);
         if (existingIdx !== -1) {
           const existing = next[existingIdx];
-          const existingIds = new Set(existing.blockedRecordIds || []);
-          const newIds = grp.ids.filter((id) => !existingIds.has(id));
+          const existingPulledIds = new Set([...(existing.pulledBlockedIds || []), ...(existing.blockedRecordIds || [])]);
+          const newIds = grp.ids.filter((id) => !existingPulledIds.has(id));
           if (newIds.length > 0) {
             const addedAmt = activeRoundBlockedBets
               .filter((b) => newIds.includes(b.id))
               .reduce((s, b) => s + b.amount, 0);
+            const mergedIds = [...Array.from(existingPulledIds), ...newIds];
             next[existingIdx] = {
               ...existing,
               forwardAmount: existing.forwardAmount + addedAmt,
               selected: true,
-              blockedRecordIds: [...Array.from(existingIds), ...newIds]
+              pulledBlockedIds: mergedIds,
+              blockedRecordIds: grp.voucherNetSold > 0 ? undefined : mergedIds
             };
           } else {
             next[existingIdx] = { ...existing, selected: true };
@@ -307,7 +336,8 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
             excessAmount: grp.amount,
             forwardAmount: grp.amount,
             selected: true,
-            blockedRecordIds: grp.ids
+            pulledBlockedIds: grp.ids,
+            blockedRecordIds: grp.voucherNetSold > 0 ? undefined : grp.ids
           });
         }
       }
@@ -833,21 +863,23 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
                     <Plus className="w-3.5 h-3.5" />
                     <span>ဒီထဲဆွဲထည့်မည်</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playDeleteSound();
-                      dismissBlockedBets({
-                        ids: pendingBlockedGroups.flatMap((g) => g.ids),
-                        roundId: activeRound?.id
-                      });
-                    }}
-                    className="px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 hover:bg-rose-50 hover:text-rose-700 text-amber-900 font-bold flex items-center gap-1 transition-colors cursor-pointer"
-                    title="မတင်တော့ပါ (ပယ်ထားမည်)"
-                  >
-                    <Ban className="w-3.5 h-3.5" />
-                    <span>မတင်ပါ</span>
-                  </button>
+                  {pendingBlockedRecordIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playDeleteSound();
+                        dismissBlockedBets({
+                          ids: pendingBlockedRecordIds,
+                          roundId: activeRound?.id
+                        });
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 hover:bg-rose-50 hover:text-rose-700 text-amber-900 font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                      title="မတင်တော့ပါ (ပယ်ထားမည်)"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>မတင်ပါ</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -1091,6 +1123,12 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
                         <span className="font-mono text-base font-black px-2 py-0.5 bg-white border border-slate-300 text-slate-900 rounded-lg shadow-2xs">
                           {item.number}
                         </span>
+                        {aggregates[item.number]?.isBlocked && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[10px] flex items-center gap-0.5">
+                            <Lock className="w-2.5 h-2.5" />
+                            <span>ပိတ်ဂဏန်း</span>
+                          </span>
+                        )}
                         <div className="hidden sm:block text-[11px] text-slate-500">
                           <span>ရောင်းရ: {formatAmount(item.totalSold, settings.currency)}</span>
                           {item.limit > 0 && (

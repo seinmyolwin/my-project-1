@@ -202,13 +202,15 @@ export const Header: React.FC<HeaderProps> = ({
     football.matches.filter((m) => m.status === 'finished' && m.homeScore !== undefined && m.awayScore !== undefined)
   )[0];
 
-  const excessCount3D = Object.values(lottery3D.aggregates).filter(
-    (a: any) => a.limit > 0 && Math.max(0, a.totalSold - (a.forwardedAmount || 0)) > a.limit
-  ).length;
+  const excessCount3D = Object.values(lottery3D.aggregates).filter((a: any) => {
+    const net = Math.max(0, a.totalSold - (a.forwardedAmount || 0));
+    return (a.isBlocked && net > 0) || (a.limit > 0 && net > a.limit);
+  }).length;
 
-  const excessCount2D = Object.values(lottery2D.aggregates).filter(
-    (a: any) => a.limit > 0 && Math.max(0, a.totalSold - (a.forwardedAmount || 0)) > a.limit
-  ).length;
+  const excessCount2D = Object.values(lottery2D.aggregates).filter((a: any) => {
+    const net = Math.max(0, a.totalSold - (a.forwardedAmount || 0));
+    return (a.isBlocked && net > 0) || (a.limit > 0 && net > a.limit);
+  }).length;
 
   const activeExcessCount = dealerMode === '3d' ? excessCount3D : dealerMode === '2d' ? excessCount2D : 0;
 

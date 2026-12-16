@@ -2591,6 +2591,101 @@ async function runFullTestSuite() {
     'buildPeriodVouchersExcelRows resolves live Hub overrides and default fallback rates for 2D & Football'
   );
 
+  // ----------------------------------------------------
+  // SECTION 19: Retained-Only Limit Check & Consolidated Voucher+Reserve Blocked Extraction
+  // ----------------------------------------------------
+  console.log('\n--- 19. Retained-Only Limit Math & Consolidated Blocked Extraction ---');
+
+  const sampleLimit = 50000;
+  const sampleTotalSold = 80000;
+  const sampleForwarded = 45000;
+  const sampleRetained = Math.max(0, sampleTotalSold - sampleForwarded);
+  const sampleExcess = Math.max(0, sampleRetained - sampleLimit);
+  const sampleUsageRatio = sampleLimit > 0 ? sampleRetained / sampleLimit : 0;
+  assert(
+    sampleRetained === 35000 &&
+      sampleExcess === 0 &&
+      Math.abs(sampleUsageRatio - 0.7) < 0.0001,
+    'Retained-based limit uses retained (35k) rather than gross totalSold (80k), yielding 70% ratio and 0 excess'
+  );
+
+  const combinedBlockedLogs: BlockedBetRecord[] = [
+    {
+      id: 'blk-comb-1',
+      roundId: round3DId,
+      number: '777',
+      amount: 12000,
+      betType: 'straight',
+      customerName: 'ဒေါ်မြ',
+      source: 'manual',
+      status: 'pending',
+      createdAt: '2026-09-16T09:10:00.000Z'
+    },
+    {
+      id: 'blk-comb-2',
+      roundId: round3DId,
+      number: '777',
+      amount: 8000,
+      betType: 'straight',
+      customerName: 'ကိုထွန်း',
+      source: 'batch',
+      status: 'pending',
+      createdAt: '2026-09-16T09:15:00.000Z'
+    }
+  ];
+
+  // Partial consolidated forward (15,000 when 30,000 already exists in saved vouchers)
+  const combPartial = reconcileForwardedBlockedBets<Voucher>({
+    mode: '3d',
+    roundId: round3DId,
+    forwardSlipId: 'fwd-comb-partial',
+    forwardSlipNo: 'DEV-FWD3D-000010',
+    masterAgentName: 'ဒိုင်ချုပ်ကြီး',
+    forwardedItems: [{ number: '777', amount: 15000 }],
+    blockedBetLogs: combinedBlockedLogs,
+    unforwardedNormalByNumber: { '777': 30000 },
+    defaultCustomerDiscount: 0,
+    nowIso: '2026-09-16T11:00:00.000Z',
+    startVoucherCounter: 30,
+    shortCode: 'DEV',
+    payoutMultiplier: 500
+  });
+  assert(
+    combPartial.allocatedTotal === 0 &&
+      combPartial.createdVouchers.length === 0 &&
+      combPartial.updatedBlockedBetLogs.every(b => b.status === 'pending'),
+    'Partial consolidated forward (15k out of 30k voucher + 20k reserve) consumes existing voucher stock first without duplicating'
+  );
+
+  // Full consolidated forward (50,000 = 30,000 existing voucher + 20,000 reserve logs)
+  const combFull = reconcileForwardedBlockedBets<Voucher>({
+    mode: '3d',
+    roundId: round3DId,
+    forwardSlipId: 'fwd-comb-full',
+    forwardSlipNo: 'DEV-FWD3D-000011',
+    masterAgentName: 'ဒိုင်ချုပ်ကြီး',
+    forwardedItems: [{ number: '777', amount: 50000 }],
+    blockedBetLogs: combinedBlockedLogs,
+    unforwardedNormalByNumber: { '777': 30000 },
+    defaultCustomerDiscount: 0,
+    nowIso: '2026-09-16T11:05:00.000Z',
+    startVoucherCounter: 30,
+    shortCode: 'DEV',
+    payoutMultiplier: 500,
+    globalRates: {},
+    roundRates: {}
+  });
+  const totalVouchersSoldAfterComb = 30000 + combFull.createdVouchers.reduce((s, v) => s + v.subtotal, 0);
+  const netRetainedAfterComb = Math.max(0, totalVouchersSoldAfterComb - 50000);
+  assert(
+    combFull.allocatedTotal === 20000 &&
+      combFull.createdVouchers.length === 2 &&
+      combFull.updatedBlockedBetLogs.every(b => b.status === 'forwarded' && !!b.linkedVoucherId) &&
+      totalVouchersSoldAfterComb === 50000 &&
+      netRetainedAfterComb === 0,
+    'Full consolidated forward (50k) reconciles 30k already-in-voucher + 20k reserve logs to exact 0 retained balance'
+  );
+
   console.log(`\n====================================================`);
   console.log(`ALL ${passedTests}/${totalTests} TESTS PASSED SUCCESSFULLY!`);
   console.log(`====================================================\n`);

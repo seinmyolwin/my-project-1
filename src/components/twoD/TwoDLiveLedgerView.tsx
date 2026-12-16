@@ -40,10 +40,21 @@ export const TwoDLiveLedgerView: React.FC<TwoDLiveLedgerViewProps> = ({
     activeRoundBlockedBets
   } = useTwoDLottery();
 
-  const pendingBlockedCount = useMemo(
-    () => activeRoundBlockedBets.filter(b => b.status === 'pending').length,
-    [activeRoundBlockedBets]
-  );
+  const pendingBlockedCount = useMemo(() => {
+    const nums = new Set<string>();
+    for (const b of activeRoundBlockedBets) {
+      if (b.status === 'pending') {
+        nums.add(String(b.number || '').trim().padStart(2, '0'));
+      }
+    }
+    for (const a of Object.values(aggregates) as TwoDNumberAggregate[]) {
+      const net = Math.max(0, a.totalSold - (a.forwardedAmount || 0));
+      if (a.isBlocked && net > 0) {
+        nums.add(a.number);
+      }
+    }
+    return nums.size;
+  }, [activeRoundBlockedBets, aggregates]);
 
   const isMyanmar = settings.language === 'my';
 
@@ -53,11 +64,12 @@ export const TwoDLiveLedgerView: React.FC<TwoDLiveLedgerViewProps> = ({
   const [sortBy, setSortBy] = useState<'num_asc' | 'sold_desc' | 'risk_desc' | 'payout_desc'>('num_asc');
   const [viewLayout, setViewLayout] = useState<'grid' | 'table'>('grid');
 
-  // Excess over-limit numbers count for batch master forwarding
+  // Excess over-limit (or blocked with retained stock) numbers count for batch master forwarding
   const excessCount = useMemo(() => {
-    return (Object.values(aggregates) as TwoDNumberAggregate[]).filter(
-      (a) => a.limit > 0 && Math.max(0, a.totalSold - (a.forwardedAmount || 0)) > a.limit
-    ).length;
+    return (Object.values(aggregates) as TwoDNumberAggregate[]).filter((a) => {
+      const netSold = Math.max(0, a.totalSold - (a.forwardedAmount || 0));
+      return (a.isBlocked && netSold > 0) || (a.limit > 0 && netSold > a.limit);
+    }).length;
   }, [aggregates]);
 
   // Max sold for identifying highest bet cell
@@ -72,7 +84,10 @@ export const TwoDLiveLedgerView: React.FC<TwoDLiveLedgerViewProps> = ({
     return {
       all: list.length,
       hot: list.filter((item) => item.totalSold > 0).length,
-      danger: list.filter((item) => (item.riskLevel === 'danger' || (item.limit > 0 && item.totalSold >= item.limit)) && !item.isBlocked).length,
+      danger: list.filter((item) => {
+        const netRetained = Math.max(0, item.totalSold - (item.forwardedAmount || 0));
+        return (item.riskLevel === 'danger' || (item.limit > 0 && netRetained >= item.limit)) && !item.isBlocked;
+      }).length,
       warning: list.filter((item) => item.riskLevel === 'warning' && !item.isBlocked).length,
       blocked: list.filter((item) => item.isBlocked).length,
       empty: list.filter((item) => item.totalSold === 0).length
@@ -84,7 +99,10 @@ export const TwoDLiveLedgerView: React.FC<TwoDLiveLedgerViewProps> = ({
     let list = Object.values(aggregates) as TwoDNumberAggregate[];
 
     if (filterType === 'danger') {
-      list = list.filter((item) => (item.riskLevel === 'danger' || (item.limit > 0 && item.totalSold >= item.limit)) && !item.isBlocked);
+      list = list.filter((item) => {
+        const netRetained = Math.max(0, item.totalSold - (item.forwardedAmount || 0));
+        return (item.riskLevel === 'danger' || (item.limit > 0 && netRetained >= item.limit)) && !item.isBlocked;
+      });
     } else if (filterType === 'warning') {
       list = list.filter((item) => item.riskLevel === 'warning' && !item.isBlocked);
     } else if (filterType === 'blocked') {
@@ -406,13 +424,13 @@ export const TwoDLiveLedgerView: React.FC<TwoDLiveLedgerViewProps> = ({
               </div>
             ) : (
               filteredNumbers.map((item) => {
-                const usagePercent = item.limit > 0 ? Math.min(Math.round((item.totalSold / item.limit) * 100), 100) : 0;
-                const isFull = item.limit > 0 && item.totalSold >= item.limit;
+                const netSold = Math.max(0, item.totalSold - (item.forwardedAmount || 0));
+                const usagePercent = item.limit > 0 ? Math.min(Math.round((netSold / item.limit) * 100), 100) : 0;
+                const isFull = item.limit > 0 && netSold >= item.limit;
                 const isEmpty = item.totalSold === 0 && !item.isBlocked;
                 const isWinningNumber = activeRound?.winningNumber === item.number;
                 const isTopBet = maxSold > 0 && item.totalSold === maxSold;
-                const netSold = Math.max(0, item.totalSold - (item.forwardedAmount || 0));
-                const isOverNetLimit = item.limit > 0 && netSold > item.limit;
+                const isOverNetLimit = (item.isBlocked && netSold > 0) || (item.limit > 0 && netSold > item.limit);
                 const forwardAmt = getSuggestedForwardAmount(item);
 
                 return (
@@ -593,7 +611,8 @@ export const TwoDLiveLedgerView: React.FC<TwoDLiveLedgerViewProps> = ({
                   </tr>
                 ) : (
                   filteredNumbers.map((item) => {
-                    const usagePct = item.limit > 0 ? Math.round((item.totalSold / item.limit) * 100) : 0;
+                    const netSold = Math.max(0, item.totalSold - (item.forwardedAmount || 0));
+                    const usagePct = item.limit > 0 ? Math.round((netSold / item.limit) * 100) : 0;
                     const isWinningNumber = activeRound?.winningNumber === item.number;
                     const isTopBet = maxSold > 0 && item.totalSold === maxSold;
                     const isEmpty = item.totalSold === 0 && !item.isBlocked;
