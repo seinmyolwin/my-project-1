@@ -269,17 +269,23 @@ async function mapWithConcurrency<T, R>(
 }
 
 async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<any> {
-  const res = await fetch(url, {
-    headers: {
-      Accept: 'application/json',
-      'User-Agent': 'Mozilla/5.0 (compatible; FootballLedgerSync/1.0)'
-    },
-    signal: AbortSignal.timeout(timeoutMs)
-  });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} from ${url}`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0 (compatible; FootballLedgerSync/1.0)'
+      },
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} from ${url}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
   }
-  return res.json();
 }
 
 async function fetchEspnLeagueTeams(spec: OfficialLeagueSpec, forceRefresh: boolean): Promise<string[]> {
@@ -744,6 +750,12 @@ export async function fetchOfficialFootballFeed(options?: {
   inFlightRequests.set(cacheKey, runPromise);
   try {
     return await runPromise;
+  } catch (err) {
+    console.error('[LiveFootball] Feed error:', err);
+    if (cached?.payload) {
+      return cached.payload;
+    }
+    throw err;
   } finally {
     inFlightRequests.delete(cacheKey);
   }
@@ -779,6 +791,7 @@ export function createLiveFootballRouter() {
       });
       return res.json(payload);
     } catch (err: any) {
+      console.error('[LiveFootball] Route /football/live error:', err);
       return res.status(500).json({
         success: false,
         error: err?.message || 'Failed to fetch official football feed'

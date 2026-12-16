@@ -41,6 +41,7 @@ import { TELEGRAM_STORAGE_KEYS } from '../utils/backupUtils';
 import { updateTelegramOrderOnServer } from '../utils/telegramIntegration';
 import { deleteFootballSlipsAndForwardsBatch } from '../utils/orphanCleanupUtils';
 import { sortFootballMatchesCanonical } from '../utils/roundSortUtils';
+import { fetchOfficialFootballDirectFallback } from '../utils/officialFootballFallback';
 
 
 export interface OfficialFootballSyncConfig {
@@ -1340,15 +1341,43 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         params.set('daysAhead', String(cfg.daysAhead || 4));
         if (opts?.forceRefresh) params.set('refresh', '1');
 
-        const resp = await fetch(`/api/football/live?${params.toString()}`, {
-          cache: 'no-store'
-        });
-        if (!resp.ok) {
-          throw new Error(`HTTP ${resp.status}`);
+        let data: any = null;
+        let backendErrorMsg = '';
+        try {
+          const resp = await fetch(`/api/football/live?${params.toString()}`, {
+            cache: 'no-store'
+          });
+          const contentType = resp.headers.get('content-type') || '';
+          if (resp.ok && contentType.includes('application/json')) {
+            const parsed = await resp.json();
+            if (parsed && parsed.success) {
+              data = parsed;
+            } else {
+              backendErrorMsg = parsed?.error || 'Official feed unavailable';
+            }
+          } else {
+            if (contentType.includes('application/json')) {
+              const errJson = await resp.json().catch(() => null);
+              backendErrorMsg = errJson?.error || `HTTP ${resp.status}`;
+            } else {
+              backendErrorMsg = `HTTP ${resp.status}`;
+            }
+          }
+        } catch (fetchErr: any) {
+          backendErrorMsg = fetchErr?.message || 'Network error';
         }
-        const data = await resp.json();
-        if (!data || !data.success) {
-          throw new Error(data?.error || 'Official feed unavailable');
+
+        if (!data) {
+          // Seamless fallback directly to official CORS-enabled ESPN & TheSportsDB feeds
+          try {
+            data = await fetchOfficialFootballDirectFallback({
+              leagueKeys: targetKeys,
+              daysBack: 1,
+              daysAhead: cfg.daysAhead || 4
+            });
+          } catch (fallbackErr: any) {
+            throw new Error(fallbackErr?.message || backendErrorMsg || 'Official feed unavailable');
+          }
         }
 
         const nowIso = new Date().toISOString();
