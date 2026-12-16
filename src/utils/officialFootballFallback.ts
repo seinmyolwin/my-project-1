@@ -159,19 +159,42 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-async function fetchJsonSimpleCors(url: string, timeoutMs = 6500): Promise<any> {
+const ESPN_DIRECT_HOSTS = [
+  'https://site.api.espn.com',
+  'https://site.web.api.espn.com'
+];
+
+const directTeamsCache = new Map<string, { teams: string[]; fetchedAt: number }>();
+const directTsdbSeasonCache = new Map<string, { events: any[]; fetchedAt: number }>();
+const DIRECT_TEAMS_TTL_MS = 6 * 60 * 60 * 1000;
+const DIRECT_TSDB_SEASON_TTL_MS = 30 * 60 * 1000;
+
+async function fetchJsonSimpleCors(url: string, timeoutMs = 9500): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    // Simple GET with no custom headers to avoid browser CORS preflight issues
-    const res = await fetch(url, { cache: 'no-store', signal: controller.signal });
+    // Plain simple GET with no custom headers or cache directives to maximize CORS/proxy compatibility
+    const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
-    return await res.json();
+    const text = await res.text();
+    return JSON.parse(text);
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchEspnDirectPath(pathAndQuery: string, timeoutMs = 9500): Promise<any> {
+  let lastErr: any;
+  for (const host of ESPN_DIRECT_HOSTS) {
+    try {
+      return await fetchJsonSimpleCors(`${host}${pathAndQuery}`, timeoutMs);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('ESPN direct fetch failed');
 }
 
 function parseEspnOdds(comp: any): {
@@ -369,25 +392,47 @@ export async function fetchOfficialFootballDirectFallback(options?: {
   const warnings: string[] = [];
   let succeededCount = 0;
 
-  const results = await mapWithConcurrency(effectiveSpecs, 4, async (spec) => {
+  const results = await mapWithConcurrency(effectiveSpecs, 3, async (spec) => {
     try {
       if (spec.espnSlug) {
-        // ESPN scoreboard endpoints allow CORS (*) directly from browser
-        const urls = [
-          `https://site.api.espn.com/apis/site/v2/sports/soccer/${spec.espnSlug}/scoreboard`,
+        // ESPN scoreboard & teams endpoints allow CORS (*) directly from browser; use dual hosts & bounded concurrency (<= 6 total)
+        const cachedTeams = directTeamsCache.get(spec.key);
+        const teamsPromise =
+          cachedTeams && Date.now() - cachedTeams.fetchedAt < DIRECT_TEAMS_TTL_MS
+            ? Promise.resolve(cachedTeams.teams)
+            : fetchEspnDirectPath(`/apis/site/v2/sports/soccer/${spec.espnSlug}/teams?limit=100`, 9500)
+                .then((data) => {
+                  const rawTeams: any[] = data?.sports?.[0]?.leagues?.[0]?.teams || [];
+                  const tSet = new Set<string>();
+                  for (const entry of rawTeams) {
+                    const t = entry?.team || entry;
+                    const name = String(t?.displayName || t?.shortDisplayName || t?.name || '').trim();
+                    if (name) tSet.add(name);
+                  }
+                  const list = Array.from(tSet).sort((a, b) => a.localeCompare(b));
+                  if (list.length > 0) {
+                    directTeamsCache.set(spec.key, { teams: list, fetchedAt: Date.now() });
+                  }
+                  return list;
+                })
+                .catch(() => cachedTeams?.teams || []);
+
+        const paths = [
+          `/apis/site/v2/sports/soccer/${spec.espnSlug}/scoreboard`,
           ...dateCompactList.map(
-            (d) => `https://site.api.espn.com/apis/site/v2/sports/soccer/${spec.espnSlug}/scoreboard?dates=${d}`
+            (d) => `/apis/site/v2/sports/soccer/${spec.espnSlug}/scoreboard?dates=${d}`
           )
         ];
-        const boards = await mapWithConcurrency(urls, 4, async (url) => {
+        const boards = await mapWithConcurrency(paths, 2, async (p) => {
           try {
-            return await fetchJsonSimpleCors(url, 6000);
+            return await fetchEspnDirectPath(p, 9500);
           } catch {
             return null;
           }
         });
         const anyBoardOk = boards.some((b) => b !== null);
-        if (anyBoardOk) succeededCount++;
+        const leagueTeams = await teamsPromise;
+        if (anyBoardOk || leagueTeams.length > 0) succeededCount++;
 
         const eventsById = new Map<string, any>();
         for (const b of boards) {
@@ -398,7 +443,7 @@ export async function fetchOfficialFootballDirectFallback(options?: {
         }
 
         const matches: ClientSyncedMatchPayload[] = [];
-        const teamSet = new Set<string>();
+        const teamSet = new Set<string>(leagueTeams);
         for (const ev of eventsById.values()) {
           const mapped = mapEspnEvent(ev, spec);
           if (mapped) {
@@ -424,32 +469,49 @@ export async function fetchOfficialFootballDirectFallback(options?: {
         };
       }
 
-      // K-League via TheSportsDB (CORS *)
+      // K-League via TheSportsDB (CORS *) — query gently to avoid 429 rate-limiting
       const year = new Date(Date.now() + MMT_OFFSET_MS).getUTCFullYear();
-      const [teamsRes, seasonRes, nextRes, pastRes] = await Promise.all([
-        spec.tsdbLeagueName
-          ? fetchJsonSimpleCors(
-              `https://www.thesportsdb.com/api/v1/json/123/search_all_teams.php?l=${encodeURIComponent(spec.tsdbLeagueName)}`
-            ).catch(() => null)
-          : Promise.resolve(null),
-        fetchJsonSimpleCors(
-          `https://www.thesportsdb.com/api/v1/json/123/eventsseason.php?id=${spec.tsdbId}&s=${year}`
-        ).catch(() => null),
-        fetchJsonSimpleCors(
-          `https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=${spec.tsdbId}`
-        ).catch(() => null),
-        fetchJsonSimpleCors(
-          `https://www.thesportsdb.com/api/v1/json/123/eventspastleague.php?id=${spec.tsdbId}`
-        ).catch(() => null)
-      ]);
-      if (teamsRes || seasonRes || nextRes || pastRes) succeededCount++;
+      const cachedTeams = directTeamsCache.get(spec.key);
+      const cachedSeason = directTsdbSeasonCache.get(spec.key);
+      const needTeams = !cachedTeams || Date.now() - cachedTeams.fetchedAt >= DIRECT_TEAMS_TTL_MS;
+      const needSeason = !cachedSeason || Date.now() - cachedSeason.fetchedAt >= DIRECT_TSDB_SEASON_TTL_MS;
 
-      const teamSet = new Set<string>();
+      const nextRes = await fetchJsonSimpleCors(
+        `https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=${spec.tsdbId}`,
+        9500
+      ).catch(() => null);
+      const pastRes = await fetchJsonSimpleCors(
+        `https://www.thesportsdb.com/api/v1/json/123/eventspastleague.php?id=${spec.tsdbId}`,
+        9500
+      ).catch(() => null);
+      const seasonRes = needSeason
+        ? await fetchJsonSimpleCors(
+            `https://www.thesportsdb.com/api/v1/json/123/eventsseason.php?id=${spec.tsdbId}&s=${year}`,
+            9500
+          ).catch(() => null)
+        : { events: cachedSeason?.events || [] };
+      if (Array.isArray(seasonRes?.events) && seasonRes.events.length > 0 && needSeason) {
+        directTsdbSeasonCache.set(spec.key, { events: seasonRes.events, fetchedAt: Date.now() });
+      }
+      const teamsRes =
+        needTeams && spec.tsdbLeagueName
+          ? await fetchJsonSimpleCors(
+              `https://www.thesportsdb.com/api/v1/json/123/search_all_teams.php?l=${encodeURIComponent(spec.tsdbLeagueName)}`,
+              9500
+            ).catch(() => null)
+          : null;
+
+      if (teamsRes || (Array.isArray(seasonRes?.events) && seasonRes.events.length > 0) || nextRes || pastRes) {
+        succeededCount++;
+      }
+
+      const teamSet = new Set<string>(cachedTeams?.teams || []);
       for (const t of teamsRes?.teams || []) {
         const name = String(t?.strTeam || '').trim();
         if (name) teamSet.add(name);
       }
-      for (const ev of seasonRes?.events || []) {
+      const effectiveSeasonEvents = Array.isArray(seasonRes?.events) ? seasonRes.events : (cachedSeason?.events || []);
+      for (const ev of effectiveSeasonEvents) {
         if (ev?.strHomeTeam) teamSet.add(String(ev.strHomeTeam).trim());
         if (ev?.strAwayTeam) teamSet.add(String(ev.strAwayTeam).trim());
       }
@@ -459,7 +521,7 @@ export async function fetchOfficialFootballDirectFallback(options?: {
       const maxDateStr = new Date(nowMmtMs + daysAhead * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
       const eventMap = new Map<string, any>();
-      for (const ev of [...(nextRes?.events || []), ...(pastRes?.events || []), ...(seasonRes?.events || [])]) {
+      for (const ev of [...(nextRes?.events || []), ...(pastRes?.events || []), ...effectiveSeasonEvents]) {
         if (!ev?.idEvent) continue;
         const d = String(ev.dateEvent || '').slice(0, 10);
         const fromNextOrPast =
@@ -480,6 +542,11 @@ export async function fetchOfficialFootballDirectFallback(options?: {
         }
       }
 
+      const teams = Array.from(teamSet).sort((a, b) => a.localeCompare(b));
+      if (teams.length > 0) {
+        directTeamsCache.set(spec.key, { teams, fetchedAt: Date.now() });
+      }
+
       return {
         league: {
           id: spec.id,
@@ -488,7 +555,7 @@ export async function fetchOfficialFootballDirectFallback(options?: {
           shortName: spec.shortName,
           myanmarName: spec.myanmarName,
           region: spec.region,
-          teams: Array.from(teamSet).sort((a, b) => a.localeCompare(b)),
+          teams,
           source: 'TheSportsDB Official Direct Feed',
           matchCount: matches.length
         } as ClientSyncedLeaguePayload,
@@ -505,7 +572,7 @@ export async function fetchOfficialFootballDirectFallback(options?: {
           shortName: spec.shortName,
           myanmarName: spec.myanmarName,
           region: spec.region,
-          teams: [],
+          teams: directTeamsCache.get(spec.key)?.teams || [],
           source: spec.espnSlug ? 'ESPN Official Direct Feed' : 'TheSportsDB Official Direct Feed',
           matchCount: 0,
           error: msg

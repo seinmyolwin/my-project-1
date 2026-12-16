@@ -1341,11 +1341,18 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         params.set('daysAhead', String(cfg.daysAhead || 4));
         if (opts?.forceRefresh) params.set('refresh', '1');
 
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          throw new Error('အင်တာနက် ချိတ်ဆက်မှု မရှိပါ (Offline)');
+        }
+
         let data: any = null;
         let backendErrorMsg = '';
+        const backendController = new AbortController();
+        const backendTimer = setTimeout(() => backendController.abort(), 15000);
         try {
           const resp = await fetch(`/api/football/live?${params.toString()}`, {
-            cache: 'no-store'
+            cache: 'no-store',
+            signal: backendController.signal
           });
           const contentType = resp.headers.get('content-type') || '';
           if (resp.ok && contentType.includes('application/json')) {
@@ -1365,6 +1372,8 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
         } catch (fetchErr: any) {
           backendErrorMsg = fetchErr?.message || 'Network error';
+        } finally {
+          clearTimeout(backendTimer);
         }
 
         if (!data) {

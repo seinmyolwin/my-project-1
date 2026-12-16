@@ -179,9 +179,16 @@ export const OFFICIAL_FOOTBALL_LEAGUES: OfficialLeagueSpec[] = [
 
 const MMT_OFFSET_MS = 6.5 * 60 * 60 * 1000;
 const TEAMS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const TSDB_SEASON_CACHE_TTL_MS = 30 * 60 * 1000;
 const PAYLOAD_CACHE_TTL_MS = 45 * 1000;
 
+const ESPN_HOSTS = [
+  'https://site.api.espn.com',
+  'https://site.web.api.espn.com'
+];
+
 const teamsCache = new Map<string, { teams: string[]; fetchedAt: number }>();
+const tsdbSeasonCache = new Map<string, { events: any[]; fetchedAt: number }>();
 const payloadCache = new Map<string, { payload: LiveFootballPayload; fetchedAt: number }>();
 const inFlightRequests = new Map<string, Promise<LiveFootballPayload>>();
 
@@ -268,7 +275,7 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<any> {
+async function fetchJsonWithTimeout(url: string, timeoutMs = 7500): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -282,10 +289,27 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<any>
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} from ${url}`);
     }
-    return await res.json();
+    const text = await res.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error(`Invalid JSON from ${url}`);
+    }
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchEspnPath(pathAndQuery: string, timeoutMs = 7500): Promise<any> {
+  let lastErr: any;
+  for (const host of ESPN_HOSTS) {
+    try {
+      return await fetchJsonWithTimeout(`${host}${pathAndQuery}`, timeoutMs);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error(`ESPN fetch failed for ${pathAndQuery}`);
 }
 
 async function fetchEspnLeagueTeams(spec: OfficialLeagueSpec, forceRefresh: boolean): Promise<string[]> {
@@ -295,8 +319,8 @@ async function fetchEspnLeagueTeams(spec: OfficialLeagueSpec, forceRefresh: bool
     return cached.teams;
   }
 
-  const data = await fetchJsonWithTimeout(
-    `https://site.api.espn.com/apis/site/v2/sports/soccer/${spec.espnSlug}/teams?limit=100`
+  const data = await fetchEspnPath(
+    `/apis/site/v2/sports/soccer/${spec.espnSlug}/teams?limit=100`
   );
   const rawTeams: any[] = data?.sports?.[0]?.leagues?.[0]?.teams || [];
   const set = new Set<string>();
@@ -439,27 +463,28 @@ async function fetchEspnLeagueData(
   spec: OfficialLeagueSpec,
   dateCompactList: string[],
   forceRefresh: boolean
-): Promise<{ league: SyncedLeaguePayload; matches: SyncedMatchPayload[]; warning?: string }> {
+): Promise<{ league: SyncedLeaguePayload; matches: SyncedMatchPayload[]; warning?: string; ok: boolean }> {
   const teamsPromise = fetchEspnLeagueTeams(spec, forceRefresh).catch((err) => {
     return { err: err?.message || 'Teams fetch failed' };
   });
 
-  // Fetch default scoreboard (current matchday) + target rolling dates
-  const urls = [
-    `https://site.api.espn.com/apis/site/v2/sports/soccer/${spec.espnSlug}/scoreboard`,
+  // Fetch default scoreboard (current matchday) + target rolling dates with multi-host fallback
+  const paths = [
+    `/apis/site/v2/sports/soccer/${spec.espnSlug}/scoreboard`,
     ...dateCompactList.map(
-      (d) => `https://site.api.espn.com/apis/site/v2/sports/soccer/${spec.espnSlug}/scoreboard?dates=${d}`
+      (d) => `/apis/site/v2/sports/soccer/${spec.espnSlug}/scoreboard?dates=${d}`
     )
   ];
 
-  const boardResults = await mapWithConcurrency(urls, 4, async (url) => {
+  const boardResults = await mapWithConcurrency(paths, 3, async (pathStr) => {
     try {
-      return await fetchJsonWithTimeout(url, 5000);
+      return await fetchEspnPath(pathStr, 7000);
     } catch {
       return null;
     }
   });
 
+  const anyBoardOk = boardResults.some((b) => b !== null);
   const eventsById = new Map<string, any>();
   for (const board of boardResults) {
     const events: any[] = Array.isArray(board?.events) ? board.events : [];
@@ -486,8 +511,12 @@ async function fetchEspnLeagueData(
     teamsResult.forEach((t) => discoveredTeams.add(t));
     teams = Array.from(discoveredTeams).sort((a, b) => a.localeCompare(b));
   } else {
+    const staleTeams = teamsCache.get(spec.key)?.teams || [];
+    staleTeams.forEach((t) => discoveredTeams.add(t));
     teams = Array.from(discoveredTeams).sort((a, b) => a.localeCompare(b));
-    warning = `${spec.name}: ${(teamsResult as any)?.err || 'Teams partial'}`;
+    if (!anyBoardOk) {
+      warning = `${spec.name}: ${(teamsResult as any)?.err || 'Upstream unreachable'}`;
+    }
   }
 
   return {
@@ -504,7 +533,8 @@ async function fetchEspnLeagueData(
       error: warning
     },
     matches,
-    warning
+    warning,
+    ok: anyBoardOk || Array.isArray(teamsResult)
   };
 }
 
@@ -566,34 +596,53 @@ async function fetchKLeagueData(
   daysBack: number,
   daysAhead: number,
   forceRefresh: boolean
-): Promise<{ league: SyncedLeaguePayload; matches: SyncedMatchPayload[]; warning?: string }> {
+): Promise<{ league: SyncedLeaguePayload; matches: SyncedMatchPayload[]; warning?: string; ok: boolean }> {
   const year = new Date(Date.now() + MMT_OFFSET_MS).getUTCFullYear();
   const cachedTeams = teamsCache.get(spec.key);
   const needTeams = forceRefresh || !cachedTeams || Date.now() - cachedTeams.fetchedAt >= TEAMS_CACHE_TTL_MS;
+  const cachedSeason = tsdbSeasonCache.get(spec.key);
+  const needSeason = !cachedSeason || Date.now() - cachedSeason.fetchedAt >= TSDB_SEASON_CACHE_TTL_MS;
 
-  const [teamsRes, seasonRes, nextRes, pastRes] = await Promise.all([
-    needTeams && spec.tsdbLeagueName
-      ? fetchJsonWithTimeout(
-          `https://www.thesportsdb.com/api/v1/json/123/search_all_teams.php?l=${encodeURIComponent(spec.tsdbLeagueName)}`
-        ).catch(() => null)
-      : Promise.resolve(null),
+  // Query TheSportsDB gently (sequentially for optional endpoints) to avoid 429 rate-limit bursts
+  const [nextRes, pastRes] = await Promise.all([
     fetchJsonWithTimeout(
-      `https://www.thesportsdb.com/api/v1/json/123/eventsseason.php?id=${spec.tsdbId}&s=${year}`
+      `https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=${spec.tsdbId}`,
+      7500
     ).catch(() => null),
     fetchJsonWithTimeout(
-      `https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=${spec.tsdbId}`
-    ).catch(() => null),
-    fetchJsonWithTimeout(
-      `https://www.thesportsdb.com/api/v1/json/123/eventspastleague.php?id=${spec.tsdbId}`
+      `https://www.thesportsdb.com/api/v1/json/123/eventspastleague.php?id=${spec.tsdbId}`,
+      7500
     ).catch(() => null)
   ]);
+
+  const seasonRes = needSeason
+    ? await fetchJsonWithTimeout(
+        `https://www.thesportsdb.com/api/v1/json/123/eventsseason.php?id=${spec.tsdbId}&s=${year}`,
+        7500
+      ).catch(() => null)
+    : { events: cachedSeason?.events || [] };
+
+  if (Array.isArray(seasonRes?.events) && seasonRes.events.length > 0 && needSeason) {
+    tsdbSeasonCache.set(spec.key, { events: seasonRes.events, fetchedAt: Date.now() });
+  }
+
+  const teamsRes =
+    needTeams && spec.tsdbLeagueName
+      ? await fetchJsonWithTimeout(
+          `https://www.thesportsdb.com/api/v1/json/123/search_all_teams.php?l=${encodeURIComponent(spec.tsdbLeagueName)}`,
+          7500
+        ).catch(() => null)
+      : null;
+
+  const anyOk = Boolean(nextRes || pastRes || (Array.isArray(seasonRes?.events) && seasonRes.events.length > 0) || teamsRes);
 
   const teamSet = new Set<string>(cachedTeams?.teams || []);
   for (const t of teamsRes?.teams || []) {
     const name = String(t?.strTeam || '').trim();
     if (name) teamSet.add(name);
   }
-  for (const ev of seasonRes?.events || []) {
+  const effectiveSeasonEvents = Array.isArray(seasonRes?.events) ? seasonRes.events : (cachedSeason?.events || []);
+  for (const ev of effectiveSeasonEvents) {
     if (ev?.strHomeTeam) teamSet.add(String(ev.strHomeTeam).trim());
     if (ev?.strAwayTeam) teamSet.add(String(ev.strAwayTeam).trim());
   }
@@ -603,10 +652,9 @@ async function fetchKLeagueData(
   const maxDateStr = new Date(nowMmtMs + daysAhead * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
   const eventMap = new Map<string, any>();
-  for (const ev of [...(nextRes?.events || []), ...(pastRes?.events || []), ...(seasonRes?.events || [])]) {
+  for (const ev of [...(nextRes?.events || []), ...(pastRes?.events || []), ...effectiveSeasonEvents]) {
     if (!ev?.idEvent) continue;
     const d = String(ev.dateEvent || '').slice(0, 10);
-    // Keep events inside rolling window OR from next/past endpoints
     const fromNextOrPast =
       (nextRes?.events || []).some((n: any) => n?.idEvent === ev.idEvent) ||
       (pastRes?.events || []).some((p: any) => p?.idEvent === ev.idEvent);
@@ -642,7 +690,8 @@ async function fetchKLeagueData(
       source: 'TheSportsDB Official Feed',
       matchCount: matches.length
     },
-    matches
+    matches,
+    ok: anyOk
   };
 }
 
@@ -678,7 +727,7 @@ export async function fetchOfficialFootballFeed(options?: {
     const dateCompactList = getMyanmarDateCompactList(daysBack, daysAhead);
     const warnings: string[] = [];
 
-    const results = await mapWithConcurrency(effectiveSpecs, 4, async (spec) => {
+    const results = await mapWithConcurrency(effectiveSpecs, 3, async (spec) => {
       try {
         if (spec.espnSlug) {
           return await fetchEspnLeagueData(spec, dateCompactList, forceRefresh);
@@ -701,10 +750,19 @@ export async function fetchOfficialFootballFeed(options?: {
             error: msg
           },
           matches: [] as SyncedMatchPayload[],
-          warning: msg
+          warning: msg,
+          ok: false
         };
       }
     });
+
+    const anyUpstreamOk = results.some((r) => r.ok);
+    if (!anyUpstreamOk) {
+      if (cached?.payload) {
+        return cached.payload;
+      }
+      throw new Error('Upstream football feeds temporarily unreachable');
+    }
 
     const leagues: SyncedLeaguePayload[] = [];
     const matchMap = new Map<string, SyncedMatchPayload>();

@@ -16,6 +16,18 @@
       "destination": "/api/parse-chat-text.ts"
     },
     {
+      "source": "/api/football/live",
+      "destination": "/api/football/live.ts"
+    },
+    {
+      "source": "/api/football/leagues",
+      "destination": "/api/football/leagues.ts"
+    },
+    {
+      "source": "/api/2d/live",
+      "destination": "/api/2d/live.ts"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index.ts"
     },
