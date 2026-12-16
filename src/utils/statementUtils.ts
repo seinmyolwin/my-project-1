@@ -225,9 +225,7 @@ export function getResolvedVoucherCommission(params: {
   if (resolved.isExplicit) {
     return {
       rate: resolved.rate,
-      amount: resolved.rate > 0
-        ? (params.mode === '3d' ? safeRound((gross * resolved.rate) / 100) : Math.round((gross * resolved.rate) / 100))
-        : 0,
+      amount: resolved.rate > 0 ? safeRound((gross * resolved.rate) / 100) : 0,
       isExplicit: true,
       gross
     };
@@ -269,12 +267,12 @@ export function getResolvedVoucherCommission(params: {
       typeof v.discountPercent === 'number' && v.discountPercent > 0
         ? v.discountPercent
         : params.defaultDownlineRate;
-    return { rate: pct, amount: v.discountAmount, isExplicit: false, gross };
+    return { rate: pct, amount: safeRound(v.discountAmount), isExplicit: false, gross };
   }
   if (typeof v.discountPercent === 'number' && v.discountPercent > 0) {
     return {
       rate: v.discountPercent,
-      amount: Math.round((gross * v.discountPercent) / 100),
+      amount: safeRound((gross * v.discountPercent) / 100),
       isExplicit: false,
       gross
     };
@@ -282,7 +280,7 @@ export function getResolvedVoucherCommission(params: {
   const fallbackRate = params.defaultDownlineRate || 0;
   return {
     rate: fallbackRate,
-    amount: fallbackRate > 0 ? Math.round((gross * fallbackRate) / 100) : 0,
+    amount: fallbackRate > 0 ? safeRound((gross * fallbackRate) / 100) : 0,
     isExplicit: false,
     gross
   };
@@ -341,9 +339,7 @@ export function getResolvedForwardCommission(params: {
   if (resolved.isExplicit) {
     return {
       rate: resolved.rate,
-      amount: resolved.rate > 0
-        ? (params.mode === '3d' ? safeRound((amt * resolved.rate) / 100) : Math.round((amt * resolved.rate) / 100))
-        : 0,
+      amount: resolved.rate > 0 ? safeRound((amt * resolved.rate) / 100) : 0,
       isExplicit: true
     };
   }
@@ -370,23 +366,23 @@ export function getResolvedForwardCommission(params: {
   // 2D or Football fallback when no explicit per-dealer rate is set
   if (typeof f.commissionAmount === 'number' && f.commissionAmount > 0) {
     const rate = typeof f.commissionRate === 'number' ? f.commissionRate : params.defaultUplineRate;
-    return { rate, amount: f.commissionAmount, isExplicit: false };
+    return { rate, amount: safeRound(f.commissionAmount), isExplicit: false };
   }
   if (typeof f.commissionRate === 'number' && f.commissionRate > 0) {
     return {
       rate: f.commissionRate,
-      amount: Math.round((amt * f.commissionRate) / 100),
+      amount: safeRound((amt * f.commissionRate) / 100),
       isExplicit: false
     };
   }
   if (typeof f.commissionRate !== 'number' && params.defaultUplineRate > 0) {
     return {
       rate: params.defaultUplineRate,
-      amount: Math.round((amt * params.defaultUplineRate) / 100),
+      amount: safeRound((amt * params.defaultUplineRate) / 100),
       isExplicit: false
     };
   }
-  return { rate: 0, amount: f.commissionAmount || 0, isExplicit: false };
+  return { rate: 0, amount: safeRound(f.commissionAmount || 0), isExplicit: false };
 }
 
 /**

@@ -27,8 +27,10 @@ import { playTapSound, playWarningSound, playAddSound, playSuccessSound, playDel
 import { printVoucherSlip } from '../utils/printUtils';
 import { generateUUID } from '../utils/restorePoints';
 import {
+  COMMISSION_UPDATED_EVENT,
   getUplineCommission,
   getUplineCommissionRates,
+  resolveUplineCommissionRate,
   setUplineCommissionRates
 } from '../utils/commissionUtils';
 
@@ -85,23 +87,36 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
   });
 
   // Form State
+  const roundKey3D = activeRound?.id ? `3d-${activeRound.id}` : undefined;
   const [masterAgentName, setMasterAgentName] = useState(settings.defaultMasterAgentName || '');
   const [masterAgentPhone, setMasterAgentPhone] = useState(settings.defaultMasterAgentPhone || '');
   const [commissionRate, setCommissionRate] = useState<number>(() =>
-    getUplineCommission(settings.defaultMasterAgentName || '', settings.defaultCommissionRate ?? 0, '3d')
+    resolveUplineCommissionRate({
+      mode: '3d',
+      roundKey: activeRound?.id ? `3d-${activeRound.id}` : undefined,
+      masterAgentName: settings.defaultMasterAgentName || '',
+      defaultRate: settings.defaultCommissionRate ?? 0
+    }).rate
   );
   const [notes, setNotes] = useState('');
   const [savedDefaultSuccess, setSavedDefaultSuccess] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
-    const savedRate = getUplineCommission(
-      masterAgentName || settings.defaultMasterAgentName || '',
-      settings.defaultCommissionRate ?? 0,
-      '3d'
-    );
-    setCommissionRate(savedRate);
-  }, [settings.defaultCommissionRate, isOpen]);
+    const syncRate = () => {
+      setCommissionRate(
+        resolveUplineCommissionRate({
+          mode: '3d',
+          roundKey: roundKey3D,
+          masterAgentName: masterAgentName || settings.defaultMasterAgentName || '',
+          defaultRate: settings.defaultCommissionRate ?? 0
+        }).rate
+      );
+    };
+    syncRate();
+    window.addEventListener(COMMISSION_UPDATED_EVENT, syncRate);
+    return () => window.removeEventListener(COMMISSION_UPDATED_EVENT, syncRate);
+  }, [settings.defaultCommissionRate, settings.defaultMasterAgentName, isOpen, roundKey3D, masterAgentName]);
 
   // Draft items
   const [draftItems, setDraftItems] = useState<DraftForwardItem[]>([]);
@@ -734,10 +749,14 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
                     onChange={(e) => {
                       const nextName = e.target.value;
                       setMasterAgentName(nextName);
-                      const uplineMap = getUplineCommissionRates('3d');
-                      if (uplineMap[nextName.trim()] !== undefined) {
-                        setCommissionRate(uplineMap[nextName.trim()]);
-                      }
+                      setCommissionRate(
+                        resolveUplineCommissionRate({
+                          mode: '3d',
+                          roundKey: roundKey3D,
+                          masterAgentName: nextName,
+                          defaultRate: settings.defaultCommissionRate ?? 0
+                        }).rate
+                      );
                     }}
                     placeholder="ဒိုင်ကြီး အမည် ရိုက်ထည့်ပါ"
                     className="w-full h-9 px-3 bg-white rounded-xl border border-slate-300 font-bold text-slate-900 outline-none focus:border-indigo-500 shadow-2xs"

@@ -16,6 +16,11 @@ import { runReadOnlyDataIntegrityAudit } from './utils/dataIntegrityAudit';
 import { runPhonePurgeMigration, MIGRATION_FLAG_KEY } from './utils/migrationUtils';
 import { saveRawClip, readAllRawClips, getRawClips, clearAllRawClips } from './utils/rawClipsUtils';
 import {
+  setCustomerCommissionRates,
+  getCustomerCommissionRatesByMode,
+  getAllRoundCustomerCommissions,
+  resolveCustomerCommissionRate,
+  resolveUplineCommissionRate,
   setUplineCommissionRates,
   getUplineCommissionRates,
   setRoundCustomerCommissions,
@@ -73,6 +78,7 @@ import {
   generateStatementRecords,
   calculateThreeDSingleRoundStatement,
   calculateTwoDSingleRoundStatement,
+  getResolvedVoucherCommission,
   getLocalDateStr
 } from './utils/statementUtils';
 import { buildPeriodCloseReport } from './utils/periodCloseReportUtils';
@@ -2417,6 +2423,172 @@ async function runFullTestSuite() {
       stmt2DWin.retainedPayout === 0 &&
       stmt2DWin.netProfit === 400,
     '2D blocked full-forward win (45 @ 85x): turnover=10000, agentComm=800, fwdComm=1200, payout=850k, master=850k, netProfit=+400'
+  );
+
+  // ----------------------------------------------------
+  // SECTION 18: Single-Source Commission Hub Parity (3D / 2D / Football)
+  // ----------------------------------------------------
+  console.log('\n--- 18. Single-Source Commission Hub Parity (3D / 2D / Football) ---');
+
+  setCustomerCommissionRates({ 'မောင်မောင်': 10, 'သုည': 0 }, '2d');
+  setCustomerCommissionRates({ 'ကိုစိုး': 8 }, 'football');
+  setRoundCustomerCommissions('2d-r-comm-1', { 'မောင်မောင်': 12 });
+  setUplineCommissionRates({ 'ဒိုင်ကြီးA': 14, 'ဒိုင်သုည': 0 }, '2d');
+  setRoundUplineCommissions('2d-r-comm-1', { 'ဒိုင်ကြီးA': 16 });
+
+  const res2DRound = resolveCustomerCommissionRate({
+    mode: '2d',
+    roundKey: '2d-r-comm-1',
+    customerName: 'မောင်မောင်',
+    defaultRate: 5
+  });
+  const res2DGlobal = resolveCustomerCommissionRate({
+    mode: '2d',
+    roundKey: '2d-r-comm-other',
+    customerName: 'မောင်မောင်',
+    defaultRate: 5
+  });
+  const res2DZero = resolveCustomerCommissionRate({
+    mode: '2d',
+    roundKey: '2d-r-comm-1',
+    customerName: 'သုည',
+    defaultRate: 5
+  });
+  const res2DDefaultHub = resolveCustomerCommissionRate({
+    mode: '2d',
+    roundKey: '2d-r-comm-1',
+    customerName: 'အထွေထွေ',
+    defaultRate: 5
+  });
+  const resFBGlobal = resolveCustomerCommissionRate({
+    mode: 'football',
+    roundKey: 'football-2026-09-16',
+    customerName: 'ကိုစိုး',
+    defaultRate: 3
+  });
+  const resFBDefault = resolveCustomerCommissionRate({
+    mode: 'football',
+    roundKey: 'football-2026-09-16',
+    customerName: 'အထွေထွေ',
+    defaultRate: 3
+  });
+  const resUplineRound = resolveUplineCommissionRate({
+    mode: '2d',
+    roundKey: '2d-r-comm-1',
+    masterAgentName: 'ဒိုင်ကြီးA',
+    defaultRate: 10
+  });
+  const resUplineZero = resolveUplineCommissionRate({
+    mode: '2d',
+    roundKey: '2d-r-comm-1',
+    masterAgentName: 'ဒိုင်သုည',
+    defaultRate: 10
+  });
+  assert(
+    res2DRound.rate === 12 &&
+      res2DGlobal.rate === 10 &&
+      res2DZero.rate === 0 &&
+      res2DZero.isExplicit === true &&
+      res2DDefaultHub.rate === 5 &&
+      resFBGlobal.rate === 8 &&
+      resFBDefault.rate === 3 &&
+      resUplineRound.rate === 16 &&
+      resUplineZero.rate === 0 &&
+      resUplineZero.isExplicit === true,
+    'Hub commission resolution enforces Round > Mode-Customer > Mode-Default and preserves explicit 0% overrides'
+  );
+
+  const v2dSample: TwoDVoucher = {
+    id: 'v2d-hub-1',
+    roundId: 'r-comm-1',
+    voucherNo: '2D-H1',
+    customerName: 'မောင်မောင်',
+    items: [{ number: '12', amount: 10000, betType: 'straight' }],
+    subtotal: 10000,
+    discountPercent: 0,
+    discountAmount: 0,
+    netPayable: 10000,
+    createdAt: '2026-09-16T05:00:00.000Z',
+    isPaid: true,
+    status: 'active'
+  };
+  const v2dDefaultCust: TwoDVoucher = {
+    ...v2dSample,
+    id: 'v2d-hub-2',
+    voucherNo: '2D-H2',
+    customerName: 'လူသစ်'
+  };
+  const fbSlipSample: any = {
+    id: 'fb-hub-1',
+    roundDate: '2026-09-16',
+    slipNo: 'FB-H1',
+    customerName: 'ကိုစိုး',
+    slipType: 'body_single',
+    teamCount: 1,
+    selections: [],
+    stakeAmount: 20000,
+    discountPercent: 0,
+    discountAmount: 0,
+    netPayable: 20000,
+    combinedOdds: 1.95,
+    potentialPayout: 39000,
+    createdAt: '2026-09-16T12:00:00.000Z',
+    status: 'active'
+  };
+
+  const globalByModeTest = getCustomerCommissionRatesByMode();
+  const roundAllTest = getAllRoundCustomerCommissions();
+
+  const resolvedV2d = getResolvedVoucherCommission({
+    voucher: v2dSample,
+    mode: '2d',
+    roundKey: '2d-r-comm-1',
+    defaultDownlineRate: 5,
+    globalRatesByMode: globalByModeTest,
+    roundRates: roundAllTest
+  });
+  const resolvedFb = getResolvedVoucherCommission({
+    voucher: fbSlipSample,
+    mode: 'football',
+    roundKey: 'football-2026-09-16',
+    defaultDownlineRate: 3,
+    globalRatesByMode: globalByModeTest,
+    roundRates: roundAllTest
+  });
+  assert(
+    resolvedV2d.rate === 12 &&
+      resolvedV2d.amount === 1200 &&
+      resolvedFb.rate === 8 &&
+      resolvedFb.amount === 1600,
+    'getResolvedVoucherCommission resolves live Hub rates accurately for 2D (12% -> 1200) & Football (8% -> 1600)'
+  );
+
+  const excelRes = buildPeriodVouchersExcelRows({
+    mode: 'all',
+    startDate: '2026-09-15',
+    endDate: '2026-09-17',
+    rounds3D: [],
+    vouchers3D: [],
+    rounds2D: [{ id: 'r-comm-1', name: '2D Test', drawDate: '2026-09-16', session: 'morning', closingTime: '12:00', status: 'open', multiplier: 85, commissionRate: 10 }],
+    vouchers2D: [v2dSample, v2dDefaultCust],
+    slipsFB: [fbSlipSample],
+    defaultCustomerDiscount2D: 5,
+    defaultCustomerDiscountFB: 3
+  });
+  const row2DOverride = excelRes.rows.find((r) => r['ဘောင်ချာအမှတ်'] === '2D-H1');
+  const row2DDefault = excelRes.rows.find((r) => r['ဘောင်ချာအမှတ်'] === '2D-H2');
+  const rowFBOverride = excelRes.rows.find((r) => r['ဘောင်ချာအမှတ်'] === 'FB-H1');
+  assert(
+    row2DOverride?.['မူလထိုးကြေး (ကျပ်)'] === 10000 &&
+      row2DOverride?.['အောက်လက်ကော်မရှင် (ကျပ်)'] === 1200 &&
+      row2DOverride?.['အမှန်ပေးငွေ (ကျပ်)'] === 8800 &&
+      row2DDefault?.['မူလထိုးကြေး (ကျပ်)'] === 10000 &&
+      row2DDefault?.['အောက်လက်ကော်မရှင် (ကျပ်)'] === 500 &&
+      row2DDefault?.['အမှန်ပေးငွေ (ကျပ်)'] === 9500 &&
+      rowFBOverride?.['မူလထိုးကြေး (ကျပ်)'] === 20000 &&
+      rowFBOverride?.['အောက်လက်ကော်မရှင် (ကျပ်)'] === 1600 &&
+      rowFBOverride?.['အမှန်ပေးငွေ (ကျပ်)'] === 18400,
+    'buildPeriodVouchersExcelRows resolves live Hub overrides and default fallback rates for 2D & Football'
   );
 
   console.log(`\n====================================================`);

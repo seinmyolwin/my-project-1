@@ -17,7 +17,6 @@ import {
   Sliders,
   Layers,
   Activity,
-  Edit3,
   MessageSquare,
   Lock,
   Bot,
@@ -58,13 +57,13 @@ interface HeaderProps {
   onOpenHelp: () => void;
   onOpenStatements?: () => void;
   onOpenPreviousResults?: () => void;
-  onOpenTitleModal?: () => void;
   onOpenTelegramHub?: () => void;
   onOpenCommandRules?: () => void;
   onLockApp?: () => void;
   onOpenRawClipsModal?: () => void;
   onOpenViberPopup?: () => void;
   isViberPopupActive?: boolean;
+  isSettingsActive?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -81,13 +80,13 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenHelp,
   onOpenStatements,
   onOpenPreviousResults,
-  onOpenTitleModal,
   onOpenTelegramHub,
   onOpenCommandRules,
   onLockApp,
   onOpenRawClipsModal,
   onOpenViberPopup,
-  isViberPopupActive
+  isViberPopupActive,
+  isSettingsActive = false
 }) => {
   // Contexts
   const lottery3D = useLottery();
@@ -222,7 +221,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="max-w-7xl mx-auto flex items-center justify-between gap-1.5 sm:gap-2">
               {/* Left Zone: Mode Switcher + Secondary Channels (scrollable on tiny screens) */}
               <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
-                {/* Multi-Bookie Dealer Mode Switcher Tabs */}
+                {/* Multi-Bookie Dealer Mode Switcher Tabs + Full Settings Tab */}
                 <div className="flex items-center gap-1 p-0.5 sm:p-1 bg-slate-800/90 rounded-2xl border border-slate-700 shrink-0">
                   {enabledModes['3d'] && (
                     <button
@@ -232,7 +231,7 @@ export const Header: React.FC<HeaderProps> = ({
                         setActiveTab('sales');
                       }}
                       className={`px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1 sm:gap-1.5 cursor-pointer ${
-                        dealerMode === '3d'
+                        !isSettingsActive && dealerMode === '3d'
                           ? 'bg-indigo-600 text-white shadow-md ring-2 ring-indigo-400/40'
                           : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
                       }`}
@@ -250,7 +249,7 @@ export const Header: React.FC<HeaderProps> = ({
                         setActiveTab('sales');
                       }}
                       className={`px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1 sm:gap-1.5 cursor-pointer ${
-                        dealerMode === '2d'
+                        !isSettingsActive && dealerMode === '2d'
                           ? 'bg-teal-600 text-white shadow-md ring-2 ring-teal-400/40'
                           : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
                       }`}
@@ -268,7 +267,7 @@ export const Header: React.FC<HeaderProps> = ({
                         setActiveTab('fixtures');
                       }}
                       className={`px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1 sm:gap-1.5 cursor-pointer ${
-                        dealerMode === 'football'
+                        !isSettingsActive && dealerMode === 'football'
                           ? 'bg-emerald-600 text-white shadow-md ring-2 ring-emerald-400/40'
                           : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
                       }`}
@@ -277,6 +276,21 @@ export const Header: React.FC<HeaderProps> = ({
                       <span>{isMyanmar ? 'ပစ်တိုင်းထောင်' : '3'}</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className={`px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1 sm:gap-1.5 cursor-pointer ${
+                      isSettingsActive
+                        ? 'bg-amber-400 text-slate-950 shadow-md ring-2 ring-amber-300/60'
+                        : 'text-slate-200 hover:text-white hover:bg-slate-700/70'
+                    }`}
+                    title="ဆက်တင် (အပြည့်အဝ ဖွင့်ရန်)"
+                  >
+                    <Settings className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isMyanmar ? 'ဆက်တင်' : 'Settings'}</span>
+                    {!isSettingsActive && <Lock className="w-2.5 h-2.5 opacity-75 shrink-0" />}
+                  </button>
                 </div>
 
                 {/* Previous Results Ticker & Action Buttons */}
@@ -414,7 +428,8 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Mode Sub-Banner with Brand, Round Switcher & Mini Stats */}
+          {/* Mode Sub-Banner with Brand, Round Switcher & Mini Stats (Hidden when Settings full-screen tab is open) */}
+          {!isSettingsActive && (
           <div className="max-w-7xl mx-auto px-2 sm:px-6 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2">
             {/* Brand & Round info */}
             <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
@@ -425,17 +440,6 @@ export const Header: React.FC<HeaderProps> = ({
                     <h1 className="text-sm sm:text-base font-black tracking-tight text-slate-900">
                       {shopName}
                     </h1>
-
-                    {onOpenTitleModal && (
-                      <button
-                        type="button"
-                        onClick={onOpenTitleModal}
-                        className="p-1 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-slate-100 transition-colors cursor-pointer"
-                        title="ဆိုင်အမည် ပြောင်းမည်"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </div>
                   <p className="text-[11px] text-slate-500 font-bold">
                     {dealerMode === '3d'
@@ -719,17 +723,6 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="hidden sm:inline">{isMyanmar ? 'ရှင်းတမ်း' : 'Statements'}</span>
                 </button>
 
-                {/* Settings with Lock Badge (Contains Limits, Statements, Excel & Security) */}
-                <button
-                  onClick={onOpenSettings}
-                  className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl transition-all shadow-xs cursor-pointer active:scale-95"
-                  title="ဆက်တင် (ကန့်သတ်ချက်၊ စာရင်းရှင်းတမ်း၊ Excel ထုတ်ရန် နှင့် Password)"
-                >
-                  <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  <span className="hidden sm:inline">{isMyanmar ? 'ဆက်တင်' : 'Settings'}</span>
-                  <Lock className="w-2.5 h-2.5 opacity-70" />
-                </button>
-
                 {/* Help */}
                 <button
                   onClick={onOpenHelp}
@@ -754,14 +747,16 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             </div>
           </div>
+          )}
         </>
       )}
 
-      {/* Mode-Specific Navigation Tabs */}
+      {/* Mode-Specific Navigation Tabs (Hidden when Settings full-screen tab is active and header is expanded) */}
+      {(!isSettingsActive || isHeaderCollapsed) && (
       <div className="bg-slate-50/80 border-t border-slate-200 px-3 sm:px-6">
         <div className="max-w-7xl mx-auto flex items-center justify-between overflow-x-auto no-scrollbar">
           {/* Mode-Specific Navigation Tabs */}
-          {dealerMode === '3d' && (
+          {!isSettingsActive && dealerMode === '3d' && (
             <nav className="flex space-x-1 sm:space-x-2 py-1.5 overflow-x-auto no-scrollbar flex-1 min-w-0">
               <button
                 onClick={() => setActiveTab('sales')}
@@ -814,7 +809,7 @@ export const Header: React.FC<HeaderProps> = ({
             </nav>
           )}
 
-          {dealerMode === '2d' && (
+          {!isSettingsActive && dealerMode === '2d' && (
             <nav className="flex space-x-1 sm:space-x-2 py-1.5 overflow-x-auto no-scrollbar flex-1 min-w-0">
               <button
                 onClick={() => setActiveTab('sales')}
@@ -867,7 +862,7 @@ export const Header: React.FC<HeaderProps> = ({
             </nav>
           )}
 
-          {dealerMode === 'football' && (
+          {!isSettingsActive && dealerMode === 'football' && (
             <nav className="flex space-x-1 sm:space-x-2 py-1.5 overflow-x-auto no-scrollbar flex-1 min-w-0">
               <button
                 onClick={() => setActiveTab('fixtures')}
@@ -920,7 +915,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setActiveTab('sales');
                     }}
                     className={`px-2 py-0.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                      dealerMode === '3d'
+                      !isSettingsActive && dealerMode === '3d'
                         ? 'bg-indigo-600 text-white shadow-2xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
@@ -936,7 +931,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setActiveTab('sales');
                     }}
                     className={`px-2 py-0.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                      dealerMode === '2d'
+                      !isSettingsActive && dealerMode === '2d'
                         ? 'bg-teal-600 text-white shadow-2xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
@@ -952,7 +947,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setActiveTab('fixtures');
                     }}
                     className={`px-2 py-0.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                      dealerMode === 'football'
+                      !isSettingsActive && dealerMode === 'football'
                         ? 'bg-emerald-600 text-white shadow-2xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
@@ -960,6 +955,19 @@ export const Header: React.FC<HeaderProps> = ({
                     FB
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className={`px-2 py-0.5 rounded-lg text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
+                    isSettingsActive
+                      ? 'bg-amber-400 text-slate-950 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="ဆက်တင်"
+                >
+                  <Settings className="w-3 h-3" />
+                  <span>ဆက်တင်</span>
+                </button>
               </div>
             )}
 
@@ -1029,6 +1037,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
       </div>
+      )}
     </header>
   );
 };

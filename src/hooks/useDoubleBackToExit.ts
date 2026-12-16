@@ -17,6 +17,16 @@ export function useDoubleBackToExit({
   const lastBackTimeRef = useRef<number>(0);
   const toastTimerRef = useRef<any>(null);
 
+  const hasActiveModalRef = useRef(hasActiveModal);
+  const closeActiveModalRef = useRef(closeActiveModal);
+  const isSubTabRef = useRef(isSubTab);
+  const goToMainTabRef = useRef(goToMainTab);
+
+  hasActiveModalRef.current = hasActiveModal;
+  closeActiveModalRef.current = closeActiveModal;
+  isSubTabRef.current = isSubTab;
+  goToMainTabRef.current = goToMainTab;
+
   const safePushState = () => {
     try {
       window.history.pushState({ page: 'app-root' }, '', window.location.href);
@@ -26,22 +36,22 @@ export function useDoubleBackToExit({
   };
 
   useEffect(() => {
-    // Push an initial dummy history state to trap the back button
+    // Push an initial dummy history state once to trap the back button
     safePushState();
 
-    const handlePopState = (e: PopStateEvent) => {
+    const handlePopState = () => {
       const now = Date.now();
 
       // Case 1: Active modal is open -> Close the modal
-      if (hasActiveModal) {
-        closeActiveModal();
+      if (hasActiveModalRef.current) {
+        closeActiveModalRef.current();
         safePushState();
         return;
       }
 
       // Case 2: In a sub-tab (e.g. Ledger, Winning Payouts, Vouchers) -> Go back to Main Sales/Fixtures tab
-      if (isSubTab) {
-        goToMainTab();
+      if (isSubTabRef.current) {
+        goToMainTabRef.current();
         safePushState();
         return;
       }
@@ -70,7 +80,7 @@ export function useDoubleBackToExit({
       window.removeEventListener('popstate', handlePopState);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
-  }, [hasActiveModal, isSubTab, closeActiveModal, goToMainTab]);
+  }, []);
 
   return {
     showExitToast,

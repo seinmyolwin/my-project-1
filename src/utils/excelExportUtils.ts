@@ -17,8 +17,8 @@ import {
   getAllRoundCustomerCommissions,
   getCustomerCommissionRatesByMode
 } from './commissionUtils';
-import { getLocalDateString, toLocalDateKey } from './moneyUtils';
-import { resolveThreeDVoucherTotals, StatementRecord } from './statementUtils';
+import { getLocalDateString, safeRound, toLocalDateKey } from './moneyUtils';
+import { getResolvedVoucherCommission, resolveThreeDVoucherTotals, StatementRecord } from './statementUtils';
 
 export interface PeriodFilterInput {
   mode?: 'all' | '3d' | '2d' | 'football';
@@ -190,6 +190,8 @@ export function filterPeriodDataForExport(input: PeriodFilterInput): FilteredPer
 
 export interface PeriodVouchersExcelParams extends PeriodFilterInput {
   defaultCustomerDiscount3D?: number;
+  defaultCustomerDiscount2D?: number;
+  defaultCustomerDiscountFB?: number;
   filenameLabel?: string;
   writeFile?: boolean;
 }
@@ -198,12 +200,20 @@ export function buildPeriodVouchersExcelRows(params: PeriodVouchersExcelParams) 
   const filtered = filterPeriodDataForExport(params);
   const rows: Record<string, string | number>[] = [];
   let idx = 1;
+  const globalRatesByMode = getCustomerCommissionRatesByMode();
+  const roundRates = getAllRoundCustomerCommissions();
 
   filtered.vouchers2D.forEach(v => {
+    const resolved2D = getResolvedVoucherCommission({
+      voucher: v,
+      mode: '2d',
+      roundKey: v.roundId ? `2d-${v.roundId}` : undefined,
+      defaultDownlineRate: params.defaultCustomerDiscount2D ?? 0,
+      globalRatesByMode,
+      roundRates
+    });
+    const netPayable = Math.max(0, safeRound(resolved2D.gross - resolved2D.amount));
     const itemsStr = v.items?.map(it => `${it.number}=${it.amount}`).join(', ') || '-';
-    const gross = v.subtotal ?? v.items?.reduce((s, it) => s + (it.amount || 0), 0) ?? 0;
-    const discountAmount = v.discountAmount || 0;
-    const netPayable = v.netPayable ?? Math.max(0, gross - discountAmount);
     rows.push({
       'စဉ်': idx++,
       'လုပ်ငန်း': 'ဇီးကွက် (2D)',
@@ -211,23 +221,22 @@ export function buildPeriodVouchersExcelRows(params: PeriodVouchersExcelParams) 
       'ရက်စွဲ/အချိန်': formatLocalDateTimeForExcel(v.createdAt),
       'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
       'ထိုးဂဏန်းများ': itemsStr,
-      'မူလထိုးကြေး (ကျပ်)': gross,
-      'အောက်လက်ကော်မရှင် (ကျပ်)': discountAmount,
+      'မူလထိုးကြေး (ကျပ်)': resolved2D.gross,
+      'အောက်လက်ကော်မရှင် (ကျပ်)': resolved2D.amount,
       'အမှန်ပေးငွေ (ကျပ်)': netPayable,
       'ငွေရှင်းပြီးမှု': v.isPaid ? 'ရှင်းပြီး' : 'ကြွေးကျန်',
       'ပေါက်မဲ': v.items?.some(it => it.isWon) ? 'ပေါက်မဲရှိ' : '-'
     });
   });
 
-  const globalRates3D = getCustomerCommissionRatesByMode()['3d'] || {};
-  const roundRates3D = getAllRoundCustomerCommissions();
+  const globalRates3D = globalRatesByMode['3d'] || {};
   filtered.vouchers3D.forEach(v => {
     const totals = resolveThreeDVoucherTotals({
       voucher: v,
       roundId: v.roundId,
       defaultDownlineRate: params.defaultCustomerDiscount3D ?? 0,
       globalRates: globalRates3D,
-      roundRates: roundRates3D
+      roundRates
     });
     const itemsStr = v.items?.map(it => `${it.number}=${it.amount}${it.betType === 'rumble' ? 'R' : ''}`).join(', ') || '-';
     rows.push({
@@ -246,6 +255,16 @@ export function buildPeriodVouchersExcelRows(params: PeriodVouchersExcelParams) 
   });
 
   filtered.slipsFB.forEach(s => {
+    const roundDateKey = toLocalDateKey(s.roundDate) || toLocalDateKey(s.createdAt);
+    const resolvedFB = getResolvedVoucherCommission({
+      voucher: s,
+      mode: 'football',
+      roundKey: roundDateKey ? `football-${roundDateKey}` : undefined,
+      defaultDownlineRate: params.defaultCustomerDiscountFB ?? 0,
+      globalRatesByMode,
+      roundRates
+    });
+    const netPayable = Math.max(0, safeRound(resolvedFB.gross - resolvedFB.amount));
     const itemsStr = s.selections?.map(sel => `${sel.matchSummary || sel.matchId} (${sel.choiceLabel})`).join(' | ') || '-';
     rows.push({
       'စဉ်': idx++,
@@ -254,9 +273,9 @@ export function buildPeriodVouchersExcelRows(params: PeriodVouchersExcelParams) 
       'ရက်စွဲ/အချိန်': formatLocalDateTimeForExcel(s.createdAt || s.roundDate),
       'ဝယ်သူအမည်': s.customerName || 'အထွေထွေ',
       'ထိုးဂဏန်းများ': itemsStr,
-      'မူလထိုးကြေး (ကျပ်)': s.stakeAmount || 0,
-      'အောက်လက်ကော်မရှင် (ကျပ်)': s.discountAmount || 0,
-      'အမှန်ပေးငွေ (ကျပ်)': s.netPayable || 0,
+      'မူလထိုးကြေး (ကျပ်)': resolvedFB.gross,
+      'အောက်လက်ကော်မရှင် (ကျပ်)': resolvedFB.amount,
+      'အမှန်ပေးငွေ (ကျပ်)': netPayable,
       'ငွေရှင်းပြီးမှု': s.status === 'settled' ? 'ရှင်းပြီး' : 'ဖွင့်လှစ်ဆဲ',
       'ပေါက်မဲ': s.outcome === 'won' || s.outcome === 'half_won' ? 'ပေါက်မဲရှိ' : '-'
     });
@@ -417,10 +436,18 @@ export function exportModeVouchersExcel(
       };
     });
   } else {
+    const globalRatesByMode = getCustomerCommissionRatesByMode();
+    const roundRates = getAllRoundCustomerCommissions();
     data = (activeVouchers as TwoDVoucher[]).map((v, i) => {
-      const gross = v.subtotal ?? v.items?.reduce((s, it) => s + (it.amount || 0), 0) ?? 0;
-      const discountAmount = v.discountAmount || 0;
-      const netPayable = v.netPayable ?? Math.max(0, gross - discountAmount);
+      const resolved2D = getResolvedVoucherCommission({
+        voucher: v,
+        mode: '2d',
+        roundKey: v.roundId ? `2d-${v.roundId}` : undefined,
+        defaultDownlineRate: defaultCustomerDiscount3D,
+        globalRatesByMode,
+        roundRates
+      });
+      const netPayable = Math.max(0, safeRound(resolved2D.gross - resolved2D.amount));
       return {
         'စဉ်': i + 1,
         'လုပ်ငန်း': 'ဇီးကွက် (2D)',
@@ -428,8 +455,8 @@ export function exportModeVouchersExcel(
         'ရက်စွဲ/အချိန်': formatLocalDateTimeForExcel(v.createdAt),
         'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
         'ထိုးဂဏန်းများ': v.items?.map(it => `${it.number}=${it.amount}`).join(', ') || '-',
-        'မူလထိုးကြေး (ကျပ်)': gross,
-        'အောက်လက်ကော်မရှင် (ကျပ်)': discountAmount,
+        'မူလထိုးကြေး (ကျပ်)': resolved2D.gross,
+        'အောက်လက်ကော်မရှင် (ကျပ်)': resolved2D.amount,
         'အမှန်ပေးငွေ (ကျပ်)': netPayable,
         'ငွေရှင်းပြီးမှု': v.isPaid ? 'ရှင်းပြီး' : 'ကြွေးကျန်',
         'ပေါက်မဲ': v.items?.some(it => it.isWon) ? 'ပေါက်မဲရှိ' : '-'

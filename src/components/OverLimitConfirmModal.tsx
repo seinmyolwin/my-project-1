@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   AlertTriangle,
@@ -16,7 +16,8 @@ import { useLottery } from '../context/LotteryContext';
 import { useTwoDLottery } from '../context/TwoDLotteryContext';
 import { OverLimitItemInfo, OverLimitAction } from '../types';
 import { formatAmount } from '../utils/lotteryUtils';
-import { getUplineCommission, getUplineCommissionRates } from '../utils/commissionUtils';
+import { COMMISSION_UPDATED_EVENT, resolveUplineCommissionRate } from '../utils/commissionUtils';
+import { safeRound } from '../utils/moneyUtils';
 
 export type { OverLimitItemInfo, OverLimitAction } from '../types';
 
@@ -44,10 +45,13 @@ export const OverLimitConfirmModal: React.FC<OverLimitConfirmModalProps> = ({
   mode = '3d',
   onConfirm
 }) => {
-  const effectiveItems = overLimitItems || items || [];
-  const { settings: settings3D } = useLottery();
-  const { settings: settings2D } = useTwoDLottery();
+  const effectiveItems = useMemo(() => overLimitItems || items || [], [overLimitItems, items]);
+  const { settings: settings3D, activeRound: activeRound3D } = useLottery();
+  const { settings: settings2D, activeRound: activeRound2D } = useTwoDLottery();
   const settings = mode === '2d' ? settings2D : settings3D;
+  const roundKey = mode === '2d'
+    ? (activeRound2D?.id ? `2d-${activeRound2D.id}` : undefined)
+    : (activeRound3D?.id ? `3d-${activeRound3D.id}` : undefined);
   const isMyanmar = settings.language === 'my';
 
   const [decisions, setDecisions] = useState<OverLimitItemInfo[]>([]);
@@ -58,7 +62,12 @@ export const OverLimitConfirmModal: React.FC<OverLimitConfirmModalProps> = ({
     settings.defaultMasterAgentPhone || ''
   );
   const [commissionRate, setCommissionRate] = useState<number>(() =>
-    getUplineCommission(settings.defaultMasterAgentName || '', settings.defaultCommissionRate ?? 0, mode)
+    resolveUplineCommissionRate({
+      mode,
+      roundKey,
+      masterAgentName: settings.defaultMasterAgentName || '',
+      defaultRate: settings.defaultCommissionRate ?? 0
+    }).rate
   );
 
   useEffect(() => {
@@ -67,12 +76,37 @@ export const OverLimitConfirmModal: React.FC<OverLimitConfirmModalProps> = ({
     setMasterName(defaultName);
     setMasterPhone(settings.defaultMasterAgentPhone || '');
     setCommissionRate(
-      getUplineCommission(defaultName, settings.defaultCommissionRate ?? 0, mode)
+      resolveUplineCommissionRate({
+        mode,
+        roundKey,
+        masterAgentName: defaultName,
+        defaultRate: settings.defaultCommissionRate ?? 0
+      }).rate
     );
-  }, [settings.defaultMasterAgentName, settings.defaultMasterAgentPhone, settings.defaultCommissionRate, isOpen, mode]);
+  }, [settings.defaultMasterAgentName, settings.defaultMasterAgentPhone, settings.defaultCommissionRate, isOpen, mode, roundKey]);
 
   useEffect(() => {
-    if (effectiveItems && effectiveItems.length > 0) {
+    if (!isOpen) return;
+    const onCommUpdated = () => {
+      setCommissionRate(
+        resolveUplineCommissionRate({
+          mode,
+          roundKey,
+          masterAgentName: masterName || settings.defaultMasterAgentName || '',
+          defaultRate: settings.defaultCommissionRate ?? 0
+        }).rate
+      );
+    };
+    window.addEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    return () => window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+  }, [isOpen, mode, roundKey, masterName, settings.defaultMasterAgentName, settings.defaultCommissionRate]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setDecisions(prev => (prev.length === 0 ? prev : []));
+      return;
+    }
+    if (effectiveItems.length > 0) {
       // Default action is 'forward_excess' (safest dealer hedging)
       setDecisions(
         effectiveItems.map(item => ({
@@ -81,7 +115,7 @@ export const OverLimitConfirmModal: React.FC<OverLimitConfirmModalProps> = ({
         }))
       );
     }
-  }, [effectiveItems]);
+  }, [isOpen, effectiveItems]);
 
   if (!isOpen || effectiveItems.length === 0) return null;
 
@@ -116,7 +150,7 @@ export const OverLimitConfirmModal: React.FC<OverLimitConfirmModalProps> = ({
     }
   });
 
-  const estimatedCommission = Math.round((totalForwardedToMaster * commissionRate) / 100);
+  const estimatedCommission = safeRound((totalForwardedToMaster * commissionRate) / 100);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -213,10 +247,14 @@ export const OverLimitConfirmModal: React.FC<OverLimitConfirmModalProps> = ({
                     onChange={(e) => {
                       const nextName = e.target.value;
                       setMasterName(nextName);
-                      const uplineMap = getUplineCommissionRates(mode);
-                      if (uplineMap[nextName.trim()] !== undefined) {
-                        setCommissionRate(uplineMap[nextName.trim()]);
-                      }
+                      setCommissionRate(
+                        resolveUplineCommissionRate({
+                          mode,
+                          roundKey,
+                          masterAgentName: nextName,
+                          defaultRate: settings.defaultCommissionRate ?? 0
+                        }).rate
+                      );
                     }}
                     className="w-full bg-white border border-indigo-200 rounded-lg px-2.5 py-1.5 text-slate-900 font-medium outline-none focus:border-indigo-500 shadow-2xs"
                   />

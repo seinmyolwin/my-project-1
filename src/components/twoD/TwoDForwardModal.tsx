@@ -43,8 +43,10 @@ import { playTapSound, playWarningSound, playAddSound, playSuccessSound, playDel
 import { printVoucherSlip } from '../../utils/printUtils';
 import { generateUUID } from '../../utils/restorePoints';
 import {
+  COMMISSION_UPDATED_EVENT,
   getUplineCommission,
   getUplineCommissionRates,
+  resolveUplineCommissionRate,
   setUplineCommissionRates
 } from '../../utils/commissionUtils';
 
@@ -93,23 +95,36 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
     return Array.isArray(loaded) ? loaded : [];
   });
 
+  const roundKey2D = activeRound?.id ? `2d-${activeRound.id}` : undefined;
   const [masterAgentName, setMasterAgentName] = useState(cleanMasterAgentName(settings.defaultMasterAgentName) || '');
   const [masterAgentPhone, setMasterAgentPhone] = useState(settings.defaultMasterAgentPhone || '');
   const [commissionRate, setCommissionRate] = useState<number>(() =>
-    getUplineCommission(cleanMasterAgentName(settings.defaultMasterAgentName) || '', settings.defaultCommissionRate ?? 0, '2d')
+    resolveUplineCommissionRate({
+      mode: '2d',
+      roundKey: activeRound?.id ? `2d-${activeRound.id}` : undefined,
+      masterAgentName: cleanMasterAgentName(settings.defaultMasterAgentName) || '',
+      defaultRate: settings.defaultCommissionRate ?? 0
+    }).rate
   );
   const [notes, setNotes] = useState('');
   const [savedDefaultSuccess, setSavedDefaultSuccess] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
-    const savedRate = getUplineCommission(
-      masterAgentName || cleanMasterAgentName(settings.defaultMasterAgentName) || '',
-      settings.defaultCommissionRate ?? 0,
-      '2d'
-    );
-    setCommissionRate(savedRate);
-  }, [settings.defaultCommissionRate, isOpen]);
+    const syncRate = () => {
+      setCommissionRate(
+        resolveUplineCommissionRate({
+          mode: '2d',
+          roundKey: roundKey2D,
+          masterAgentName: masterAgentName || cleanMasterAgentName(settings.defaultMasterAgentName) || '',
+          defaultRate: settings.defaultCommissionRate ?? 0
+        }).rate
+      );
+    };
+    syncRate();
+    window.addEventListener(COMMISSION_UPDATED_EVENT, syncRate);
+    return () => window.removeEventListener(COMMISSION_UPDATED_EVENT, syncRate);
+  }, [settings.defaultCommissionRate, settings.defaultMasterAgentName, isOpen, roundKey2D, masterAgentName]);
 
   // Draft Forward Items (with selection and custom amounts)
   const [draftItems, setDraftItems] = useState<ForwardDraftItem[]>([]);
@@ -843,10 +858,14 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
                     onChange={(e) => {
                       const nextName = e.target.value;
                       setMasterAgentName(nextName);
-                      const uplineMap = getUplineCommissionRates('2d');
-                      if (uplineMap[nextName.trim()] !== undefined) {
-                        setCommissionRate(uplineMap[nextName.trim()]);
-                      }
+                      setCommissionRate(
+                        resolveUplineCommissionRate({
+                          mode: '2d',
+                          roundKey: roundKey2D,
+                          masterAgentName: nextName,
+                          defaultRate: settings.defaultCommissionRate ?? 0
+                        }).rate
+                      );
                     }}
                     onFocus={(e) => e.target.select()}
                     placeholder="ဒိုင် အမည် ရိုက်ထည့်ပါ"

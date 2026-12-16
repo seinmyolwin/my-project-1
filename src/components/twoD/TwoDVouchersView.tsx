@@ -29,6 +29,13 @@ import { cleanMasterAgentName } from '../../utils/storage';
 import { formatAmount } from '../../utils/lotteryUtils';
 import { printVoucherSlip } from '../../utils/printUtils';
 import { getRawClips, findRawClipForVoucher, RawBetClip } from '../../utils/rawClipsUtils';
+import { getResolvedVoucherCommission } from '../../utils/statementUtils';
+import { safeRound } from '../../utils/moneyUtils';
+import {
+  COMMISSION_UPDATED_EVENT,
+  getCustomerCommissionRatesByMode,
+  getAllRoundCustomerCommissions
+} from '../../utils/commissionUtils';
 
 interface TwoDVouchersViewProps {
   onOpenPrintVoucher?: (voucher: TwoDVoucher) => void;
@@ -84,12 +91,41 @@ export const TwoDVouchersView: React.FC<TwoDVouchersViewProps> = ({
   const [selectedForwardSlip, setSelectedForwardSlip] = useState<TwoDForwardSlip | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [rawClips, setRawClips] = useState<RawBetClip[]>(() => getRawClips());
+  const [commissionRevision, setCommissionRevision] = useState(0);
 
   useEffect(() => {
     const syncClips = () => setRawClips(getRawClips());
+    const onCommUpdated = () => setCommissionRevision((r) => r + 1);
     window.addEventListener('shwe_raw_clips_updated', syncClips);
-    return () => window.removeEventListener('shwe_raw_clips_updated', syncClips);
+    window.addEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    return () => {
+      window.removeEventListener('shwe_raw_clips_updated', syncClips);
+      window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    };
   }, []);
+
+  const { globalRatesByMode2D, roundRates2D } = useMemo(() => ({
+    globalRatesByMode2D: getCustomerCommissionRatesByMode(),
+    roundRates2D: getAllRoundCustomerCommissions()
+  }), [commissionRevision, activeRound?.id]);
+
+  const getResolved2DTotals = (v: TwoDVoucher) => {
+    const effectiveRoundId = v.roundId || activeRound?.id;
+    const resolved = getResolvedVoucherCommission({
+      voucher: v,
+      mode: '2d',
+      roundKey: effectiveRoundId ? `2d-${effectiveRoundId}` : undefined,
+      defaultDownlineRate: settings.defaultCustomerDiscount ?? 0,
+      globalRatesByMode: globalRatesByMode2D,
+      roundRates: roundRates2D
+    });
+    return {
+      gross: resolved.gross,
+      discountPercent: resolved.rate,
+      discountAmount: resolved.amount,
+      netPayable: Math.max(0, safeRound(resolved.gross - resolved.amount))
+    };
+  };
 
   useEffect(() => {
     if (focusedVoucher?.voucherNo) {
@@ -174,6 +210,7 @@ export const TwoDVouchersView: React.FC<TwoDVouchersViewProps> = ({
 
   // Copy text for Customer Voucher (SMS/Chat)
   const handleCopySlipText = (v: TwoDVoucher) => {
+    const totals = getResolved2DTotals(v);
     const lines = v.items
       .map(i => `${i.number} = ${formatAmount(i.amount, settings.currency)}`)
       .join('\n');
@@ -186,8 +223,8 @@ export const TwoDVouchersView: React.FC<TwoDVouchersViewProps> = ({
 --------------------------------
 ${lines}
 --------------------------------
-စုစုပေါင်း: ${formatAmount(v.subtotal, settings.currency)}
-${v.discountAmount > 0 ? `လျှော့ငွေ (${v.discountPercent}%): -${formatAmount(v.discountAmount, settings.currency)}\n` : ''}အသားတင် ကျသင့်ငွေ: ${formatAmount(v.netPayable, settings.currency)}
+စုစုပေါင်း: ${formatAmount(totals.gross, settings.currency)}
+${totals.discountAmount > 0 ? `လျှော့ငွေ (${totals.discountPercent}%): -${formatAmount(totals.discountAmount, settings.currency)}\n` : ''}အသားတင် ကျသင့်ငွေ: ${formatAmount(totals.netPayable, settings.currency)}
 
 ${settings.voucherFooterMessage || 'ကံကောင်းပါစေ - ကျေးဇူးတင်ပါသည်'}`;
 
@@ -222,7 +259,7 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
   // Summary counts
   const totalCustomerCount = activeRoundVouchers.length;
   const totalForwardCount = activeRoundForwardSlips.length;
-  const totalCustomerSales = activeRoundVouchers.reduce((acc, v) => acc + v.netPayable, 0);
+  const totalCustomerSales = activeRoundVouchers.reduce((acc, v) => acc + getResolved2DTotals(v).netPayable, 0);
   const totalForwardAmount = activeRoundForwardSlips.reduce((acc, s) => acc + s.totalAmount, 0);
 
   const handleForwardAllBets = () => {
@@ -598,7 +635,7 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
               </span>
             </div>
             <span className="text-[11px] text-slate-300 font-bold">
-              စုစုပေါင်းကျသင့်ငွေ: {formatAmount(filteredCustomerVouchers.reduce((a, v) => a + v.netPayable, 0), settings.currency)}
+              စုစုပေါင်းကျသင့်ငွေ: {formatAmount(filteredCustomerVouchers.reduce((a, v) => a + getResolved2DTotals(v).netPayable, 0), settings.currency)}
             </span>
           </div>
 
@@ -731,12 +768,24 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
                           {v.items.length} ကွက်
                         </span>
                       </td>
-                      <td className="p-3.5 text-right font-bold text-slate-700">
-                        {formatAmount(v.subtotal, settings.currency)}
-                      </td>
-                      <td className="p-3.5 text-right font-black text-slate-900 text-sm">
-                        {formatAmount(v.netPayable, settings.currency)}
-                      </td>
+                      {(() => {
+                        const totals = getResolved2DTotals(v);
+                        return (
+                          <>
+                            <td className="p-3.5 text-right font-bold text-slate-700">
+                              <div>{formatAmount(totals.gross, settings.currency)}</div>
+                              {totals.discountAmount > 0 && (
+                                <div className="text-[10px] text-emerald-700 font-bold">
+                                  -{formatAmount(totals.discountAmount, settings.currency)} ({totals.discountPercent}%)
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-3.5 text-right font-black text-slate-900 text-sm">
+                              {formatAmount(totals.netPayable, settings.currency)}
+                            </td>
+                          </>
+                        );
+                      })()}
                       <td className="p-3.5 text-slate-400 font-sans text-[11px]">
                         {new Date(v.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </td>
@@ -814,10 +863,10 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
                       စုစုပေါင်း (Total):
                     </td>
                     <td className="p-3.5 text-right font-bold text-slate-900">
-                      {formatAmount(filteredCustomerVouchers.reduce((s, v) => s + v.subtotal, 0), settings.currency)}
+                      {formatAmount(filteredCustomerVouchers.reduce((s, v) => s + getResolved2DTotals(v).gross, 0), settings.currency)}
                     </td>
                     <td className="p-3.5 text-right font-black text-emerald-700 text-sm">
-                      {formatAmount(filteredCustomerVouchers.reduce((s, v) => s + v.netPayable, 0), settings.currency)}
+                      {formatAmount(filteredCustomerVouchers.reduce((s, v) => s + getResolved2DTotals(v).netPayable, 0), settings.currency)}
                     </td>
                     <td colSpan={2} className="p-3.5"></td>
                   </tr>
@@ -1128,22 +1177,27 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
                 </div>
 
                 {/* Total Calculation Card */}
-                <div className="voucher-summary-block bg-teal-50/80 border border-teal-200 rounded-2xl p-3.5 space-y-1.5 text-xs font-mono">
-                  <div className="flex justify-between text-slate-600 font-medium">
-                    <span>စုစုပေါင်း ထိုးကြေး:</span>
-                    <span className="font-bold text-slate-800">{formatAmount(selectedVoucher.subtotal, settings.currency)}</span>
-                  </div>
-                  {selectedVoucher.discountAmount > 0 && (
-                    <div className="flex justify-between text-emerald-700 font-bold">
-                      <span>ကော်မရှင် / လျှော့ငွေ ({selectedVoucher.discountPercent}%):</span>
-                      <span>-{formatAmount(selectedVoucher.discountAmount, settings.currency)}</span>
+                {(() => {
+                  const totals = getResolved2DTotals(selectedVoucher);
+                  return (
+                    <div className="voucher-summary-block bg-teal-50/80 border border-teal-200 rounded-2xl p-3.5 space-y-1.5 text-xs font-mono">
+                      <div className="flex justify-between text-slate-600 font-medium">
+                        <span>စုစုပေါင်း ထိုးကြေး:</span>
+                        <span className="font-bold text-slate-800">{formatAmount(totals.gross, settings.currency)}</span>
+                      </div>
+                      {totals.discountAmount > 0 && (
+                        <div className="flex justify-between text-emerald-700 font-bold">
+                          <span>ကော်မရှင် / လျှော့ငွေ ({totals.discountPercent}%):</span>
+                          <span>-{formatAmount(totals.discountAmount, settings.currency)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between text-sm font-black text-slate-950 pt-1.5 border-t border-teal-200">
+                        <span>အသားတင် ပေးချေငွေ:</span>
+                        <span className="text-teal-800 font-black text-base">{formatAmount(totals.netPayable, settings.currency)}</span>
+                      </div>
                     </div>
-                  )}
-                  <div className="flex justify-between text-sm font-black text-slate-950 pt-1.5 border-t border-teal-200">
-                    <span>အသားတင် ပေးချေငွေ:</span>
-                    <span className="text-teal-800 font-black text-base">{formatAmount(selectedVoucher.netPayable, settings.currency)}</span>
-                  </div>
-                </div>
+                  );
+                })()}
               </div>
 
               {/* Action Buttons */}

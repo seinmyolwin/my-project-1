@@ -389,6 +389,9 @@ export interface FootballLeague {
   id: string;
   name: string;
   teams: string[];
+  officialKey?: string;
+  myanmarName?: string;
+  lastSyncedAt?: string;
 }
 
 export interface FootballMatch {
@@ -408,6 +411,10 @@ export interface FootballMatch {
   status: MatchResultStatus;
   isFeatured?: boolean;
   updatedAt?: string;
+  externalId?: string;
+  source?: 'manual' | 'official_api';
+  hasOfficialOdds?: boolean;
+  liveClock?: string;
 }
 
 export interface FootballBetSelection {
@@ -476,6 +483,7 @@ export interface FootballSettings {
   appName: string;
   shopName: string;
   shopPhone: string;
+  shopAddress?: string;
   currency: string;
   minMaungCount: number; // default 2
   maxMaungCount: number; // default 11

@@ -10,7 +10,9 @@ import {
   Search,
   Shield,
   Layers,
-  AlertCircle
+  AlertCircle,
+  RefreshCw,
+  Globe
 } from 'lucide-react';
 import { useFootball } from '../../context/FootballContext';
 
@@ -34,7 +36,9 @@ export const ManageLeaguesModal: React.FC<ManageLeaguesModalProps> = ({
     addTeamToLeague,
     updateTeamInLeague,
     deleteTeamFromLeague,
-    resetLeaguesToDefault
+    resetLeaguesToDefault,
+    isSyncingOfficial,
+    syncOfficialFootballData
   } = useFootball();
 
   const isMyanmar = settings.language === 'my';
@@ -501,15 +505,33 @@ export const ManageLeaguesModal: React.FC<ManageLeaguesModalProps> = ({
 
         {/* Modal Footer */}
         <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <button
-            type="button"
-            onClick={handleResetDefaults}
-            className="px-3 py-1.5 rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-200 flex items-center gap-1.5 font-bold transition-colors cursor-pointer"
-            title="စနစ်မူလ လိဂ်နှင့် အသင်းများကို ပြန်ထားမည်"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>{isMyanmar ? 'မူလလိဂ်/အသင်းများ ပြန်ထားမည်' : 'Reset to Defaults'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-200 flex items-center gap-1.5 font-bold transition-colors cursor-pointer"
+              title="စနစ်မူလ လိဂ်နှင့် အသင်းများကို ပြန်ထားမည်"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{isMyanmar ? 'မူလလိဂ်/အသင်းများ ပြန်ထားမည်' : 'Reset to Defaults'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isSyncingOfficial}
+              onClick={() => syncOfficialFootballData({ forceRefresh: true })}
+              className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 flex items-center gap-1.5 font-bold transition-colors cursor-pointer"
+              title="တရားဝင်ဆိုဒ်မှ အသင်းစာရင်းများ အပ်ဒိတ်ရယူမည်"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOfficial ? 'animate-spin' : ''}`} />
+              <Globe className="w-3.5 h-3.5" />
+              <span>
+                {isSyncingOfficial
+                  ? (isMyanmar ? 'အသင်းများ ရယူနေသည်...' : 'Syncing Teams...')
+                  : (isMyanmar ? 'တရားဝင်အသင်းများ အပ်ဒိတ်လုပ်မည်' : 'Sync Official Teams')}
+              </span>
+            </button>
+          </div>
 
           <div className="flex items-center gap-2">
             <button

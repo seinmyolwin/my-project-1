@@ -385,23 +385,9 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       setLatestDraftIndices([]);
     }
 
-    const getOpen3DRoundForRate = () =>
-      lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
-      lottery3D.rounds.find(r => r.status === 'open') ||
-      lottery3D.rounds[0];
-
     const resolvedStartCategory = detectedCategory || autoCat;
     setVoucherDiscountPercent(
-      resolvedStartCategory === '3d'
-        ? resolveCustomerCommissionRate({
-            mode: '3d',
-            roundKey: getOpen3DRoundForRate()?.id ? `3d-${getOpen3DRoundForRate()?.id}` : undefined,
-            customerName: defaultName,
-            defaultRate: typeof lottery3D.settings.defaultCustomerDiscount === 'number'
-              ? lottery3D.settings.defaultCustomerDiscount
-              : 0
-          }).rate
-        : 0
+      resolveDiscountForCategory(resolvedStartCategory, defaultName)
     );
     setAddNumInput('');
     setAddAmtInput('');
@@ -416,6 +402,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       setVoucherItems(parsedList);
       setLatestDraftIndices(parsedList.map((_, i) => i));
       setVoucherCategory(detectedCategory);
+      setVoucherDiscountPercent(resolveDiscountForCategory(detectedCategory, voucherCustomerName));
       playSuccessSound();
     } else {
       playWarningSound();
@@ -479,18 +466,48 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
     }));
   };
 
-  const resolve3DDiscountForOrder = (customerName: string, roundId?: string) => {
-    const open3D = roundId
-      ? lottery3D.rounds.find(r => r.id === roundId)
-      : (lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
-         lottery3D.rounds.find(r => r.status === 'open') ||
-         lottery3D.rounds[0]);
+  const resolveDiscountForCategory = (
+    cat: '3d' | '2d' | 'football',
+    custName: string,
+    roundIdOverride?: string
+  ) => {
+    const cleanName = custName.trim() || 'အထွေထွေ';
+    if (cat === '3d') {
+      const open3D = roundIdOverride
+        ? lottery3D.rounds.find(r => r.id === roundIdOverride)
+        : (lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
+           lottery3D.rounds.find(r => r.status === 'open') ||
+           lottery3D.rounds[0]);
+      return resolveCustomerCommissionRate({
+        mode: '3d',
+        roundKey: open3D?.id ? `3d-${open3D.id}` : undefined,
+        customerName: cleanName,
+        defaultRate: typeof lottery3D.settings.defaultCustomerDiscount === 'number'
+          ? lottery3D.settings.defaultCustomerDiscount
+          : 0
+      }).rate;
+    }
+    if (cat === '2d') {
+      const open2D = roundIdOverride
+        ? lottery2D.rounds.find(r => r.id === roundIdOverride)
+        : (lottery2D.rounds.find(r => r.id === lottery2D.activeRoundId && r.status === 'open' && !is2DRoundClosed(r)) ||
+           lottery2D.rounds.find(r => r.status === 'open' && !is2DRoundClosed(r)) ||
+           lottery2D.rounds[0]);
+      return resolveCustomerCommissionRate({
+        mode: '2d',
+        roundKey: open2D?.id ? `2d-${open2D.id}` : undefined,
+        customerName: cleanName,
+        defaultRate: typeof lottery2D.settings.defaultCustomerDiscount === 'number'
+          ? lottery2D.settings.defaultCustomerDiscount
+          : 0
+      }).rate;
+    }
     return resolveCustomerCommissionRate({
-      mode: '3d',
-      roundKey: open3D?.id ? `3d-${open3D.id}` : undefined,
-      customerName: customerName.trim() || 'အထွေထွေ',
-      defaultRate: typeof lottery3D.settings.defaultCustomerDiscount === 'number'
-        ? lottery3D.settings.defaultCustomerDiscount
+      mode: 'football',
+      roundKey: football.activeDate ? `football-${football.activeDate}` : undefined,
+      customerName: cleanName,
+      defaultRate: typeof football.settings.defaultCustomerDiscount === 'number'
+        ? football.settings.defaultCustomerDiscount
         : 0
     }).rate;
   };
@@ -529,9 +546,15 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       ? (lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
          lottery3D.rounds.find(r => r.status === 'open'))
       : undefined;
-    const appliedDiscountPercent = effectiveCategory === '3d'
-      ? resolve3DDiscountForOrder(finalCustomerName, open3DRoundCandidate?.id)
-      : (voucherDiscountPercent || 0);
+    const open2DRoundCandidate = effectiveCategory === '2d'
+      ? (lottery2D.rounds.find(r => r.id === lottery2D.activeRoundId && r.status === 'open' && !is2DRoundClosed(r)) ||
+         lottery2D.rounds.find(r => r.status === 'open' && !is2DRoundClosed(r)))
+      : undefined;
+    const appliedDiscountPercent = resolveDiscountForCategory(
+      effectiveCategory,
+      finalCustomerName,
+      effectiveCategory === '3d' ? open3DRoundCandidate?.id : effectiveCategory === '2d' ? open2DRoundCandidate?.id : undefined
+    );
     let effectiveDiscountAmount = safeRound((effectiveSubtotal * appliedDiscountPercent) / 100);
     let effectiveNetPayable = Math.max(0, safeRound(effectiveSubtotal - effectiveDiscountAmount));
 
@@ -613,9 +636,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         return;
       }
     } else if (effectiveCategory === '2d') {
-      const open2DRound =
-        lottery2D.rounds.find(r => r.id === lottery2D.activeRoundId && r.status === 'open' && !is2DRoundClosed(r)) ||
-        lottery2D.rounds.find(r => r.status === 'open' && !is2DRoundClosed(r));
+      const open2DRound = open2DRoundCandidate;
 
       if (!open2DRound) {
         alert('⚠️ ဖွင့်ထားသော ဇီးကွက် (2D) ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
@@ -666,7 +687,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
           customerName: finalCustomerName,
           items,
           subtotal: effectiveSubtotal,
-          discountPercent: voucherDiscountPercent || 0,
+          discountPercent: appliedDiscountPercent,
           discountAmount: effectiveDiscountAmount,
           netPayable: effectiveNetPayable,
           isPaid: true,
@@ -709,7 +730,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       });
 
       const combinedOdds = selections.reduce((acc, s) => acc * s.odds, 1.0);
-      const potentialPayout = safeRound(effectiveNetPayable * combinedOdds);
+      const potentialPayout = safeRound(effectiveSubtotal * combinedOdds);
 
       try {
         const createdSlip = football.addSlip({
@@ -719,7 +740,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
           teamCount: selections.length,
           selections,
           stakeAmount: effectiveSubtotal,
-          discountPercent: voucherDiscountPercent || 0,
+          discountPercent: appliedDiscountPercent,
           discountAmount: effectiveDiscountAmount,
           netPayable: effectiveNetPayable,
           combinedOdds,
@@ -1131,7 +1152,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       }
 
       subtotal = voucherItems.reduce((s, it) => s + it.amount, 0);
-      const discPct3D = resolve3DDiscountForOrder(finalCustomerName, open3DRound.id);
+      const discPct3D = resolveDiscountForCategory('3d', finalCustomerName, open3DRound.id);
       const discAmt3D = discPct3D > 0 ? safeRound((subtotal * discPct3D) / 100) : 0;
       const netPayable3D = Math.max(0, safeRound(subtotal - discAmt3D));
       netPayable3DForMsg = netPayable3D;
@@ -1210,6 +1231,9 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       }
 
       subtotal = voucherItems.reduce((s, it) => s + it.amount, 0);
+      const approvedDiscPct2D = resolveDiscountForCategory('2d', finalCustomerName, open2DRound.id);
+      const approvedDiscAmt2D = safeRound((subtotal * approvedDiscPct2D) / 100);
+      const approvedNet2D = Math.max(0, safeRound(subtotal - approvedDiscAmt2D));
 
       try {
         const created = lottery2D.addVoucher({
@@ -1217,9 +1241,9 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
           customerName: finalCustomerName,
           items: voucherItems,
           subtotal,
-          discountPercent: 0,
-          discountAmount: 0,
-          netPayable: subtotal,
+          discountPercent: approvedDiscPct2D,
+          discountAmount: approvedDiscAmt2D,
+          netPayable: approvedNet2D,
           isPaid: true,
           status: 'active',
           notes: `[Telegram Bot] ${order.notes || ''}`
@@ -1279,6 +1303,9 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
 
       const totalStake = betItems.reduce((sum, b) => sum + (b.amount || 0), 0) || order.totalAmount || 5000;
       subtotal = totalStake;
+      const approvedDiscPctFB = resolveDiscountForCategory('football', finalCustomerName);
+      const approvedDiscAmtFB = safeRound((totalStake * approvedDiscPctFB) / 100);
+      const approvedNetFB = Math.max(0, safeRound(totalStake - approvedDiscAmtFB));
       const combinedOdds = selections.reduce((acc, s) => acc * s.odds, 1.0);
       const potentialPayout = safeRound(totalStake * combinedOdds);
       const isMaung = selections.length > 1;
@@ -1291,9 +1318,9 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
           teamCount: selections.length,
           selections,
           stakeAmount: totalStake,
-          discountPercent: 0,
-          discountAmount: 0,
-          netPayable: totalStake,
+          discountPercent: approvedDiscPctFB,
+          discountAmount: approvedDiscAmtFB,
+          netPayable: approvedNetFB,
           combinedOdds,
           potentialPayout,
           status: 'active',
@@ -2069,9 +2096,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
                         onChange={(e) => {
                           const val = e.target.value;
                           setVoucherCustomerName(val);
-                          if (voucherCategory === '3d') {
-                            setVoucherDiscountPercent(resolve3DDiscountForOrder(val));
-                          }
+                          setVoucherDiscountPercent(resolveDiscountForCategory(voucherCategory, val));
                         }}
                         className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-sky-500"
                         placeholder="ဝယ်သူအမည်"
@@ -2084,9 +2109,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
                         onChange={(e) => {
                           const cat = e.target.value as any;
                           setVoucherCategory(cat);
-                          if (cat === '3d') {
-                            setVoucherDiscountPercent(resolve3DDiscountForOrder(voucherCustomerName));
-                          }
+                          setVoucherDiscountPercent(resolveDiscountForCategory(cat, voucherCustomerName));
                           const { items, warnings } = handleParseTextToItems(rawBatchInputText, cat);
                           setVoucherParseWarnings(warnings || []);
                           if (items.length > 0) {
@@ -2382,26 +2405,16 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
                     </div>
                     {(() => {
                       const grossFooter = voucherItems.reduce((acc, it) => acc + (it.amount || 0), 0);
-                      if (voucherCategory === '3d') {
-                        const pct = resolve3DDiscountForOrder(voucherCustomerName);
-                        const disc = pct > 0 ? safeRound((grossFooter * pct) / 100) : 0;
-                        const net = Math.max(0, safeRound(grossFooter - disc));
-                        return (
-                          <div className="text-right">
-                            <span className="text-slate-400 text-[10px] block font-semibold">
-                              ကျသင့်ငွေ (Net Payable){pct > 0 ? ` • ကော် ${pct}% (-${formatAmount(disc, 'Ks')})` : ''}:
-                            </span>
-                            <span className="font-mono font-black text-emerald-400 text-base sm:text-lg">
-                              {formatAmount(net, 'Ks')}
-                            </span>
-                          </div>
-                        );
-                      }
+                      const pct = resolveDiscountForCategory(voucherCategory, voucherCustomerName);
+                      const disc = pct > 0 ? safeRound((grossFooter * pct) / 100) : 0;
+                      const net = Math.max(0, safeRound(grossFooter - disc));
                       return (
                         <div className="text-right">
-                          <span className="text-slate-400 text-[10px] block font-semibold">ကျသင့်ငွေ (Net Payable):</span>
+                          <span className="text-slate-400 text-[10px] block font-semibold">
+                            ကျသင့်ငွေ (Net Payable){pct > 0 ? ` • ကော် ${pct}% (-${formatAmount(disc, 'Ks')})` : ''}:
+                          </span>
                           <span className="font-mono font-black text-emerald-400 text-base sm:text-lg">
-                            {formatAmount(grossFooter, 'Ks')}
+                            {formatAmount(net, 'Ks')}
                           </span>
                         </div>
                       );

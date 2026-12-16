@@ -47,7 +47,6 @@ import { HelpModal } from './components/HelpModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PreviousResultsModal } from './components/PreviousResultsModal';
 import { FinancialStatementsModal } from './components/FinancialStatementsModal';
-import { QuickTitleModal } from './components/QuickTitleModal';
 import { QuickResultsBanner } from './components/QuickResultsBanner';
 import { TelegramOrdersHubModal } from './components/TelegramOrdersHubModal';
 import { CommandRulesModal } from './components/CommandRulesModal';
@@ -207,6 +206,7 @@ function AppContent() {
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isSettingsDirty, setIsSettingsDirty] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isPreviousResultsOpen, setIsPreviousResultsOpen] = useState(false);
   const [isStatementsOpen, setIsStatementsOpen] = useState(false);
@@ -219,7 +219,6 @@ function AppContent() {
     setIsStatementsOpen(true);
   }, [dealerMode]);
 
-  const [isTitleModalOpen, setIsTitleModalOpen] = useState(false);
   const [isTelegramHubOpen, setIsTelegramHubOpen] = useState(false);
   const [isCommandRulesOpen, setIsCommandRulesOpen] = useState(false);
   const [externalCartInjection, setExternalCartInjection] = useState<{
@@ -308,7 +307,6 @@ function AppContent() {
     isBackupModalOpen ||
     isHelpOpen ||
     isPreviousResultsOpen ||
-    isTitleModalOpen ||
     isTelegramHubOpen ||
     isCommandRulesOpen ||
     isRawClipsModalOpen ||
@@ -321,7 +319,13 @@ function AppContent() {
     else if (isBlockedReserve3DOpen) setIsBlockedReserve3DOpen(false);
     else if (isBlockedReserve2DOpen) setIsBlockedReserve2DOpen(false);
     else if (isTelegramHubOpen) setIsTelegramHubOpen(false);
-    else if (isSettingsOpen) setIsSettingsOpen(false);
+    else if (isSettingsOpen) {
+      if (isSettingsDirty && !confirm('သိမ်းဆည်းရန် ကျန်ရှိနေသော အပြောင်းအလဲများ ရှိနေပါသည်။ မသိမ်းဆည်းဘဲ ထွက်မည်လား?')) {
+        return;
+      }
+      setIsSettingsDirty(false);
+      setIsSettingsOpen(false);
+    }
     else if (isPinPromptOpen) setIsPinPromptOpen(false);
     else if (isNotificationsOpen) setIsNotificationsOpen(false);
     else if (isRoundManager3DOpen) setIsRoundManager3DOpen(false);
@@ -334,7 +338,6 @@ function AppContent() {
     else if (isStatementsOpen) setIsStatementsOpen(false);
     else if (isHelpOpen) setIsHelpOpen(false);
     else if (isPreviousResultsOpen) setIsPreviousResultsOpen(false);
-    else if (isTitleModalOpen) setIsTitleModalOpen(false);
     else if (isCommandRulesOpen) setIsCommandRulesOpen(false);
     else if (isRawClipsModalOpen) setIsRawClipsModalOpen(false);
   }, [
@@ -343,6 +346,7 @@ function AppContent() {
     isBlockedReserve3DOpen,
     isBlockedReserve2DOpen,
     isSettingsOpen,
+    isSettingsDirty,
     isPinPromptOpen,
     isStatementsOpen,
     isNotificationsOpen,
@@ -355,7 +359,6 @@ function AppContent() {
     isBackupModalOpen,
     isHelpOpen,
     isPreviousResultsOpen,
-    isTitleModalOpen,
     isTelegramHubOpen,
     isCommandRulesOpen,
     isRawClipsModalOpen
@@ -478,11 +481,23 @@ function AppContent() {
     }
   }, [dealerMode, activeTab3D, activeTab2D, activeTabFB]);
 
+  const handleHeaderSelectMode = useCallback((mode: BookieMode) => {
+    if (isSettingsOpen) {
+      if (isSettingsDirty) {
+        const ok = confirm('သိမ်းဆည်းရန် ကျန်ရှိနေသော အပြောင်းအလဲများ ရှိနေပါသည်။ မသိမ်းဆည်းဘဲ ထွက်မည်လား?');
+        if (!ok) return;
+      }
+      setIsSettingsDirty(false);
+      setIsSettingsOpen(false);
+    }
+    setDealerMode(mode);
+  }, [isSettingsOpen, isSettingsDirty]);
+
   const swipeHandlers = useSwipeGesture({
     onSwipeLeft: handleSwipeLeft,
     onSwipeRight: handleSwipeRight,
     threshold: 45,
-    disabled: hasActiveModal
+    disabled: hasActiveModal || isSettingsOpen
   });
 
   if (!isAuthenticated) {
@@ -634,11 +649,15 @@ function AppContent() {
       ) : (
         <Header
           dealerMode={dealerMode}
-          setDealerMode={setDealerMode}
+          setDealerMode={handleHeaderSelectMode}
           activeTab={currentActiveTab}
           setActiveTab={handleSetTab}
           enabledModes={enabledModes}
-          onOpenSettings={() => setIsPinPromptOpen(true)}
+          onOpenSettings={() => {
+            if (!isSettingsOpen) {
+              setIsPinPromptOpen(true);
+            }
+          }}
           onOpenNotifications={() => setIsNotificationsOpen(true)}
           onOpenRoundManager={handleOpenRoundManager}
           onOpenLimitsManager={() => handleOpenLimitsModal()}
@@ -646,7 +665,6 @@ function AppContent() {
           onOpenHelp={() => setIsHelpOpen(true)}
           onOpenStatements={() => handleOpenStatements(dealerMode)}
           onOpenPreviousResults={() => setIsPreviousResultsOpen(true)}
-          onOpenTitleModal={() => setIsTitleModalOpen(true)}
           onOpenTelegramHub={() => setIsTelegramHubOpen(true)}
           onOpenCommandRules={() => setIsCommandRulesOpen(true)}
           onLockApp={handleLockApp}
@@ -656,13 +674,30 @@ function AppContent() {
           }}
           onOpenViberPopup={handleOpenViberPopup}
           isViberPopupActive={isViberActive}
+          isSettingsActive={isSettingsOpen}
         />
       )}
 
       {/* Main View Area with Mobile Swipe Gestures */}
-      <main className={isMiniMode ? 'pb-8 pt-1' : 'pb-10 pt-1.5 min-h-[75vh]'} {...(isMiniMode ? {} : swipeHandlers)}>
+      <main className={isMiniMode ? 'pb-8 pt-1' : isSettingsOpen ? 'min-h-[calc(100vh-56px)]' : 'pb-10 pt-1.5 min-h-[75vh]'} {...(isMiniMode || isSettingsOpen ? {} : swipeHandlers)}>
         {isMiniMode ? (
           renderPopupSalesEntry(false)
+        ) : isSettingsOpen ? (
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            fullScreen={true}
+            onClose={() => {
+              setIsSettingsDirty(false);
+              setIsSettingsOpen(false);
+            }}
+            initialTab="general"
+            initialLotteryMode={dealerMode === '2d' ? '2d' : '3d'}
+            enabledModes={enabledModes}
+            onUpdateEnabledModes={(modes) => setEnabledModes(modes)}
+            onOpenMasterStatement={() => handleOpenStatements('all')}
+            onOpenBackupModal={() => setIsBackupModalOpen(true)}
+            onDirtyChange={setIsSettingsDirty}
+          />
         ) : (
           <>
             {/* Prominent Quick Results Banner */}
@@ -998,17 +1033,6 @@ function AppContent() {
         dealerMode={dealerMode}
       />
 
-      {/* Settings Modal */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        initialTab={dealerMode}
-        enabledModes={enabledModes}
-        onUpdateEnabledModes={(modes) => setEnabledModes(modes)}
-        onOpenMasterStatement={() => handleOpenStatements('all')}
-        onOpenBackupModal={() => setIsBackupModalOpen(true)}
-      />
-
       {/* First-Time PIN & Business Setup Modal */}
       <FirstTimePinSetupModal
         isOpen={isFirstTimeSetupOpen}
@@ -1063,13 +1087,6 @@ function AppContent() {
           setIsPinPromptOpen(false);
           setIsSettingsOpen(true);
         }}
-      />
-
-      {/* Quick Title & Branding Customization Modal */}
-      <QuickTitleModal
-        isOpen={isTitleModalOpen}
-        onClose={() => setIsTitleModalOpen(false)}
-        activeMode={dealerMode}
       />
 
       {/* Previous Results & Winning Numbers Modal */}

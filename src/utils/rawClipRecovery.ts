@@ -281,6 +281,15 @@ export async function rebuildVouchersFromRawClips(options?: {
       }
 
       const subtotal = items.reduce((s, it) => s + it.amount, 0);
+      const customerName = (clip.customerName || '').trim() || 'အထွေထွေ';
+      const resolvedRate = resolveCustomerCommissionRate({
+        mode: '2d',
+        roundKey: `2d-${round.id}`,
+        customerName,
+        defaultRate: typeof settings2D.defaultCustomerDiscount === 'number' ? settings2D.defaultCustomerDiscount : 0
+      }).rate;
+      const discountAmount = resolvedRate > 0 ? safeRound((subtotal * resolvedRate) / 100) : 0;
+      const netPayable = Math.max(0, safeRound(subtotal - discountAmount));
       const voucherNo = vNo || nextRecSeq(vouchers2D, 'REC-2D-', addedVouchers.length);
       existingNos.add(voucherNo.toLowerCase());
       existingClipIds.add(clip.id);
@@ -289,19 +298,19 @@ export async function rebuildVouchersFromRawClips(options?: {
         id: generateUUID(),
         voucherNo,
         roundId: round.id,
-        customerName: (clip.customerName || '').trim() || 'အထွေထွေ',
+        customerName,
         items,
         subtotal,
-        discountPercent: 0,
-        discountAmount: 0,
-        netPayable: subtotal,
+        discountPercent: resolvedRate,
+        discountAmount,
+        netPayable,
         createdAt: new Date(clip.timestamp || Date.now()).toISOString(),
         updatedAt: nowIso,
         sourceRawClipId: clip.id,
         notes: 'Raw Text Archive မှ ပြန်လည်တည်ဆောက်သည်',
         isPaid: true,
         status: 'active',
-        lowerCommissionRate: settings2D.defaultCustomerDiscount ?? 0,
+        lowerCommissionRate: resolvedRate,
         payoutMultiplier: round.multiplier ?? settings2D.defaultMultiplier ?? 80,
         snapshotSource: 'migrated'
       });

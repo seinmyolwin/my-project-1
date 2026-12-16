@@ -28,11 +28,12 @@ import { generateSubmissionFingerprint, isDuplicateSubmission } from '../utils/t
 import { getLocalDateString, safeRound, toLocalDateKey } from '../utils/moneyUtils';
 import { assertDateOpen, dateOfRound, isDateClosed } from '../utils/periodGuard';
 import {
-  getUplineCommission,
   getUplineCommissionRates,
   getAllRoundUplineCommissions,
   getCustomerCommissionRates,
   getAllRoundCustomerCommissions,
+  resolveCustomerCommissionRate,
+  resolveUplineCommissionRate,
   COMMISSION_UPDATED_EVENT
 } from '../utils/commissionUtils';
 import { getResolvedVoucherCommission, getResolvedForwardCommission } from '../utils/statementUtils';
@@ -41,6 +42,45 @@ import { updateTelegramOrderOnServer } from '../utils/telegramIntegration';
 import { deleteFootballSlipsAndForwardsBatch } from '../utils/orphanCleanupUtils';
 import { sortFootballMatchesCanonical } from '../utils/roundSortUtils';
 
+
+export interface OfficialFootballSyncConfig {
+  autoSyncEnabled: boolean;
+  selectedLeagueKeys: string[];
+  daysAhead: number;
+}
+
+export interface OfficialFootballSyncResult {
+  success: boolean;
+  syncedAt: string;
+  leaguesUpdated: number;
+  teamsTotal: number;
+  addedMatches: number;
+  updatedMatches: number;
+  warnings: string[];
+  error?: string;
+}
+
+export const ALL_OFFICIAL_LEAGUE_KEYS = [
+  'epl',
+  'ucl',
+  'laliga',
+  'seriea',
+  'bundesliga',
+  'ligue1',
+  'uel',
+  'championship',
+  'mls',
+  'brasileirao',
+  'jleague',
+  'kleague'
+];
+
+const OFFICIAL_SYNC_CONFIG_KEY = 'football_official_autosync_v1';
+const DEFAULT_OFFICIAL_SYNC_CONFIG: OfficialFootballSyncConfig = {
+  autoSyncEnabled: true,
+  selectedLeagueKeys: ALL_OFFICIAL_LEAGUE_KEYS,
+  daysAhead: 4
+};
 
 interface FootballContextType {
   settings: FootballSettings;
@@ -64,6 +104,17 @@ interface FootballContextType {
   updateTeamInLeague: (leagueId: string, oldTeamName: string, newTeamName: string) => void;
   deleteTeamFromLeague: (leagueId: string, teamName: string) => void;
   resetLeaguesToDefault: () => void;
+
+  // Official Feed Auto-Sync & Match Arrangement
+  officialSyncConfig: OfficialFootballSyncConfig;
+  updateOfficialSyncConfig: (patch: Partial<OfficialFootballSyncConfig>) => void;
+  isSyncingOfficial: boolean;
+  lastOfficialSyncResult: OfficialFootballSyncResult | null;
+  syncOfficialFootballData: (opts?: {
+    leagueKeys?: string[];
+    forceRefresh?: boolean;
+    silent?: boolean;
+  }) => Promise<OfficialFootballSyncResult>;
 
   slips: FootballSlip[];
   activeDateSlips: FootballSlip[];
@@ -97,6 +148,8 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [rawMatches, setMatches] = useState<FootballMatch[]>(() =>
     loadStoredData(STORAGE_KEYS.MATCHES_FOOTBALL, INITIAL_FOOTBALL_MATCHES)
   );
+  const rawMatchesRef = useRef(rawMatches);
+  rawMatchesRef.current = rawMatches;
   const matches = useMemo(() => sortFootballMatchesCanonical(rawMatches.filter(m => !(m as any).deletedAt)), [rawMatches]);
 
   const [activeDate, setActiveDateState] = useState<string>(() => {
@@ -109,17 +162,63 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const raw = loadStoredData<FootballSlip[]>(STORAGE_KEYS.SLIPS_FOOTBALL, []);
     return raw || [];
   });
+  const rawSlipsRef = useRef(rawSlips);
+  rawSlipsRef.current = rawSlips;
   const slips = useMemo(() => rawSlips.filter(x => !(x as any).deletedAt && x.status !== 'cancelled'), [rawSlips]);
 
   const [rawForwardSlips, setForwardSlips] = useState<FootballForwardSlip[]>(() =>
     loadStoredData<FootballForwardSlip[]>(STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL, [])
   );
+  const rawForwardSlipsRef = useRef(rawForwardSlips);
+  rawForwardSlipsRef.current = rawForwardSlips;
   const forwardSlips = useMemo(() => rawForwardSlips.filter(f => !(f as any).deletedAt), [rawForwardSlips]);
 
-  const [rawLeagues, setLeagues] = useState<FootballLeague[]>(() =>
-    loadStoredData(STORAGE_KEYS.LEAGUES_FOOTBALL, DEFAULT_FOOTBALL_LEAGUES)
-  );
+  const [rawLeagues, setLeagues] = useState<FootballLeague[]>(() => {
+    const loaded = loadStoredData(STORAGE_KEYS.LEAGUES_FOOTBALL, DEFAULT_FOOTBALL_LEAGUES);
+    const list = Array.isArray(loaded) ? [...loaded] : [...DEFAULT_FOOTBALL_LEAGUES];
+    const existingIds = new Set(list.map(l => l.id));
+    const existingKeys = new Set(list.map(l => l.officialKey).filter(Boolean));
+    const existingNames = new Set(list.map(l => (l.name || '').toLowerCase().trim()));
+    for (const def of DEFAULT_FOOTBALL_LEAGUES) {
+      const hasById = existingIds.has(def.id);
+      const hasByKey = def.officialKey ? existingKeys.has(def.officialKey) : false;
+      const hasByName = existingNames.has(def.name.toLowerCase().trim());
+      if (!hasById && !hasByKey && !hasByName) {
+        list.push(def);
+      } else {
+        // Ensure officialKey / myanmarName metadata are attached if missing
+        const idx = list.findIndex(
+          l => l.id === def.id || (def.officialKey && l.officialKey === def.officialKey) || l.name.toLowerCase().trim() === def.name.toLowerCase().trim()
+        );
+        if (idx !== -1 && !(list[idx] as any).deletedAt) {
+          if (def.officialKey && !list[idx].officialKey) {
+            list[idx] = { ...list[idx], officialKey: def.officialKey, myanmarName: list[idx].myanmarName || def.myanmarName };
+          }
+        }
+      }
+    }
+    return list;
+  });
+  const rawLeaguesRef = useRef(rawLeagues);
+  rawLeaguesRef.current = rawLeagues;
   const leagues = useMemo(() => rawLeagues.filter(l => !(l as any).deletedAt), [rawLeagues]);
+
+  const [officialSyncConfig, setOfficialSyncConfigState] = useState<OfficialFootballSyncConfig>(() => {
+    const stored = loadStoredData<OfficialFootballSyncConfig>(OFFICIAL_SYNC_CONFIG_KEY, DEFAULT_OFFICIAL_SYNC_CONFIG);
+    return {
+      autoSyncEnabled: typeof stored?.autoSyncEnabled === 'boolean' ? stored.autoSyncEnabled : true,
+      selectedLeagueKeys:
+        Array.isArray(stored?.selectedLeagueKeys) && stored.selectedLeagueKeys.length > 0
+          ? stored.selectedLeagueKeys
+          : ALL_OFFICIAL_LEAGUE_KEYS,
+      daysAhead: typeof stored?.daysAhead === 'number' && stored.daysAhead >= 1 && stored.daysAhead <= 7 ? stored.daysAhead : 4
+    };
+  });
+  const officialSyncConfigRef = useRef(officialSyncConfig);
+  officialSyncConfigRef.current = officialSyncConfig;
+  const [isSyncingOfficial, setIsSyncingOfficial] = useState(false);
+  const [lastOfficialSyncResult, setLastOfficialSyncResult] = useState<OfficialFootballSyncResult | null>(null);
+  const syncInFlightRef = useRef<Promise<OfficialFootballSyncResult> | null>(null);
 
   // Sync to localStorage ONLY after initial mount (prevents clobbering _backup on startup)
   const mountedSettingsRef = useRef(false);
@@ -419,95 +518,118 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return forwardSlips.filter(f => f.roundDate === activeDate);
   }, [forwardSlips, activeDate]);
 
-  // Automated match results settlement for all active tickets
+  // Automated match results settlement for all active tickets (idempotent, loop-free)
   const settleMatches = useCallback((customMatches?: FootballMatch[]) => {
-    const targetMatches = (customMatches || matches).filter(m => !(m as any).deletedAt);
+    const targetMatches = (customMatches || rawMatchesRef.current).filter(m => !(m as any).deletedAt);
     const matchesMap = targetMatches.reduce((acc, m) => {
       acc[m.id] = m;
       return acc;
     }, {} as { [id: string]: FootballMatch });
 
-    let anyWon = false;
+    let newlyWon = false;
+    let slipsChanged = false;
     const evaluatedSlipMap = new Map<string, FootballSlip>();
-
     const nowIso = new Date().toISOString();
-    setSlips(prevSlips =>
-      prevSlips.map(slip => {
-        // Never settle cancelled tickets or tickets inside a closed period
-        const slipDate = toLocalDateKey(slip.roundDate) || toLocalDateKey(slip.createdAt);
-        if (slip.status === 'cancelled' || (slip as any).deletedAt || isDateClosed('FB', slipDate)) {
-          return slip;
-        }
 
-        const res = calculateSlipSettlement(slip, matchesMap);
-        if (res.outcome !== 'pending') {
-          if (res.outcome === 'won' || res.outcome === 'half_won') {
-            anyWon = true;
-          }
-          const updatedSlip: FootballSlip = {
-            ...slip,
-            status: 'settled',
-            outcome: res.outcome,
-            actualPayout: res.actualPayout,
-            selections: res.evaluatedSelections,
-            updatedAt: nowIso
-          } as FootballSlip;
-          evaluatedSlipMap.set(slip.id, updatedSlip);
-          return updatedSlip;
-        }
+    const prevSlips = rawSlipsRef.current;
+    const nextSlips = prevSlips.map(slip => {
+      // Never settle cancelled tickets or tickets inside a closed period
+      const slipDate = toLocalDateKey(slip.roundDate) || toLocalDateKey(slip.createdAt);
+      if (slip.status === 'cancelled' || (slip as any).deletedAt || isDateClosed('FB', slipDate)) {
+        return slip;
+      }
 
-        // If match was deleted or score was reset/invalidated, revert to active and reset payout
-        const revertedSlip: FootballSlip = {
-          ...slip,
-          status: 'active',
-          outcome: 'pending',
-          actualPayout: undefined,
-          selections: res.evaluatedSelections,
-          updatedAt: nowIso
-        } as FootballSlip;
-        evaluatedSlipMap.set(slip.id, revertedSlip);
-        return revertedSlip;
-      })
-    );
+      const res = calculateSlipSettlement(slip, matchesMap);
+      const nextStatus: FootballSlip['status'] = res.outcome !== 'pending' ? 'settled' : 'active';
+      const nextOutcome: FootballSlip['outcome'] = res.outcome !== 'pending' ? res.outcome : 'pending';
+      const nextActualPayout = res.outcome !== 'pending' ? res.actualPayout : undefined;
 
-    // Always synchronize associated forward slips (settle or revert to active when scores change/reset)
+      const prevSelections = slip.selections || [];
+      const selectionsChanged =
+        prevSelections.length !== res.evaluatedSelections.length ||
+        prevSelections.some((sel, idx) => sel.outcome !== res.evaluatedSelections[idx]?.outcome);
+
+      const slipChanged =
+        slip.status !== nextStatus ||
+        slip.outcome !== nextOutcome ||
+        slip.actualPayout !== nextActualPayout ||
+        selectionsChanged;
+
+      if (!slipChanged) {
+        evaluatedSlipMap.set(slip.id, slip);
+        return slip;
+      }
+
+      slipsChanged = true;
+      if (
+        slip.outcome !== nextOutcome &&
+        (nextOutcome === 'won' || nextOutcome === 'half_won')
+      ) {
+        newlyWon = true;
+      }
+
+      const updatedSlip: FootballSlip = {
+        ...slip,
+        status: nextStatus,
+        outcome: nextOutcome,
+        actualPayout: nextActualPayout,
+        selections: res.evaluatedSelections,
+        updatedAt: nowIso
+      } as FootballSlip;
+      evaluatedSlipMap.set(slip.id, updatedSlip);
+      return updatedSlip;
+    });
+
+    if (slipsChanged) {
+      rawSlipsRef.current = nextSlips;
+      setSlips(nextSlips);
+    }
+
+    // Always synchronize associated forward slips (only update state if something actually changed)
     const evaluatedByNo = new Map<string, FootballSlip>();
     evaluatedSlipMap.forEach(s => {
       if (s.slipNo) evaluatedByNo.set(s.slipNo, s);
     });
-    setForwardSlips(prevFwds =>
-      prevFwds.map(fwd => {
-        if ((fwd as any).deletedAt) return fwd;
-        const parentSlip =
-          (fwd.slipId ? evaluatedSlipMap.get(fwd.slipId) : undefined) ||
-          (fwd.slipNo ? evaluatedByNo.get(fwd.slipNo) : undefined);
 
-        if (!parentSlip) return fwd;
+    let fwdsChanged = false;
+    const prevFwds = rawForwardSlipsRef.current;
+    const nextFwds = prevFwds.map(fwd => {
+      if ((fwd as any).deletedAt) return fwd;
+      const parentSlip =
+        (fwd.slipId ? evaluatedSlipMap.get(fwd.slipId) : undefined) ||
+        (fwd.slipNo ? evaluatedByNo.get(fwd.slipNo) : undefined);
 
-        if (parentSlip.status === 'settled') {
-          let fwdPayout = 0;
-          if (parentSlip.stakeAmount > 0) {
-            const multiplier = (parentSlip.actualPayout || 0) / parentSlip.stakeAmount;
-            fwdPayout = safeRound(fwd.stakeAmount * multiplier);
-          }
-          return {
-            ...fwd,
-            status: 'settled' as const,
-            actualPayout: fwdPayout,
-            updatedAt: nowIso
-          } as FootballForwardSlip;
-        }
+      if (!parentSlip) return fwd;
 
-        return {
-          ...fwd,
-          status: 'active' as const,
-          actualPayout: undefined,
-          updatedAt: nowIso
-        } as FootballForwardSlip;
-      })
-    );
+      const nextFwdStatus: FootballForwardSlip['status'] =
+        parentSlip.status === 'settled' ? 'settled' : 'active';
+      let nextFwdPayout: number | undefined = undefined;
+      if (parentSlip.status === 'settled') {
+        nextFwdPayout =
+          parentSlip.stakeAmount > 0
+            ? safeRound(fwd.stakeAmount * ((parentSlip.actualPayout || 0) / parentSlip.stakeAmount))
+            : 0;
+      }
 
-    if (anyWon) {
+      if (fwd.status === nextFwdStatus && fwd.actualPayout === nextFwdPayout) {
+        return fwd;
+      }
+
+      fwdsChanged = true;
+      return {
+        ...fwd,
+        status: nextFwdStatus,
+        actualPayout: nextFwdPayout,
+        updatedAt: nowIso
+      } as FootballForwardSlip;
+    });
+
+    if (fwdsChanged) {
+      rawForwardSlipsRef.current = nextFwds;
+      setForwardSlips(nextFwds);
+    }
+
+    if (newlyWon) {
       try {
         confetti({
           particleCount: 75,
@@ -518,7 +640,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // Safe fail
       }
     }
-  }, [matches, slips]);
+  }, []);
 
   const createMatch = useCallback((matchData: Omit<FootballMatch, 'id'>) => {
     const nowIso = new Date().toISOString();
@@ -533,11 +655,12 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const updateMatch = useCallback((id: string, data: Partial<FootballMatch>) => {
     const nowIso = new Date().toISOString();
-    setMatches(prev => {
-      const updated = prev.map(m => (m.id === id ? { ...m, ...data, updatedAt: nowIso } : m));
-      settleMatches(updated);
-      return updated;
-    });
+    const updated = rawMatchesRef.current.map(m =>
+      m.id === id ? { ...m, ...data, updatedAt: nowIso } : m
+    );
+    rawMatchesRef.current = updated;
+    setMatches(updated);
+    settleMatches(updated);
   }, [settleMatches]);
 
   const deleteMatch = useCallback((id: string, reason: string = 'user-deleted') => {
@@ -733,42 +856,66 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const setMatchScore = useCallback((id: string, homeScore: number, awayScore: number) => {
     const nowIso = new Date().toISOString();
-    setMatches(prev => {
-      const updated = prev.map(m =>
-        m.id === id
-          ? {
-              ...m,
-              homeScore,
-              awayScore,
-              status: 'finished' as const,
-              updatedAt: nowIso
-            }
-          : m
-      );
-      settleMatches(updated);
-      return updated;
-    });
+    const updated = rawMatchesRef.current.map(m =>
+      m.id === id
+        ? {
+            ...m,
+            homeScore,
+            awayScore,
+            status: 'finished' as const,
+            updatedAt: nowIso
+          }
+        : m
+    );
+    rawMatchesRef.current = updated;
+    setMatches(updated);
+    settleMatches(updated);
   }, [settleMatches]);
 
   const addSlip = useCallback((slipData: Omit<FootballSlip, 'id' | 'slipNo' | 'createdAt'>) => {
     assertDateOpen('FB', slipData.roundDate, 'ဘောင်ချာထည့်ခြင်း');
-    // No discounts: every slip is paid at full stake
-    slipData = { ...slipData, discountAmount: 0, netPayable: slipData.stakeAmount };
+    const normalizedCustomerName = (slipData.customerName || 'အထွေထွေ').trim() || 'အထွေထွေ';
+    const stake = safeRound(Number(slipData.stakeAmount) || 0);
+    const roundDateKey = toLocalDateKey(slipData.roundDate) || activeDate;
+    const defaultRate = typeof settings.defaultCustomerDiscount === 'number' ? settings.defaultCustomerDiscount : 0;
+    const resolvedComm = resolveCustomerCommissionRate({
+      mode: 'football',
+      roundKey: roundDateKey ? `football-${roundDateKey}` : undefined,
+      customerName: normalizedCustomerName,
+      defaultRate
+    });
+    const effectiveRate = resolvedComm.isExplicit
+      ? resolvedComm.rate
+      : (typeof slipData.discountPercent === 'number' && slipData.discountPercent >= 0
+          ? slipData.discountPercent
+          : resolvedComm.rate);
+    const discountAmount = effectiveRate > 0 ? safeRound((stake * effectiveRate) / 100) : 0;
+    const netPayable = Math.max(0, safeRound(stake - discountAmount));
+
+    const enrichedSlipData = {
+      ...slipData,
+      customerName: normalizedCustomerName,
+      stakeAmount: stake,
+      discountPercent: effectiveRate,
+      discountAmount,
+      netPayable
+    };
+
     // Duplicate Protection: Prevent same football slip submit twice within 4 seconds
     const fp = generateSubmissionFingerprint('FOOTBALL_SLIP_SAVE', {
-      roundDate: slipData.roundDate,
-      customerName: slipData.customerName,
-      stakeAmount: slipData.stakeAmount,
-      netPayable: slipData.netPayable,
-      selections: slipData.selections
+      roundDate: enrichedSlipData.roundDate,
+      customerName: enrichedSlipData.customerName,
+      stakeAmount: enrichedSlipData.stakeAmount,
+      netPayable: enrichedSlipData.netPayable,
+      selections: enrichedSlipData.selections
     });
     if (isDuplicateSubmission(fp, 4000)) {
       console.warn('Duplicate football slip submission detected and blocked!');
       const existing = slips.find(s =>
-        s.roundDate === slipData.roundDate &&
-        s.customerName === slipData.customerName &&
-        s.stakeAmount === slipData.stakeAmount &&
-        JSON.stringify(s.selections) === JSON.stringify(slipData.selections)
+        s.roundDate === enrichedSlipData.roundDate &&
+        s.customerName === enrichedSlipData.customerName &&
+        s.stakeAmount === enrichedSlipData.stakeAmount &&
+        JSON.stringify(s.selections) === JSON.stringify(enrichedSlipData.selections)
       );
       if (existing) return existing;
     }
@@ -790,23 +937,22 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const pad = String(counter).padStart(6, '0');
 
     // Never save customerPhone
-    const cleanSlipData = { ...slipData } as any;
+    const cleanSlipData = { ...enrichedSlipData } as any;
 
     const nowIso = new Date().toISOString();
     const newSlip: FootballSlip = {
       ...cleanSlipData,
-
       id: generateUUID(),
       slipNo: `${shortCode}-V-${pad}`,
       createdAt: nowIso,
       updatedAt: nowIso,
-      lowerCommissionRate: settings.defaultCustomerDiscount ?? 0,
-      payoutOdds: slipData.combinedOdds,
+      lowerCommissionRate: effectiveRate,
+      payoutOdds: enrichedSlipData.combinedOdds,
       snapshotSource: 'created'
     } as FootballSlip;
     setSlips(prev => [newSlip, ...prev]);
     return newSlip;
-  }, [slips, rawSlips, settings.defaultCustomerDiscount]);
+  }, [slips, rawSlips, settings.defaultCustomerDiscount, activeDate]);
 
   const updateSlip = useCallback((id: string, data: Partial<FootballSlip>) => {
     const existingSlip = rawSlips.find(s => s.id === id);
@@ -835,9 +981,40 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     const nowIso = new Date().toISOString();
     setSlips(prev =>
-      prev.map(s => (s.id === id ? { ...s, ...data, updatedAt: nowIso } : s))
+      prev.map(s => {
+        if (s.id !== id) return s;
+        const merged = { ...s, ...data, updatedAt: nowIso };
+        const shouldRecalc =
+          data.customerName !== undefined ||
+          data.stakeAmount !== undefined ||
+          data.discountPercent !== undefined;
+        if (!shouldRecalc) return merged;
+
+        const nextCustomerName = (merged.customerName || 'အထွေထွေ').trim() || 'အထွေထွေ';
+        const stake = safeRound(Number(merged.stakeAmount) || 0);
+        const roundDateKey = toLocalDateKey(merged.roundDate) || toLocalDateKey(merged.createdAt) || activeDate;
+        const defaultRate = typeof settings.defaultCustomerDiscount === 'number' ? settings.defaultCustomerDiscount : 0;
+        const resolved = resolveCustomerCommissionRate({
+          mode: 'football',
+          roundKey: roundDateKey ? `football-${roundDateKey}` : undefined,
+          customerName: nextCustomerName,
+          defaultRate
+        });
+        const nextRate = data.discountPercent !== undefined ? data.discountPercent : resolved.rate;
+        const nextDiscountAmount = nextRate > 0 ? safeRound((stake * nextRate) / 100) : 0;
+        const nextNetPayable = Math.max(0, safeRound(stake - nextDiscountAmount));
+        return {
+          ...merged,
+          customerName: nextCustomerName,
+          stakeAmount: stake,
+          discountPercent: nextRate,
+          discountAmount: nextDiscountAmount,
+          netPayable: nextNetPayable,
+          lowerCommissionRate: nextRate
+        };
+      })
     );
-  }, [rawSlips]);
+  }, [rawSlips, settings.defaultCustomerDiscount, activeDate]);
 
   const deleteSlipsBatch = useCallback((slipIds: string[], forwardIds: string[] = [], reason: string = 'user-deleted'): number => {
     const result = deleteFootballSlipsAndForwardsBatch({
@@ -899,18 +1076,28 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     localStorage.setItem('forward_counter_fb_v1', String(counter));
     const pad = String(counter).padStart(6, '0');
 
+    const roundDateKey = toLocalDateKey(slipData.roundDate) || activeDate;
     const resolvedRate = typeof slipData.commissionRate === 'number'
       ? slipData.commissionRate
-      : getUplineCommission(slipData.masterAgentName || '', settings.defaultCommissionRate ?? 0, 'football');
+      : resolveUplineCommissionRate({
+          mode: 'football',
+          roundKey: roundDateKey ? `football-${roundDateKey}` : undefined,
+          masterAgentName: slipData.masterAgentName,
+          defaultRate: typeof settings.defaultCommissionRate === 'number' ? settings.defaultCommissionRate : 0
+        }).rate;
     const resolvedAmount = typeof slipData.commissionAmount === 'number'
-      ? slipData.commissionAmount
-      : Math.round(((slipData.stakeAmount || 0) * resolvedRate) / 100);
+      ? safeRound(slipData.commissionAmount)
+      : (resolvedRate > 0 ? safeRound(((slipData.stakeAmount || 0) * resolvedRate) / 100) : 0);
+    const resolvedNetPaid = typeof slipData.netPaid === 'number'
+      ? safeRound(slipData.netPaid)
+      : Math.max(0, safeRound((slipData.stakeAmount || 0) - resolvedAmount));
 
     const nowIso = new Date().toISOString();
     const newSlip: FootballForwardSlip = {
       ...slipData,
       commissionRate: resolvedRate,
       commissionAmount: resolvedAmount,
+      netPaid: resolvedNetPaid,
       slipId: finalSlipId,
       id: generateUUID(),
       slipNo: `${shortCode}-FWDFB-${pad}`,
@@ -921,7 +1108,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } as FootballForwardSlip;
     setForwardSlips(prev => [newSlip, ...prev]);
     return newSlip;
-  }, [forwardSlips, rawForwardSlips, slips, settings.defaultCommissionRate]);
+  }, [forwardSlips, rawForwardSlips, slips, settings.defaultCommissionRate, activeDate]);
 
   const deleteForwardSlip = useCallback((id: string, reason: string = 'user-deleted') => {
     const existingFwd = rawForwardSlips.find(f => f.id === id);
@@ -1121,6 +1308,273 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, []);
 
+  const updateOfficialSyncConfig = useCallback((patch: Partial<OfficialFootballSyncConfig>) => {
+    setOfficialSyncConfigState(prev => {
+      const next = { ...prev, ...patch };
+      saveStoredData(OFFICIAL_SYNC_CONFIG_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const syncOfficialFootballData = useCallback(async (opts?: {
+    leagueKeys?: string[];
+    forceRefresh?: boolean;
+    silent?: boolean;
+  }): Promise<OfficialFootballSyncResult> => {
+    if (syncInFlightRef.current) {
+      return syncInFlightRef.current;
+    }
+
+    const cfg = officialSyncConfigRef.current;
+    const targetKeys =
+      opts?.leagueKeys && opts.leagueKeys.length > 0
+        ? opts.leagueKeys
+        : (cfg.selectedLeagueKeys.length > 0 ? cfg.selectedLeagueKeys : ALL_OFFICIAL_LEAGUE_KEYS);
+
+    const run = (async (): Promise<OfficialFootballSyncResult> => {
+      if (!opts?.silent) setIsSyncingOfficial(true);
+      try {
+        const params = new URLSearchParams();
+        params.set('leagueKeys', targetKeys.join(','));
+        params.set('daysBack', '1');
+        params.set('daysAhead', String(cfg.daysAhead || 4));
+        if (opts?.forceRefresh) params.set('refresh', '1');
+
+        const resp = await fetch(`/api/football/live?${params.toString()}`, {
+          cache: 'no-store'
+        });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        if (!data || !data.success) {
+          throw new Error(data?.error || 'Official feed unavailable');
+        }
+
+        const nowIso = new Date().toISOString();
+        const syncedLeagues: any[] = Array.isArray(data.leagues) ? data.leagues : [];
+        const syncedMatches: any[] = Array.isArray(data.matches) ? data.matches : [];
+
+        // 1. Update & merge official leagues + official team rosters
+        const currentLeagues = [...rawLeaguesRef.current];
+        let leaguesChanged = false;
+        let leaguesUpdated = 0;
+
+        for (const extL of syncedLeagues) {
+          if (!extL || !extL.name) continue;
+          const idx = currentLeagues.findIndex(
+            (l) =>
+              l.officialKey === extL.key ||
+              l.id === extL.id ||
+              (l.name || '').toLowerCase().trim() === String(extL.name).toLowerCase().trim()
+          );
+
+          const incomingTeams: string[] = Array.isArray(extL.teams) ? extL.teams : [];
+          if (idx !== -1) {
+            const existing = currentLeagues[idx];
+            if ((existing as any).deletedAt) continue;
+            const mergedTeams = Array.from(new Set([...incomingTeams, ...(existing.teams || [])]))
+              .filter((t) => Boolean(t && t.trim()))
+              .sort((a, b) => a.localeCompare(b));
+            const teamsDiffer =
+              mergedTeams.length !== (existing.teams || []).length ||
+              mergedTeams.some((t, i) => t !== existing.teams[i]);
+            const metaDiffers =
+              existing.officialKey !== extL.key ||
+              existing.myanmarName !== extL.myanmarName;
+            if (teamsDiffer || metaDiffers) {
+              currentLeagues[idx] = {
+                ...existing,
+                officialKey: extL.key,
+                myanmarName: extL.myanmarName,
+                teams: mergedTeams,
+                lastSyncedAt: nowIso
+              };
+              leaguesChanged = true;
+            }
+            leaguesUpdated++;
+          } else {
+            currentLeagues.push({
+              id: extL.id || `league-${extL.key}`,
+              officialKey: extL.key,
+              name: extL.name,
+              myanmarName: extL.myanmarName,
+              teams: incomingTeams,
+              lastSyncedAt: nowIso
+            });
+            leaguesChanged = true;
+            leaguesUpdated++;
+          }
+        }
+
+        if (leaguesChanged) {
+          rawLeaguesRef.current = currentLeagues;
+          setLeagues(currentLeagues);
+        }
+
+        // 2. Upsert & arrange matches idempotently (respecting closed periods and dealer-set odds)
+        const normalizeTeam = (s?: string) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const activeSlipMatchIds = new Set<string>();
+        rawSlipsRef.current.forEach((sl) => {
+          if (sl.status !== 'cancelled' && !(sl as any).deletedAt) {
+            (sl.selections || []).forEach((sel) => activeSlipMatchIds.add(sel.matchId));
+          }
+        });
+
+        const nextMatches = [...rawMatchesRef.current];
+        let matchesChanged = false;
+        let addedMatches = 0;
+        let updatedMatches = 0;
+
+        for (const extM of syncedMatches) {
+          if (!extM || !extM.homeTeam || !extM.awayTeam || !extM.matchDate) continue;
+          if (isDateClosed('FB', extM.matchDate)) continue;
+
+          const existingIdx = nextMatches.findIndex((m) => {
+            if ((m as any).deletedAt) return false;
+            if (m.externalId && extM.externalId && m.externalId === extM.externalId) return true;
+            return (
+              normalizeTeam(m.homeTeam) === normalizeTeam(extM.homeTeam) &&
+              normalizeTeam(m.awayTeam) === normalizeTeam(extM.awayTeam) &&
+              m.matchDate === extM.matchDate
+            );
+          });
+
+          if (existingIdx !== -1) {
+            const ex = nextMatches[existingIdx];
+            if (isDateClosed('FB', ex.matchDate)) continue;
+
+            const nextHomeScore = extM.homeScore !== undefined ? extM.homeScore : ex.homeScore;
+            const nextAwayScore = extM.awayScore !== undefined ? extM.awayScore : ex.awayScore;
+            const canUpgradeOdds =
+              ex.source === 'official_api' &&
+              !ex.hasOfficialOdds &&
+              Boolean(extM.hasOfficialOdds) &&
+              ex.status === 'upcoming' &&
+              !activeSlipMatchIds.has(ex.id);
+
+            const hasDiff =
+              ex.status !== extM.status ||
+              ex.homeScore !== nextHomeScore ||
+              ex.awayScore !== nextAwayScore ||
+              ex.kickoffTime !== extM.kickoffTime ||
+              ex.matchDate !== extM.matchDate ||
+              ex.liveClock !== extM.liveClock ||
+              ex.externalId !== extM.externalId ||
+              canUpgradeOdds;
+
+            if (hasDiff) {
+              nextMatches[existingIdx] = {
+                ...ex,
+                externalId: extM.externalId,
+                matchDate: extM.matchDate,
+                kickoffTime: extM.kickoffTime,
+                status: extM.status,
+                homeScore: nextHomeScore,
+                awayScore: nextAwayScore,
+                liveClock: extM.liveClock,
+                ...(canUpgradeOdds
+                  ? {
+                      handicapTeam: extM.handicapTeam,
+                      handicapValue: extM.handicapValue,
+                      overUnderValue: extM.overUnderValue,
+                      hasOfficialOdds: true
+                    }
+                  : {}),
+                updatedAt: nowIso
+              };
+              matchesChanged = true;
+              updatedMatches++;
+            }
+          } else {
+            nextMatches.push({
+              id: generateUUID(),
+              externalId: extM.externalId,
+              league: extM.league,
+              homeTeam: extM.homeTeam,
+              awayTeam: extM.awayTeam,
+              matchDate: extM.matchDate,
+              kickoffTime: extM.kickoffTime,
+              handicapTeam: extM.handicapTeam,
+              handicapValue: extM.handicapValue,
+              overUnderValue: extM.overUnderValue,
+              bodyOdds: extM.bodyOdds || 1.90,
+              goalOdds: extM.goalOdds || 1.90,
+              homeScore: extM.homeScore,
+              awayScore: extM.awayScore,
+              status: extM.status,
+              hasOfficialOdds: Boolean(extM.hasOfficialOdds),
+              liveClock: extM.liveClock,
+              source: 'official_api',
+              updatedAt: nowIso
+            });
+            matchesChanged = true;
+            addedMatches++;
+          }
+        }
+
+        if (matchesChanged) {
+          rawMatchesRef.current = nextMatches;
+          setMatches(nextMatches);
+          settleMatches(nextMatches);
+        }
+
+        const result: OfficialFootballSyncResult = {
+          success: true,
+          syncedAt: nowIso,
+          leaguesUpdated,
+          teamsTotal: Number(data?.stats?.teamsCount || 0),
+          addedMatches,
+          updatedMatches,
+          warnings: Array.isArray(data.warnings) ? data.warnings : []
+        };
+        setLastOfficialSyncResult(result);
+        return result;
+      } catch (err: any) {
+        const failRes: OfficialFootballSyncResult = {
+          success: false,
+          syncedAt: new Date().toISOString(),
+          leaguesUpdated: 0,
+          teamsTotal: 0,
+          addedMatches: 0,
+          updatedMatches: 0,
+          warnings: [],
+          error: err?.message || 'တရားဝင် ဘောလုံးဒေတာ ရယူ၍ မရပါ'
+        };
+        setLastOfficialSyncResult(failRes);
+        return failRes;
+      } finally {
+        setIsSyncingOfficial(false);
+        syncInFlightRef.current = null;
+      }
+    })();
+
+    syncInFlightRef.current = run;
+    return run;
+  }, [settleMatches]);
+
+  // Automatic periodic official sync (every 2 minutes while enabled & visible)
+  useEffect(() => {
+    if (!officialSyncConfig.autoSyncEnabled) return;
+
+    const initialTimer = setTimeout(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        syncOfficialFootballData({ silent: true }).catch(() => {});
+      }
+    }, 1500);
+
+    const intervalId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      syncOfficialFootballData({ silent: true }).catch(() => {});
+    }, 120_000);
+
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(intervalId);
+    };
+  }, [officialSyncConfig.autoSyncEnabled, syncOfficialFootballData]);
+
   return (
     <FootballContext.Provider
       value={{
@@ -1142,6 +1596,11 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updateTeamInLeague,
         deleteTeamFromLeague,
         resetLeaguesToDefault,
+        officialSyncConfig,
+        updateOfficialSyncConfig,
+        isSyncingOfficial,
+        lastOfficialSyncResult,
+        syncOfficialFootballData,
         slips,
         activeDateSlips,
         addSlip,

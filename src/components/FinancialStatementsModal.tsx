@@ -1950,22 +1950,27 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
 
               {/* Financial Calculation Breakdown */}
               {(() => {
-                const is3DInsp = selectedRecord?.mode === '3d';
-                const resolved3DInsp = is3DInsp && selectedRecord
+                const inspMode = selectedRecord?.mode;
+                const resolvedInsp = selectedRecord && (inspMode === '3d' || inspMode === '2d' || inspMode === 'football')
                   ? getResolvedVoucherCommission({
                       voucher: inspectingVoucher,
-                      mode: '3d',
+                      mode: inspMode,
                       roundKey: selectedRecord.id,
-                      defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
+                      defaultDownlineRate:
+                        inspMode === '3d'
+                          ? (lottery3D.settings.defaultCustomerDiscount ?? 0)
+                          : inspMode === '2d'
+                          ? (lottery2D.settings.defaultCustomerDiscount ?? 0)
+                          : (football.settings.defaultCustomerDiscount ?? 0),
                       globalRatesByMode,
                       roundRates
                     })
                   : null;
-                const inspGross = resolved3DInsp ? resolved3DInsp.gross : getVoucherGrossTurnover(inspectingVoucher);
-                const inspDiscRate = resolved3DInsp ? resolved3DInsp.rate : (inspectingVoucher.discountPercent || 0);
-                const inspDiscAmt = resolved3DInsp ? resolved3DInsp.amount : (inspectingVoucher.discountAmount || 0);
-                const inspNet = resolved3DInsp
-                  ? Math.max(0, safeRound(resolved3DInsp.gross - resolved3DInsp.amount))
+                const inspGross = resolvedInsp ? resolvedInsp.gross : getVoucherGrossTurnover(inspectingVoucher);
+                const inspDiscRate = resolvedInsp ? resolvedInsp.rate : (inspectingVoucher.discountPercent || 0);
+                const inspDiscAmt = resolvedInsp ? resolvedInsp.amount : (inspectingVoucher.discountAmount || 0);
+                const inspNet = resolvedInsp
+                  ? Math.max(0, safeRound(resolvedInsp.gross - resolvedInsp.amount))
                   : (inspectingVoucher.netPayable || getVoucherGrossTurnover(inspectingVoucher));
 
                 return (
@@ -2008,21 +2013,26 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
               <button
                 type="button"
                 onClick={() => {
-                  const is3DInsp = selectedRecord?.mode === '3d';
-                  const resolved3DInsp = is3DInsp && selectedRecord
+                  const inspMode = selectedRecord?.mode;
+                  const resolvedInsp = selectedRecord && (inspMode === '3d' || inspMode === '2d' || inspMode === 'football')
                     ? getResolvedVoucherCommission({
                         voucher: inspectingVoucher,
-                        mode: '3d',
+                        mode: inspMode,
                         roundKey: selectedRecord.id,
-                        defaultDownlineRate: lottery3D.settings.defaultCustomerDiscount ?? 0,
+                        defaultDownlineRate:
+                          inspMode === '3d'
+                            ? (lottery3D.settings.defaultCustomerDiscount ?? 0)
+                            : inspMode === '2d'
+                            ? (lottery2D.settings.defaultCustomerDiscount ?? 0)
+                            : (football.settings.defaultCustomerDiscount ?? 0),
                         globalRatesByMode,
                         roundRates
                       })
                     : null;
-                  const inspGross = resolved3DInsp ? resolved3DInsp.gross : getVoucherGrossTurnover(inspectingVoucher);
-                  const inspDiscAmt = resolved3DInsp ? resolved3DInsp.amount : (inspectingVoucher.discountAmount || 0);
-                  const inspNet = resolved3DInsp
-                    ? Math.max(0, safeRound(resolved3DInsp.gross - resolved3DInsp.amount))
+                  const inspGross = resolvedInsp ? resolvedInsp.gross : getVoucherGrossTurnover(inspectingVoucher);
+                  const inspDiscAmt = resolvedInsp ? resolvedInsp.amount : (inspectingVoucher.discountAmount || 0);
+                  const inspNet = resolvedInsp
+                    ? Math.max(0, safeRound(resolvedInsp.gross - resolvedInsp.amount))
                     : (inspectingVoucher.netPayable || getVoucherGrossTurnover(inspectingVoucher));
                   const text = `🧾 ${lottery2D.settings.shopName || lottery3D.settings.shopName || 'ရွှေမင်္ဂလာ'}
 ဘောင်ချာအမှတ်: ${inspectingVoucher.voucherNo || inspectingVoucher.slipNo}

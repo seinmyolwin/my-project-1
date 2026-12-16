@@ -20,6 +20,13 @@ import { FootballSlip } from '../../types';
 import { formatAmount } from '../../utils/lotteryUtils';
 import { printVoucherSlip } from '../../utils/printUtils';
 import { getRawClips, findRawClipForVoucher, RawBetClip } from '../../utils/rawClipsUtils';
+import { getResolvedVoucherCommission } from '../../utils/statementUtils';
+import { safeRound } from '../../utils/moneyUtils';
+import {
+  COMMISSION_UPDATED_EVENT,
+  getCustomerCommissionRatesByMode,
+  getAllRoundCustomerCommissions
+} from '../../utils/commissionUtils';
 
 interface FootballSlipsListViewProps {
   onOpenStatement?: () => void;
@@ -53,12 +60,41 @@ export const FootballSlipsListView: React.FC<FootballSlipsListViewProps> = ({
   const [selectedSlip, setSelectedSlip] = useState<FootballSlip | null>(null);
   const [rawClips, setRawClips] = useState<RawBetClip[]>(() => getRawClips());
   const [actionError, setActionError] = useState<string | null>(null);
+  const [commissionRevision, setCommissionRevision] = useState(0);
 
   useEffect(() => {
     const syncClips = () => setRawClips(getRawClips());
+    const onCommUpdated = () => setCommissionRevision((r) => r + 1);
     window.addEventListener('shwe_raw_clips_updated', syncClips);
-    return () => window.removeEventListener('shwe_raw_clips_updated', syncClips);
+    window.addEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    return () => {
+      window.removeEventListener('shwe_raw_clips_updated', syncClips);
+      window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    };
   }, []);
+
+  const { globalRatesByModeFB, roundRatesFB } = useMemo(() => ({
+    globalRatesByModeFB: getCustomerCommissionRatesByMode(),
+    roundRatesFB: getAllRoundCustomerCommissions()
+  }), [commissionRevision, activeDate]);
+
+  const getResolvedFootballTotals = (s: FootballSlip) => {
+    const dateKey = s.roundDate || activeDate;
+    const resolved = getResolvedVoucherCommission({
+      voucher: s,
+      mode: 'football',
+      roundKey: dateKey ? `football-${dateKey}` : undefined,
+      defaultDownlineRate: settings.defaultCustomerDiscount ?? 0,
+      globalRatesByMode: globalRatesByModeFB,
+      roundRates: roundRatesFB
+    });
+    return {
+      gross: resolved.gross,
+      discountPercent: resolved.rate,
+      discountAmount: resolved.amount,
+      netPayable: Math.max(0, safeRound(resolved.gross - resolved.amount))
+    };
+  };
 
   useEffect(() => {
     if (focusedSlip?.voucherNo) {
@@ -364,7 +400,19 @@ export const FootballSlipsListView: React.FC<FootballSlipsListViewProps> = ({
                       </span>
                     </td>
                     <td className="p-3.5 text-right font-bold text-slate-800">
-                      {formatAmount(s.stakeAmount, settings.currency)}
+                      {(() => {
+                        const resolved = getResolvedFootballTotals(s);
+                        return (
+                          <>
+                            <div>{formatAmount(resolved.gross, settings.currency)}</div>
+                            {resolved.discountAmount > 0 && (
+                              <div className="text-[10px] text-emerald-700 font-bold">
+                                Net: {formatAmount(resolved.netPayable, settings.currency)} (-{resolved.discountPercent}%)
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
                     </td>
                     <td className="p-3.5 text-right font-bold text-emerald-700">
                       x{s.combinedOdds}
@@ -505,22 +553,39 @@ export const FootballSlipsListView: React.FC<FootballSlipsListViewProps> = ({
                 ))}
               </div>
 
-              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1 font-bold">
-                <div className="flex justify-between text-slate-600">
-                  <span>Stake:</span>
-                  <span>{formatAmount(selectedSlip.stakeAmount, settings.currency)}</span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Combined Odds:</span>
-                  <span>x{selectedSlip.combinedOdds}</span>
-                </div>
-                <div className="flex justify-between text-slate-900 text-sm pt-1 border-t border-slate-200">
-                  <span>POTENTIAL PAYOUT:</span>
-                  <span className="text-emerald-700">
-                    {formatAmount(selectedSlip.potentialPayout, settings.currency)}
-                  </span>
-                </div>
-              </div>
+              {(() => {
+                const resolved = getResolvedFootballTotals(selectedSlip);
+                return (
+                  <div className="border-t border-dashed border-slate-300 pt-2 space-y-1 font-bold">
+                    <div className="flex justify-between text-slate-600">
+                      <span>Stake:</span>
+                      <span>{formatAmount(resolved.gross, settings.currency)}</span>
+                    </div>
+                    {resolved.discountAmount > 0 && (
+                      <>
+                        <div className="flex justify-between text-emerald-700">
+                          <span>Discount ({resolved.discountPercent}%):</span>
+                          <span>-{formatAmount(resolved.discountAmount, settings.currency)}</span>
+                        </div>
+                        <div className="flex justify-between text-slate-800">
+                          <span>Net Payable:</span>
+                          <span>{formatAmount(resolved.netPayable, settings.currency)}</span>
+                        </div>
+                      </>
+                    )}
+                    <div className="flex justify-between text-slate-600">
+                      <span>Combined Odds:</span>
+                      <span>x{selectedSlip.combinedOdds}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-900 text-sm pt-1 border-t border-slate-200">
+                      <span>POTENTIAL PAYOUT:</span>
+                      <span className="text-emerald-700">
+                        {formatAmount(selectedSlip.potentialPayout, settings.currency)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="flex flex-wrap gap-2">

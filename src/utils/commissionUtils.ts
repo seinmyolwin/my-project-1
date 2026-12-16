@@ -61,7 +61,7 @@ function createEmptyScopedRates(): ScopedCommissionRates {
   };
 }
 
-function dispatchCommissionUpdated() {
+export function dispatchCommissionUpdated() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(COMMISSION_UPDATED_EVENT));
   }

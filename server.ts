@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import rateLimit from 'express-rate-limit';
 import { createMessagingRouter, verifyOwnerTokenMiddleware, generateOwnerSessionToken } from './server/messagingHub';
 import { createLiveTwoDRouter } from './server/liveTwoDService';
+import { createLiveFootballRouter } from './server/liveFootballService';
 import { createOcrRouter } from './server/ocrService';
 
 dotenv.config();
@@ -69,6 +70,9 @@ async function startServer() {
 
   // Mount Live 2D (SET & Value) real-time market feed + SSE stream
   app.use('/api', createLiveTwoDRouter());
+
+  // Mount Official Live Football leagues, teams & fixtures feed
+  app.use('/api', createLiveFootballRouter());
 
   // Rate Limiter for AI / OCR endpoints (D3)
   const ocrRateLimitMax = parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '60', 10);

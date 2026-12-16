@@ -20,6 +20,7 @@ import { FootballBetSelection, FootballSlip, FootballMatch } from '../../types';
 import { formatAmount, convertMyanmarToEnglishDigits } from '../../utils/lotteryUtils';
 import { safeRound } from '../../utils/moneyUtils';
 import { applyCustomAliasRules } from '../../utils/commandRulesUtils';
+import { COMMISSION_UPDATED_EVENT, resolveCustomerCommissionRate } from '../../utils/commissionUtils';
 
 interface FootballSlipEntryViewProps {
   onSlipCreated: (slip: FootballSlip) => void;
@@ -64,7 +65,22 @@ export const FootballSlipEntryView: React.FC<FootballSlipEntryViewProps> = ({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [stakeAmount, setStakeAmount] = useState('5000');
-  const [discountPercent, setDiscountPercent] = useState<number>(0) /* no discounts */;
+  const [commissionRevision, setCommissionRevision] = useState(0);
+
+  useEffect(() => {
+    const onCommUpdated = () => setCommissionRevision((r) => r + 1);
+    window.addEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    return () => window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+  }, []);
+
+  const discountPercent = useMemo(() => {
+    return resolveCustomerCommissionRate({
+      mode: 'football',
+      roundKey: activeDate ? `football-${activeDate}` : undefined,
+      customerName: customerName.trim() || 'အထွေထွေ',
+      defaultRate: typeof settings.defaultCustomerDiscount === 'number' ? settings.defaultCustomerDiscount : 0
+    }).rate;
+  }, [activeDate, customerName, settings.defaultCustomerDiscount, commissionRevision]);
 
   // Quick Command Entry state
   const [isQuickCommandOpen, setIsQuickCommandOpen] = useState(false);
@@ -317,7 +333,7 @@ export const FootballSlipEntryView: React.FC<FootballSlipEntryViewProps> = ({
 
   const stake = parseFloat(stakeAmount) || 0;
   const discountAmt = safeRound((stake * discountPercent) / 100);
-  const netPayable = stake - discountAmt;
+  const netPayable = Math.max(0, safeRound(stake - discountAmt));
   const potentialPayout = safeRound(stake * combinedOdds);
 
   const isMaung = selections.length > 1;
@@ -711,6 +727,12 @@ export const FootballSlipEntryView: React.FC<FootballSlipEntryViewProps> = ({
                   <span>{isMyanmar ? 'စုစုပေါင်း အဆ (Combined Odds)' : 'Combined Odds'}:</span>
                   <span className="font-mono text-emerald-800 text-sm">x{combinedOdds.toFixed(2)}</span>
                 </div>
+                {discountPercent > 0 && (
+                  <div className="flex justify-between font-bold text-emerald-700">
+                    <span>{isMyanmar ? `အောက်လက်ကော် (${discountPercent}%)` : `Discount (${discountPercent}%)`}:</span>
+                    <span className="font-mono">-{formatAmount(discountAmt, settings.currency)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between font-bold text-slate-700">
                   <span>{isMyanmar ? 'ကျသင့်ငွေ' : 'Net Payable'}:</span>
                   <span className="font-mono">{formatAmount(netPayable, settings.currency)}</span>

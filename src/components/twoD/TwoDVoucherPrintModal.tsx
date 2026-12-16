@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Printer,
@@ -15,6 +15,13 @@ import { useTwoDLottery } from '../../context/TwoDLotteryContext';
 import { formatAmount } from '../../utils/lotteryUtils';
 import { printVoucherSlip } from '../../utils/printUtils';
 import { findRawClipForVoucher } from '../../utils/rawClipsUtils';
+import { getResolvedVoucherCommission } from '../../utils/statementUtils';
+import { safeRound } from '../../utils/moneyUtils';
+import {
+  COMMISSION_UPDATED_EVENT,
+  getCustomerCommissionRatesByMode,
+  getAllRoundCustomerCommissions
+} from '../../utils/commissionUtils';
 
 interface TwoDVoucherPrintModalProps {
   voucher: TwoDVoucher | null;
@@ -26,9 +33,35 @@ export const TwoDVoucherPrintModal: React.FC<TwoDVoucherPrintModalProps> = ({ vo
   const { settings, activeRound } = useTwoDLottery();
   const [copied, setCopied] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
+  const [commissionRevision, setCommissionRevision] = useState(0);
   const printRef = useRef<HTMLDivElement>(null);
 
-  if (!voucher) return null;
+  useEffect(() => {
+    const onCommUpdated = () => setCommissionRevision((r) => r + 1);
+    window.addEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    return () => window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+  }, []);
+
+  const totals = useMemo(() => {
+    if (!voucher) return null;
+    const effectiveRoundId = voucher.roundId || activeRound?.id;
+    const resolved = getResolvedVoucherCommission({
+      voucher,
+      mode: '2d',
+      roundKey: effectiveRoundId ? `2d-${effectiveRoundId}` : undefined,
+      defaultDownlineRate: settings.defaultCustomerDiscount ?? 0,
+      globalRatesByMode: getCustomerCommissionRatesByMode(),
+      roundRates: getAllRoundCustomerCommissions()
+    });
+    return {
+      gross: resolved.gross,
+      discountPercent: resolved.rate,
+      discountAmount: resolved.amount,
+      netPayable: Math.max(0, safeRound(resolved.gross - resolved.amount))
+    };
+  }, [voucher, activeRound?.id, settings.defaultCustomerDiscount, commissionRevision]);
+
+  if (!voucher || !totals) return null;
 
   const isMyanmar = settings.language === 'my';
   const isSettledRound = activeRound?.status === 'settled' && !!activeRound?.winningNumber;
@@ -55,8 +88,8 @@ export const TwoDVoucherPrintModal: React.FC<TwoDVoucherPrintModalProps> = ({ vo
 --------------------------------
 ${lines}
 --------------------------------
-စုစုပေါင်း: ${formatAmount(voucher.subtotal, settings.currency)}
-${voucher.discountAmount > 0 ? `လျှော့ငွေ (${voucher.discountPercent}%): -${formatAmount(voucher.discountAmount, settings.currency)}\n` : ''}အသားတင် ကျသင့်ငွေ: ${formatAmount(voucher.netPayable, settings.currency)}
+စုစုပေါင်း: ${formatAmount(totals.gross, settings.currency)}
+${totals.discountAmount > 0 ? `လျှော့ငွေ (${totals.discountPercent}%): -${formatAmount(totals.discountAmount, settings.currency)}\n` : ''}အသားတင် ကျသင့်ငွေ: ${formatAmount(totals.netPayable, settings.currency)}
 ငွေပေးချေမှု: ${voucher.isPaid ? 'ငွေပေးချေပြီး' : 'ကြွေးကျန်'}
 
 ${settings.voucherFooterMessage || 'ကံကောင်းပါစေ - ကျေးဇူးတင်ပါသည်'}`;
@@ -208,17 +241,17 @@ ${settings.voucherFooterMessage || 'ကံကောင်းပါစေ - က�
               <div className="border-t border-dashed border-slate-300 pt-1.5 space-y-0.5 font-bold text-[11px]">
                 <div className="flex justify-between text-slate-600">
                   <span>စုစုပေါင်း ({voucher.items.length} ကွက်):</span>
-                  <span>{formatAmount(voucher.subtotal, settings.currency)}</span>
+                  <span>{formatAmount(totals.gross, settings.currency)}</span>
                 </div>
-                {voucher.discountAmount > 0 && (
+                {totals.discountAmount > 0 && (
                   <div className="flex justify-between text-emerald-700">
-                    <span>လျှော့ငွေ ({voucher.discountPercent}%):</span>
-                    <span>-{formatAmount(voucher.discountAmount, settings.currency)}</span>
+                    <span>လျှော့ငွေ ({totals.discountPercent}%):</span>
+                    <span>-{formatAmount(totals.discountAmount, settings.currency)}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-slate-900 text-xs pt-1 border-t border-slate-200">
                   <span>ကျသင့်ငွေ:</span>
-                  <span className="text-teal-700">{formatAmount(voucher.netPayable, settings.currency)}</span>
+                  <span className="text-teal-700">{formatAmount(totals.netPayable, settings.currency)}</span>
                 </div>
               </div>
 

@@ -17,9 +17,15 @@ import {
   SlidersHorizontal,
   BookmarkPlus,
   AlertCircle,
-  Lock
+  Lock,
+  Globe,
+  RefreshCw,
+  ChevronDown,
+  ChevronUp,
+  Radio,
+  Check
 } from 'lucide-react';
-import { useFootball } from '../../context/FootballContext';
+import { useFootball, ALL_OFFICIAL_LEAGUE_KEYS } from '../../context/FootballContext';
 import { usePeriod } from '../../context/PeriodContext';
 import { FootballMatch, MatchResultStatus } from '../../types';
 import { ManageLeaguesModal } from './ManageLeaguesModal';
@@ -71,7 +77,12 @@ export const FootballFixturesView: React.FC = () => {
     leagues,
     allTeams,
     addLeague,
-    addTeamToLeague
+    addTeamToLeague,
+    officialSyncConfig,
+    updateOfficialSyncConfig,
+    isSyncingOfficial,
+    lastOfficialSyncResult,
+    syncOfficialFootballData
   } = useFootball();
   const { isPeriodClosed } = usePeriod();
 
@@ -79,6 +90,7 @@ export const FootballFixturesView: React.FC = () => {
 
   // League & Teams Management Modal
   const [isManageLeaguesOpen, setIsManageLeaguesOpen] = useState(false);
+  const [isSyncPanelExpanded, setIsSyncPanelExpanded] = useState(false);
 
   // Fixture Filter / Search & Inline Delete Confirmation
   const [selectedLeagueFilter, setSelectedLeagueFilter] = useState<string>('all');
@@ -397,6 +409,218 @@ export const FootballFixturesView: React.FC = () => {
         </div>
       </div>
 
+      {/* Official 12-League Auto-Sync & Match Arrangement Panel */}
+      <div className="bg-gradient-to-br from-emerald-950 via-slate-900 to-slate-900 text-white rounded-3xl p-4 sm:p-5 border border-emerald-800/60 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black text-emerald-300">
+                <Globe className="w-4 h-4 text-emerald-400" />
+                <span>
+                  {isMyanmar
+                    ? 'တရားဝင် လိဂ် (၁၂) ခု အသင်း/ပွဲစဉ် အော်တိုရယူစီစဉ်မှု'
+                    : 'Official 12-League Live Fixtures & Teams Auto-Sync'}
+                </span>
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-[10px] font-black">
+                {officialSyncConfig.selectedLeagueKeys.length}/{ALL_OFFICIAL_LEAGUE_KEYS.length} {isMyanmar ? 'လိဂ်' : 'Leagues'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-300">
+              {isMyanmar
+                ? 'EPL, UCL, La Liga, Serie A, Bundesliga, Ligue 1, UEL, Championship, MLS, Brasileirão, J-League, K-League တို့မှ တရားဝင်အသင်းများ၊ ပွဲချိန်နှင့် ရလဒ်များကို အလိုအလျောက် စီစဉ်ပေးပါသည်'
+                : 'Auto-fetches official teams, kickoff times (MMT), odds lines, live scores, and settles results automatically.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Auto-update toggle */}
+            <button
+              type="button"
+              onClick={() => updateOfficialSyncConfig({ autoSyncEnabled: !officialSyncConfig.autoSyncEnabled })}
+              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                officialSyncConfig.autoSyncEnabled
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
+              }`}
+              title={isMyanmar ? '၂ မိနစ်တစ်ကြိမ် အော်တိုအပ်ဒိတ် ဖွင့်/ပိတ်' : 'Toggle 2-minute auto-update'}
+            >
+              <Radio className={`w-3.5 h-3.5 ${officialSyncConfig.autoSyncEnabled ? 'text-emerald-400 animate-pulse' : 'text-slate-500'}`} />
+              <span>
+                {isMyanmar
+                  ? (officialSyncConfig.autoSyncEnabled ? 'အော်တို: ON' : 'အော်တို: OFF')
+                  : (officialSyncConfig.autoSyncEnabled ? 'Auto: ON' : 'Auto: OFF')}
+              </span>
+            </button>
+
+            {/* Expand league picker */}
+            <button
+              type="button"
+              onClick={() => setIsSyncPanelExpanded((prev) => !prev)}
+              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <span>{isMyanmar ? 'လိဂ်ရွေးမည်' : 'Leagues'}</span>
+              {isSyncPanelExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+
+            {/* Sync Now button */}
+            <button
+              type="button"
+              disabled={isSyncingOfficial}
+              onClick={() => syncOfficialFootballData({ forceRefresh: true })}
+              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOfficial ? 'animate-spin' : ''}`} />
+              <span>
+                {isSyncingOfficial
+                  ? (isMyanmar ? 'ရယူစီစဉ်နေသည်...' : 'Syncing...')
+                  : (isMyanmar ? 'တရားဝင်ပွဲစဉ်များ ယခုရယူစီစဉ်မည်' : 'Sync & Arrange Now')}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Last Sync Status Strip */}
+        {lastOfficialSyncResult && (
+          <div
+            className={`px-3 py-2 rounded-xl text-[11px] font-bold flex flex-wrap items-center justify-between gap-2 border ${
+              lastOfficialSyncResult.success
+                ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-200'
+                : 'bg-rose-950/70 border-rose-700/60 text-rose-200'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {lastOfficialSyncResult.success ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              )}
+              <span>
+                {lastOfficialSyncResult.success
+                  ? isMyanmar
+                    ? `လိဂ် ${lastOfficialSyncResult.leaguesUpdated} ခု • တရားဝင်အသင်း ${lastOfficialSyncResult.teamsTotal} သင်း • ပွဲသစ် ${lastOfficialSyncResult.addedMatches} ပွဲ ထည့်ပြီး • ${lastOfficialSyncResult.updatedMatches} ပွဲ အပ်ဒိတ်ပြီး`
+                    : `${lastOfficialSyncResult.leaguesUpdated} leagues • ${lastOfficialSyncResult.teamsTotal} teams • +${lastOfficialSyncResult.addedMatches} new • ${lastOfficialSyncResult.updatedMatches} updated`
+                  : lastOfficialSyncResult.error || 'Sync failed'}
+              </span>
+            </div>
+            <span className="font-mono text-[10px] text-slate-300">
+              {new Date(lastOfficialSyncResult.syncedAt).toLocaleTimeString('en-US', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+              })}
+            </span>
+          </div>
+        )}
+
+        {/* Expandable 12-League Selection & Days Ahead Controls */}
+        {isSyncPanelExpanded && (
+          <div className="pt-2 border-t border-emerald-800/50 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => updateOfficialSyncConfig({ selectedLeagueKeys: ALL_OFFICIAL_LEAGUE_KEYS })}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold border border-slate-700 cursor-pointer"
+                >
+                  {isMyanmar ? 'အားလုံးရွေး (၁၂)' : 'Select All (12)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateOfficialSyncConfig({
+                      selectedLeagueKeys: ['epl', 'ucl', 'laliga', 'seriea', 'bundesliga', 'ligue1', 'uel', 'championship']
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700 cursor-pointer"
+                >
+                  {isMyanmar ? 'ဥရောပလိဂ် (၈)' : 'Europe (8)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateOfficialSyncConfig({
+                      selectedLeagueKeys: ['mls', 'brasileirao', 'jleague', 'kleague']
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700 cursor-pointer"
+                >
+                  {isMyanmar ? 'အမေရိက & အာရှ (၄)' : 'Americas & Asia (4)'}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-400 font-bold">
+                  {isMyanmar ? 'ကြိုတင်ရက်:' : 'Days Ahead:'}
+                </span>
+                {[2, 4, 7].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => updateOfficialSyncConfig({ daysAhead: d })}
+                    className={`px-2 py-0.5 rounded-lg font-bold border cursor-pointer ${
+                      officialSyncConfig.daysAhead === d
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                        : 'bg-slate-800 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    {d}{isMyanmar ? ' ရက်' : 'd'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+              {[
+                { key: 'epl', label: 'EPL (ပရီးမီးယားလိဂ်)' },
+                { key: 'ucl', label: 'UCL (ချန်ပီယံလိဂ်)' },
+                { key: 'laliga', label: 'La Liga (စပိန်)' },
+                { key: 'seriea', label: 'Serie A (အီတလီ)' },
+                { key: 'bundesliga', label: 'Bundesliga (ဂျာမနီ)' },
+                { key: 'ligue1', label: 'Ligue 1 (ပြင်သစ်)' },
+                { key: 'uel', label: 'Europa League (ယူရိုပါ)' },
+                { key: 'championship', label: 'Championship (အင်္ဂလန်)' },
+                { key: 'mls', label: 'MLS (အမေရိကန်)' },
+                { key: 'brasileirao', label: 'Brasileirão (ဘရာဇီး)' },
+                { key: 'jleague', label: 'J-League (ဂျပန်)' },
+                { key: 'kleague', label: 'K-League (တောင်ကိုရီးယား)' }
+              ].map((item) => {
+                const active = officialSyncConfig.selectedLeagueKeys.includes(item.key);
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      const exists = officialSyncConfig.selectedLeagueKeys.includes(item.key);
+                      const next = exists
+                        ? officialSyncConfig.selectedLeagueKeys.filter((k) => k !== item.key)
+                        : [...officialSyncConfig.selectedLeagueKeys, item.key];
+                      if (next.length > 0) {
+                        updateOfficialSyncConfig({ selectedLeagueKeys: next });
+                      }
+                    }}
+                    className={`px-2.5 py-2 rounded-xl text-[11px] font-bold flex items-center gap-1.5 border text-left transition-all cursor-pointer ${
+                      active
+                        ? 'bg-emerald-500/20 border-emerald-400/60 text-white'
+                        : 'bg-slate-800/70 border-slate-700 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${
+                        active ? 'bg-emerald-500 text-slate-950' : 'bg-slate-700 text-transparent'
+                      }`}
+                    >
+                      <Check className="w-3 h-3" />
+                    </span>
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Filter & Search Bar */}
       <div className="bg-white rounded-2xl p-3 sm:p-4 border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
@@ -504,6 +728,11 @@ export const FootballFixturesView: React.FC = () => {
               <div className="flex items-center gap-2 text-slate-500 font-mono">
                 <Clock className="w-3.5 h-3.5" />
                 <span>{match.matchDate} {match.kickoffTime}</span>
+                {match.source === 'official_api' && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-sky-100 text-sky-800 uppercase">
+                    AUTO
+                  </span>
+                )}
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
                     match.status === 'finished'
@@ -513,7 +742,7 @@ export const FootballFixturesView: React.FC = () => {
                       : 'bg-amber-100 text-amber-800'
                   }`}
                 >
-                  {match.status}
+                  {match.status === 'live' && match.liveClock ? `LIVE ${match.liveClock}` : match.status}
                 </span>
               </div>
             </div>

@@ -71,8 +71,11 @@ import { CustomerNameAutocomplete } from '../CustomerNameAutocomplete';
 import {
   getCustomerCommissionRates,
   getRoundCustomerCommissions,
+  resolveCustomerCommissionRate,
+  resolveUplineCommissionRate,
   COMMISSION_UPDATED_EVENT
 } from '../../utils/commissionUtils';
+import { safeRound } from '../../utils/moneyUtils';
 import {
   playTapSound,
   playAddSound,
@@ -144,7 +147,6 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
   // Customer info
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [discountPercent, setDiscountPercent] = useState<number>(0) /* no discounts */;
   const [notes, setNotes] = useState('');
 
   // Single Bet Input
@@ -173,6 +175,15 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
     };
   }, []);
+
+  const discountPercent = useMemo(() => {
+    return resolveCustomerCommissionRate({
+      mode: '2d',
+      roundKey: activeRound?.id ? `2d-${activeRound.id}` : undefined,
+      customerName: customerName.trim() || 'အထွေထွေ',
+      defaultRate: typeof settings.defaultCustomerDiscount === 'number' ? settings.defaultCustomerDiscount : 0
+    }).rate;
+  }, [activeRound?.id, customerName, settings.defaultCustomerDiscount, commissionRevision]);
 
   // Batch text entry modal
   const [isBatchOpen, setIsBatchOpen] = useState(false);
@@ -594,8 +605,8 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
 
   // Calculate totals
   const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
-  const discountAmount = Math.round((subtotal * discountPercent) / 100);
-  const netPayable = subtotal - discountAmount;
+  const discountAmount = safeRound((subtotal * discountPercent) / 100);
+  const netPayable = Math.max(0, safeRound(subtotal - discountAmount));
 
   // Add items to Voucher / Cart - ONLY when "ထည့်မည်" is clicked
   const handleAddItem = (e?: React.FormEvent) => {
@@ -1476,7 +1487,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       return;
     }
 
-    if (!settings.defaultMultiplier || !settings.defaultCommissionRate) {
+    if (!settings.defaultMultiplier || typeof settings.defaultCommissionRate !== 'number' || settings.defaultCommissionRate < 0) {
       playWarningSound();
       showToast(isMyanmar ? 'ပေါက်ကြေး သို့မဟုတ် ကော်မရှင် သတ်မှတ်ထားခြင်း မရှိသေးပါ (Settings တွင် ပြင်ဆင်ပါ)' : 'Missing settings multiplier/commission', 'error');
       return;
@@ -1568,7 +1579,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       return;
     }
 
-    if (!settings.defaultMultiplier || !settings.defaultCommissionRate) {
+    if (!settings.defaultMultiplier || typeof settings.defaultCommissionRate !== 'number' || settings.defaultCommissionRate < 0) {
       playWarningSound();
       showToast(isMyanmar ? 'ပေါက်ကြေး သို့မဟုတ် ကော်မရှင် သတ်မှတ်ထားခြင်း မရှိသေးပါ (Settings တွင် ပြင်ဆင်ပါ)' : 'Missing settings multiplier/commission', 'error');
       return;
@@ -1659,8 +1670,8 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     }
 
     const sub = finalItems.reduce((acc, i) => acc + i.amount, 0);
-    const disc = Math.round((sub * discountPercent) / 100);
-    const net = sub - disc;
+    const disc = safeRound((sub * discountPercent) / 100);
+    const net = Math.max(0, safeRound(sub - disc));
 
     let voucher: TwoDVoucher;
     try {
@@ -1722,12 +1733,18 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
 
     // If there are forwarded items, create forward slip (only if not duplicate)
     if (!isDup && forwardItems && forwardItems.length > 0) {
-      const fwdTotal = forwardItems.reduce((a, b) => a + b.amount, 0);
-      const commRate = forwardCommission ?? settings.defaultCommissionRate;
-      const commAmt = Math.round((fwdTotal * commRate) / 100);
-      const netPaid = fwdTotal - commAmt;
-
       const resolvedAgent = (masterAgentName || settings.defaultMasterAgentName || '').trim();
+      const fwdTotal = forwardItems.reduce((a, b) => a + b.amount, 0);
+      const commRate = typeof forwardCommission === 'number'
+        ? forwardCommission
+        : resolveUplineCommissionRate({
+            mode: '2d',
+            roundKey: activeRound?.id ? `2d-${activeRound.id}` : undefined,
+            masterAgentName: resolvedAgent,
+            defaultRate: typeof settings.defaultCommissionRate === 'number' ? settings.defaultCommissionRate : 0
+          }).rate;
+      const commAmt = safeRound((fwdTotal * commRate) / 100);
+      const netPaid = Math.max(0, safeRound(fwdTotal - commAmt));
       if (!resolvedAgent) {
         showToast('ဒိုင်ချုပ်အမည် သတ်မှတ်ပါ', 'error');
       } else {
@@ -1763,7 +1780,6 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     setCustomerName('');
     setCustomerPhone('');
     setNotes('');
-    setDiscountPercent(0);
     setWorkspacePhotoSrc(null);
     setWorkspaceRawText('');
     setWorkspaceCustomerName('');
@@ -2624,6 +2640,14 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
                     {formatAmount(subtotal, settings.currency)}
                   </span>
                 </div>
+                {discountPercent > 0 && (
+                  <div className="flex justify-between text-emerald-700 font-bold">
+                    <span>{isMyanmar ? `အောက်လက်ကော် (${discountPercent}%)` : `Discount (${discountPercent}%)`}:</span>
+                    <span className="font-mono">
+                      -{formatAmount(discountAmount, settings.currency)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between text-sm font-black text-slate-900 pt-1.5 border-t border-slate-200">
                   <span>{isMyanmar ? 'အသားတင် ပေးချေငွေ' : 'Net Total'}:</span>
                   <span className="font-mono text-base text-emerald-700">

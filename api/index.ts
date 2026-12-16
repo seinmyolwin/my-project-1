@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { createMessagingRouter, generateOwnerSessionToken } from '../server/messagingHub.js';
 import { createLiveTwoDRouter } from '../server/liveTwoDService.js';
+import { createLiveFootballRouter } from '../server/liveFootballService.js';
 import { createOcrRouter } from '../server/ocrService.js';
 import { setupOwnerAuth, verifyOwnerAuth, makeFailureThrottle } from '../server/ownerAuth.js';
 
@@ -57,6 +58,7 @@ app.post('/api/auth/token', (req: Request, res: Response) => {
 
 app.use('/api', createOcrRouter());
 app.use('/api', createLiveTwoDRouter());
+app.use('/api', createLiveFootballRouter());
 app.use('/api', createMessagingRouter());
 
 app.get('/api/health', (_req, res) => {

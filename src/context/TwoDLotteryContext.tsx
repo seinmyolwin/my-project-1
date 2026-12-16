@@ -32,15 +32,16 @@ import { generateUpToDate2DRounds } from '../utils/thaiLotteryApi';
 import { generateSubmissionFingerprint, isDuplicateSubmission } from '../utils/transactionUtils';
 import { getLocalDateString, safeRound, toLocalDateKey } from '../utils/moneyUtils';
 import {
-  getUplineCommission,
   getUplineCommissionRates,
   getAllRoundUplineCommissions,
   getCustomerCommissionRates,
   getAllRoundCustomerCommissions,
+  resolveCustomerCommissionRate,
+  resolveUplineCommissionRate,
   pruneRoundCommissionKeys,
   COMMISSION_UPDATED_EVENT
 } from '../utils/commissionUtils';
-import { calculateTwoDSingleRoundStatement } from '../utils/statementUtils';
+import { calculateTwoDSingleRoundStatement, getVoucherGrossTurnover } from '../utils/statementUtils';
 import { TELEGRAM_STORAGE_KEYS } from '../utils/backupUtils';
 import { merge2DVouchersNoDuplicates } from '../utils/deduplicationUtils';
 import { clearRawClipsByCategory } from '../utils/rawClipsUtils';
@@ -794,7 +795,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
 
     // 2. Check target round multiplier & commission
-    if (!(Number(targetRound.multiplier) > 0) || targetRound.commissionRate === undefined) {
+    if (!(Number(targetRound.multiplier) > 0) || typeof targetRound.commissionRate !== 'number' || targetRound.commissionRate < 0) {
       throw new Error('ပေါက်ကြေး သို့မဟုတ် ကော်မရှင် သတ်မှတ်ထားခြင်း မရှိသေးပါ (Settings တွင် ပြင်ဆင်ပါ)');
     }
 
@@ -837,16 +838,37 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     // Never save customerPhone
     const { customerPhone: _discardPhone, ...cleanVoucherData } = voucherData as any;
+    const normalizedCustomerName = (cleanVoucherData.customerName || 'အထွေထွေ').trim() || 'အထွေထွေ';
+    const gross = getVoucherGrossTurnover(cleanVoucherData);
+    const defaultRate = typeof settings.defaultCustomerDiscount === 'number' ? settings.defaultCustomerDiscount : 0;
+    const resolvedComm = resolveCustomerCommissionRate({
+      mode: '2d',
+      roundKey: `2d-${cleanVoucherData.roundId}`,
+      customerName: normalizedCustomerName,
+      defaultRate
+    });
+    const effectiveRate = resolvedComm.isExplicit
+      ? resolvedComm.rate
+      : (typeof cleanVoucherData.discountPercent === 'number' && cleanVoucherData.discountPercent >= 0
+          ? cleanVoucherData.discountPercent
+          : resolvedComm.rate);
+    const discountAmount = effectiveRate > 0 ? safeRound((gross * effectiveRate) / 100) : 0;
+    const netPayable = Math.max(0, safeRound(gross - discountAmount));
 
     const nowIso = new Date().toISOString();
     const newVoucher: TwoDVoucher = {
       ...cleanVoucherData,
+      customerName: normalizedCustomerName,
       customerPhone: undefined,
+      subtotal: gross,
+      discountPercent: effectiveRate,
+      discountAmount,
+      netPayable,
       id: generateUUID(),
       voucherNo: `${shortCode}-V-${pad}`,
       createdAt: nowIso,
       updatedAt: nowIso,
-      lowerCommissionRate: settings.defaultCustomerDiscount ?? 0,
+      lowerCommissionRate: effectiveRate,
       payoutMultiplier: targetRound.multiplier,
       snapshotSource: 'created'
     } as TwoDVoucher;
@@ -857,30 +879,37 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const createVoucher = useCallback((
     items: TwoDVoucherItem[],
     customerName?: string,
-    customerPhone?: string,
-    discountPercent: number = 0,
+    _customerPhone?: string,
+    _discountPercent: number = 0,
     notes?: string
   ): TwoDVoucher => {
     if (!activeRound || activeRound.status !== 'open' || is2DRoundClosed(activeRound)) {
       throw new Error('ထီပွဲစဉ် ပိတ်သွားပြီဖြစ်သဖြင့် စာရင်း ထည့်သွင်း၍ မရတော့ပါ');
     }
-    const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
-    // Discounts are not used by the owner: always 0 (input is ignored)
-    const discountAmount = 0;
-    const netPayable = safeRound(subtotal - discountAmount);
+    const finalCustomerName = (customerName || 'အထွေထွေ').trim() || 'အထွေထွေ';
+    const subtotal = safeRound(items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0));
+    const defaultRate = typeof settings.defaultCustomerDiscount === 'number' ? settings.defaultCustomerDiscount : 0;
+    const effectiveDiscountPct = resolveCustomerCommissionRate({
+      mode: '2d',
+      roundKey: `2d-${activeRound.id}`,
+      customerName: finalCustomerName,
+      defaultRate
+    }).rate;
+    const discountAmount = effectiveDiscountPct > 0 ? safeRound((subtotal * effectiveDiscountPct) / 100) : 0;
+    const netPayable = Math.max(0, safeRound(subtotal - discountAmount));
     return addVoucher({
       roundId: activeRound.id,
-      customerName: customerName || 'အထွေထွေ',
+      customerName: finalCustomerName,
       items,
       subtotal,
-      discountPercent,
+      discountPercent: effectiveDiscountPct,
       discountAmount,
       netPayable,
       notes,
       isPaid: true,
       status: 'active'
     });
-  }, [activeRound, addVoucher, settings.language]);
+  }, [activeRound, addVoucher, settings.defaultCustomerDiscount]);
 
   const updateVoucher = useCallback((id: string, data: Partial<TwoDVoucher>) => {
     const existingVoucher = vouchers.find(v => v.id === id);
@@ -908,8 +937,39 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
     }
     const nowIso = new Date().toISOString();
-    setVouchers(prev => prev.map(v => (v.id === id ? { ...v, ...data, updatedAt: nowIso } : v)));
-  }, [vouchers]);
+    setVouchers(prev => prev.map(v => {
+      if (v.id !== id) return v;
+      const merged = { ...v, ...data, updatedAt: nowIso };
+      const shouldRecalcFinancials =
+        data.customerName !== undefined ||
+        data.items !== undefined ||
+        data.subtotal !== undefined ||
+        data.discountPercent !== undefined;
+      if (!shouldRecalcFinancials) return merged;
+
+      const nextCustomerName = (merged.customerName || 'အထွေထွေ').trim() || 'အထွေထွေ';
+      const gross = getVoucherGrossTurnover(merged);
+      const defaultRate = typeof settings.defaultCustomerDiscount === 'number' ? settings.defaultCustomerDiscount : 0;
+      const resolved = resolveCustomerCommissionRate({
+        mode: '2d',
+        roundKey: `2d-${merged.roundId}`,
+        customerName: nextCustomerName,
+        defaultRate
+      });
+      const nextRate = data.discountPercent !== undefined ? data.discountPercent : resolved.rate;
+      const nextDiscountAmount = nextRate > 0 ? safeRound((gross * nextRate) / 100) : 0;
+      const nextNetPayable = Math.max(0, safeRound(gross - nextDiscountAmount));
+      return {
+        ...merged,
+        customerName: nextCustomerName,
+        subtotal: gross,
+        discountPercent: nextRate,
+        discountAmount: nextDiscountAmount,
+        netPayable: nextNetPayable,
+        lowerCommissionRate: nextRate
+      };
+    }));
+  }, [vouchers, settings.defaultCustomerDiscount]);
 
   const deleteVouchersBatch = useCallback((ids: string[], reason: string = 'user-deleted', forwardIds: string[] = []): number => {
     const result = delete2DVouchersAndForwardsBatch({
@@ -1034,10 +1094,15 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     const commRate = typeof slipData.commissionRate === 'number'
       ? slipData.commissionRate
-      : getUplineCommission(slipData.masterAgentName || '', settings.defaultCommissionRate ?? 0, '2d');
+      : resolveUplineCommissionRate({
+          mode: '2d',
+          roundKey: `2d-${resolvedRoundId}`,
+          masterAgentName: slipData.masterAgentName,
+          defaultRate: typeof settings.defaultCommissionRate === 'number' ? settings.defaultCommissionRate : 0
+        }).rate;
     if (!Number.isFinite(commRate)) throw new Error('ကော်မရှင်နှုန်း သတ်မှတ်ထားခြင်း မရှိပါ — Settings တွင် သတ်မှတ်ပါ');
-    const commAmt = safeRound((slipData.totalAmount * commRate) / 100);
-    const netPaid = safeRound(slipData.totalAmount - commAmt);
+    const commAmt = commRate > 0 ? safeRound((slipData.totalAmount * commRate) / 100) : 0;
+    const netPaid = Math.max(0, safeRound(slipData.totalAmount - commAmt));
 
     const nowIso = new Date().toISOString();
     const slipId = generateUUID();
