@@ -73,7 +73,6 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
     deleteForwardSlip,
     updateSettings,
     activeRoundBlockedBets,
-    markBlockedBetsForwarded,
     dismissBlockedBets
   } = useLottery();
 
@@ -111,6 +110,7 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
 
   // Completed Slip for receipt / copy / print
   const [createdSlip, setCreatedSlip] = useState<ForwardSlip | null>(null);
+  const [reconciledBlockedInfo, setReconciledBlockedInfo] = useState<{ count: number; amount: number } | null>(null);
   const [copySuccess, setCopySuccess] = useState(false);
 
   // Compute all excess 3D numbers from active round aggregates
@@ -201,6 +201,7 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       setCreatedSlip(null);
+      setReconciledBlockedInfo(null);
       setCopySuccess(false);
       setSavedDefaultSuccess(false);
       setDraftItems([]);
@@ -210,6 +211,7 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
 
     if (isRoundSettledOrClosed) {
       setCreatedSlip(null);
+      setReconciledBlockedInfo(null);
       setDraftItems([]);
       setManualNum('');
       return;
@@ -524,28 +526,21 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
     };
 
     try {
-      const newSlip = addForwardSlip(payload);
-      const explicitIds = activeSelected.flatMap((i) => i.blockedRecordIds || []);
-      const numbersWithoutIds = activeSelected
-        .filter((i) => !i.blockedRecordIds || i.blockedRecordIds.length === 0)
-        .map((i) => i.number);
-      if (explicitIds.length > 0) {
-        markBlockedBetsForwarded({
-          ids: explicitIds,
-          roundId: activeRound?.id,
-          slipId: newSlip.id,
-          slipNo: newSlip.slipNo,
-          masterAgentName: newSlip.masterAgentName
+      const newSlip = addForwardSlip(payload, {
+        reconcileBlockedBets: true,
+        draftItems: activeSelected.map((i) => ({
+          number: i.number,
+          amount: i.forwardAmount,
+          blockedRecordIds: i.blockedRecordIds
+        }))
+      });
+      if ((newSlip.reconciledBlockedVouchersCount || 0) > 0) {
+        setReconciledBlockedInfo({
+          count: newSlip.reconciledBlockedVouchersCount || 0,
+          amount: newSlip.reconciledBlockedAmount || 0
         });
-      }
-      if (numbersWithoutIds.length > 0) {
-        markBlockedBetsForwarded({
-          numbers: numbersWithoutIds,
-          roundId: activeRound?.id,
-          slipId: newSlip.id,
-          slipNo: newSlip.slipNo,
-          masterAgentName: newSlip.masterAgentName
-        });
+      } else {
+        setReconciledBlockedInfo(null);
       }
       playSuccessSound();
       setCreatedSlip(newSlip);
@@ -608,6 +603,16 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
               <p className="text-xs text-slate-500 font-mono">
                 {createdSlip.slipNo} • {cleanMasterAgentName(createdSlip.masterAgentName)}
               </p>
+              {reconciledBlockedInfo && reconciledBlockedInfo.count > 0 && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>
+                    {isMyanmar
+                      ? `ပိတ်ဂဏန်း ${formatAmount(reconciledBlockedInfo.amount, settings.currency)} → ထိုးသားဘောင်ချာ ${reconciledBlockedInfo.count} စောင် စာရင်းသွင်းပြီး`
+                      : `Auto-created ${reconciledBlockedInfo.count} customer voucher(s) (${formatAmount(reconciledBlockedInfo.amount, settings.currency)})`}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div id="printable-forward-slip" className="bg-white border border-slate-200 rounded-2xl p-4 font-mono text-xs space-y-3">

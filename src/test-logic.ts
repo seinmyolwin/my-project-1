@@ -69,9 +69,20 @@ import {
   delete3DVouchersAndForwardsBatch,
   deleteFootballSlipsAndForwardsBatch
 } from './utils/orphanCleanupUtils';
-import { generateStatementRecords, getLocalDateStr } from './utils/statementUtils';
+import {
+  generateStatementRecords,
+  calculateThreeDSingleRoundStatement,
+  calculateTwoDSingleRoundStatement,
+  getLocalDateStr
+} from './utils/statementUtils';
 import { buildPeriodCloseReport } from './utils/periodCloseReportUtils';
 import { toLocalDateKey } from './utils/moneyUtils';
+import {
+  reconcileForwardedBlockedBets,
+  revertBlockedBetsOnForwardSlipDelete,
+  restoreBlockedBetsAndReconcileVouchers
+} from './utils/blockedBetReconciliation';
+import { BlockedBetRecord, DrawRound, ForwardSlip, TwoDDrawRound, TwoDForwardSlip, TwoDVoucher, Voucher } from './types';
 
 async function runFullTestSuite() {
   console.log('=== SHWE MINGALAR COMPREHENSIVE TEST SUITE ===\n');
@@ -2016,6 +2027,396 @@ async function runFullTestSuite() {
       rCustomerRose.items[0].amount === 500 &&
       !rCustomerRose.items[0].isRumble,
     'Customer name starting with R (123 500 Rose) does NOT falsely trigger rumble'
+  );
+
+  // ----------------------------------------------------
+  // SECTION 17: Blocked Bets Forward -> Accounting Reconciliation (Option 1)
+  // ----------------------------------------------------
+  console.log('\n--- 17. Blocked Bets Forward Accounting Reconciliation Tests ---');
+
+  const round3DId = 'r3d-blocked-test';
+  const round3D: DrawRound = {
+    id: round3DId,
+    name: 'Test 3D Round',
+    drawDate: '2026-09-16',
+    closingTime: '15:00',
+    status: 'settled',
+    winningNumber: '123',
+    multiplier: 500,
+    toddMultiplier: 100,
+    commissionRate: 15
+  };
+
+  const blockedLogs3D: BlockedBetRecord[] = [
+    {
+      id: 'blk-1',
+      roundId: round3DId,
+      number: '123',
+      amount: 6000,
+      betType: 'straight',
+      customerName: 'မောင်မောင်',
+      source: 'manual',
+      status: 'pending',
+      createdAt: '2026-09-16T09:00:00.000Z'
+    },
+    {
+      id: 'blk-2',
+      roundId: round3DId,
+      number: '123',
+      amount: 4000,
+      betType: 'straight',
+      customerName: 'စုစု',
+      source: 'batch',
+      status: 'pending',
+      createdAt: '2026-09-16T09:05:00.000Z'
+    }
+  ];
+
+  const customerRates3D = { 'မောင်မောင်': 10, 'စုစု': 5 };
+  const uplineRates3D = { 'ဒိုင်ချုပ်ကြီး': 15 };
+  const slip3DId = 'fwd-slip-3d-1';
+  const slip3DNo = 'DEV-FWD3D-000001';
+
+  const rec3DFull = reconcileForwardedBlockedBets<Voucher>({
+    mode: '3d',
+    roundId: round3DId,
+    forwardSlipId: slip3DId,
+    forwardSlipNo: slip3DNo,
+    masterAgentName: 'ဒိုင်ချုပ်ကြီး',
+    forwardedItems: [{ number: '123', amount: 10000, blockedRecordIds: ['blk-1', 'blk-2'] }],
+    blockedBetLogs: blockedLogs3D,
+    unforwardedNormalByNumber: {},
+    defaultCustomerDiscount: 0,
+    nowIso: '2026-09-16T10:00:00.000Z',
+    startVoucherCounter: 1,
+    shortCode: 'DEV',
+    payoutMultiplier: 500,
+    globalRates: customerRates3D,
+    roundRates: {}
+  });
+
+  assert(
+    rec3DFull.createdVouchers.length === 2 &&
+      rec3DFull.allocatedTotal === 10000 &&
+      rec3DFull.updatedBlockedBetLogs.every(b => b.status === 'forwarded' && !!b.linkedVoucherId),
+    'Full 3D blocked forward creates 2 customer vouchers and marks both blocked logs forwarded'
+  );
+
+  const fwdSlip3D: ForwardSlip = {
+    id: slip3DId,
+    slipNo: slip3DNo,
+    roundId: round3DId,
+    masterAgentName: 'ဒိုင်ချုပ်ကြီး',
+    items: [{ number: '123', amount: 10000 }],
+    totalAmount: 10000,
+    commissionRate: 15,
+    commissionAmount: 1500,
+    netPaid: 8500,
+    createdAt: '2026-09-16T10:00:00.000Z',
+    upperCommissionRate: 15,
+    linkedBlockedVoucherIds: rec3DFull.linkedVoucherIds
+  };
+
+  // 17a: Losing number (999)
+  const stmt3DLoss = calculateThreeDSingleRoundStatement({
+    round: { ...round3D, winningNumber: '999' },
+    vouchers: rec3DFull.createdVouchers,
+    forwardSlips: [fwdSlip3D],
+    winningNumber: '999',
+    multiplier: 500,
+    toddMultiplier: 100,
+    settings: { defaultCommissionRate: 15, defaultCustomerDiscount: 0 },
+    globalRates: customerRates3D,
+    roundRates: {},
+    uplineGlobalRates: uplineRates3D,
+    uplineRoundRates: {}
+  });
+  assert(
+    stmt3DLoss.turnover === 10000 &&
+      stmt3DLoss.agentCommission === 800 &&
+      stmt3DLoss.totalForwarded === 10000 &&
+      stmt3DLoss.forwardCommission === 1500 &&
+      stmt3DLoss.totalPayout === 0 &&
+      stmt3DLoss.retainedPayout === 0 &&
+      stmt3DLoss.netProfit === 700,
+    '3D blocked full-forward losing round: turnover=10000, agentComm=800, fwdComm=1500, netProfit=+700'
+  );
+
+  // 17b: Straight win (123 @ 500x)
+  const stmt3DWin = calculateThreeDSingleRoundStatement({
+    round: round3D,
+    vouchers: rec3DFull.createdVouchers,
+    forwardSlips: [fwdSlip3D],
+    winningNumber: '123',
+    multiplier: 500,
+    toddMultiplier: 100,
+    settings: { defaultCommissionRate: 15, defaultCustomerDiscount: 0 },
+    globalRates: customerRates3D,
+    roundRates: {},
+    uplineGlobalRates: uplineRates3D,
+    uplineRoundRates: {}
+  });
+  assert(
+    stmt3DWin.totalPayout === 5000000 &&
+      stmt3DWin.masterPayout === 5000000 &&
+      stmt3DWin.retainedPayout === 0 &&
+      stmt3DWin.netProfit === 700,
+    '3D blocked full-forward straight win: totalPayout=5M, masterPayout=5M, retainedPayout=0, netProfit=+700'
+  );
+
+  // 17c: Todd win (132 @ 100x)
+  const stmt3DTodd = calculateThreeDSingleRoundStatement({
+    round: { ...round3D, winningNumber: '132' },
+    vouchers: rec3DFull.createdVouchers,
+    forwardSlips: [fwdSlip3D],
+    winningNumber: '132',
+    multiplier: 500,
+    toddMultiplier: 100,
+    settings: { defaultCommissionRate: 15, defaultCustomerDiscount: 0 },
+    globalRates: customerRates3D,
+    roundRates: {},
+    uplineGlobalRates: uplineRates3D,
+    uplineRoundRates: {}
+  });
+  assert(
+    stmt3DTodd.totalPayout === 1000000 &&
+      stmt3DTodd.masterPayout === 1000000 &&
+      stmt3DTodd.retainedPayout === 0 &&
+      stmt3DTodd.netProfit === 700,
+    '3D blocked full-forward todd win: totalPayout=1M, masterPayout=1M, retainedPayout=0, netProfit=+700'
+  );
+
+  // 17d: PeriodCloseReport consistency check
+  saveStoredData('shwe_customer_commission_rates_v2', { '2d': {}, '3d': customerRates3D, 'football': {} });
+  setUplineCommissionRates(uplineRates3D, '3d');
+  const periodReport3D = buildPeriodCloseReport(
+    {
+      lottery2D: { rounds: [], vouchers: [], forwardSlips: [], settings: {} },
+      lottery3D: {
+        rounds: [round3D],
+        vouchers: rec3DFull.createdVouchers,
+        forwardSlips: [fwdSlip3D],
+        settings: { defaultMultiplier: 500, defaultToddMultiplier: 100, defaultCommissionRate: 15, defaultCustomerDiscount: 0 }
+      },
+      football: { slips: [], forwardSlips: [], settings: {} }
+    },
+    '3d',
+    '2026-09-16',
+    '2026-09-16',
+    'Ks'
+  );
+  assert(
+    periodReport3D.grandTotals.totalSales === 10000 &&
+      periodReport3D.grandTotals.totalCustomerCommission === 800 &&
+      periodReport3D.grandTotals.totalForwarded === 10000 &&
+      periodReport3D.grandTotals.totalForwardCommission === 1500 &&
+      periodReport3D.grandTotals.totalMasterPayout === 5000000 &&
+      periodReport3D.grandTotals.totalPayout === 5000000 &&
+      periodReport3D.grandTotals.netProfit === 700 &&
+      periodReport3D.customers.length === 2 &&
+      periodReport3D.uplines.length === 1,
+    'PeriodCloseReport matches 3D blocked forward numbers identically (netProfit=+700)'
+  );
+
+  // 17e: Partial forward (7,000 out of 6,000 + 4,000) + Split + Delete ForwardSlip rollback
+  const rec3DPartial = reconcileForwardedBlockedBets<Voucher>({
+    mode: '3d',
+    roundId: round3DId,
+    forwardSlipId: 'fwd-partial-1',
+    forwardSlipNo: 'DEV-FWD3D-000002',
+    masterAgentName: 'ဒိုင်ချုပ်ကြီး',
+    forwardedItems: [{ number: '123', amount: 7000, blockedRecordIds: ['blk-1', 'blk-2'] }],
+    blockedBetLogs: blockedLogs3D,
+    unforwardedNormalByNumber: {},
+    defaultCustomerDiscount: 0,
+    nowIso: '2026-09-16T10:10:00.000Z',
+    startVoucherCounter: 10,
+    shortCode: 'DEV',
+    payoutMultiplier: 500,
+    globalRates: customerRates3D,
+    roundRates: {}
+  });
+  const pBlk1 = rec3DPartial.updatedBlockedBetLogs.find(b => b.id === 'blk-1');
+  const pBlk2Pending = rec3DPartial.updatedBlockedBetLogs.find(b => b.id === 'blk-2');
+  const pBlk2Split = rec3DPartial.updatedBlockedBetLogs.find(b => b.splitFromRecordId === 'blk-2');
+  assert(
+    rec3DPartial.allocatedTotal === 7000 &&
+      pBlk1?.status === 'forwarded' &&
+      pBlk1?.amount === 6000 &&
+      pBlk2Pending?.status === 'pending' &&
+      pBlk2Pending?.amount === 3000 &&
+      pBlk2Split?.status === 'forwarded' &&
+      pBlk2Split?.amount === 1000,
+    'Partial forward (7000 of 6000+4000) splits blk-2 into 3000 pending + 1000 forwarded'
+  );
+
+  const revPartial = revertBlockedBetsOnForwardSlipDelete<Voucher>({
+    forwardSlipId: 'fwd-partial-1',
+    linkedBlockedVoucherIds: rec3DPartial.linkedVoucherIds,
+    vouchers: rec3DPartial.createdVouchers,
+    blockedBetLogs: rec3DPartial.updatedBlockedBetLogs,
+    reason: 'test-delete',
+    nowIso: '2026-09-16T10:15:00.000Z'
+  });
+  assert(
+    revPartial.updatedVouchers.every(v => v.status === 'cancelled' && !!v.deletedAt) &&
+      revPartial.updatedBlockedBetLogs.length === 2 &&
+      revPartial.updatedBlockedBetLogs.every(b => b.status === 'pending' && !b.linkedVoucherId) &&
+      revPartial.updatedBlockedBetLogs.find(b => b.id === 'blk-2')?.amount === 4000,
+    'Deleting partial forward slip cancels linked vouchers and merges split back to blk-2=4000 pending'
+  );
+
+  // 17f: Restore single blocked record reconciles linked voucher cleanly
+  const restoreOne = restoreBlockedBetsAndReconcileVouchers<Voucher>({
+    mode: '3d',
+    ids: ['blk-1'],
+    blockedBetLogs: rec3DFull.updatedBlockedBetLogs,
+    vouchers: rec3DFull.createdVouchers,
+    defaultCustomerDiscount: 0,
+    nowIso: '2026-09-16T10:20:00.000Z',
+    globalRates: customerRates3D,
+    roundRates: {}
+  });
+  const maungVoucher = restoreOne.updatedVouchers.find(v => v.customerName === 'မောင်မောင်');
+  const suVoucher = restoreOne.updatedVouchers.find(v => v.customerName === 'စုစု');
+  assert(
+    restoreOne.vouchersModified &&
+      maungVoucher?.status === 'cancelled' &&
+      !!maungVoucher?.deletedAt &&
+      suVoucher?.status === 'active' &&
+      suVoucher?.subtotal === 4000 &&
+      restoreOne.updatedBlockedBetLogs.find(b => b.id === 'blk-1')?.status === 'pending' &&
+      restoreOne.updatedBlockedBetLogs.find(b => b.id === 'blk-2')?.status === 'forwarded',
+    'Restoring one blocked record cancels only its customer voucher while preserving others'
+  );
+
+  // 17g: Manual forward with unforwarded normal stock precedence (no blockedRecordIds)
+  const normalFirst = reconcileForwardedBlockedBets<Voucher>({
+    mode: '3d',
+    roundId: round3DId,
+    forwardSlipId: 'fwd-normal-only',
+    forwardSlipNo: 'DEV-FWD3D-000003',
+    masterAgentName: 'ဒိုင်ချုပ်ကြီး',
+    forwardedItems: [{ number: '123', amount: 20000 }],
+    blockedBetLogs: blockedLogs3D,
+    unforwardedNormalByNumber: { '123': 20000 },
+    defaultCustomerDiscount: 0,
+    nowIso: '2026-09-16T10:25:00.000Z',
+    startVoucherCounter: 20,
+    shortCode: 'DEV',
+    payoutMultiplier: 500
+  });
+  assert(
+    normalFirst.allocatedTotal === 0 &&
+      normalFirst.createdVouchers.length === 0 &&
+      normalFirst.updatedBlockedBetLogs.every(b => b.status === 'pending'),
+    'Manual forward of 20000 when 20000 normal stock is unforwarded leaves pending blocked bets untouched'
+  );
+
+  const normalPlusBlocked = reconcileForwardedBlockedBets<Voucher>({
+    mode: '3d',
+    roundId: round3DId,
+    forwardSlipId: 'fwd-normal-plus-blocked',
+    forwardSlipNo: 'DEV-FWD3D-000004',
+    masterAgentName: 'ဒိုင်ချုပ်ကြီး',
+    forwardedItems: [{ number: '123', amount: 26000 }],
+    blockedBetLogs: blockedLogs3D,
+    unforwardedNormalByNumber: { '123': 20000 },
+    defaultCustomerDiscount: 0,
+    nowIso: '2026-09-16T10:30:00.000Z',
+    startVoucherCounter: 20,
+    shortCode: 'DEV',
+    payoutMultiplier: 500,
+    globalRates: customerRates3D,
+    roundRates: {}
+  });
+  assert(
+    normalPlusBlocked.allocatedTotal === 6000 &&
+      normalPlusBlocked.createdVouchers.length === 1 &&
+      normalPlusBlocked.createdVouchers[0].customerName === 'မောင်မောင်' &&
+      normalPlusBlocked.updatedBlockedBetLogs.find(b => b.id === 'blk-2')?.status === 'pending',
+    'Forwarding 26000 (20000 normal + 6000 excess) consumes normal first then allocates 6000 FIFO blocked'
+  );
+
+  // 17h: 2D blocked bet reconciliation & statement verification
+  const round2DId = 'r2d-blocked-test';
+  const round2D: TwoDDrawRound = {
+    id: round2DId,
+    name: 'Test 2D Evening',
+    drawDate: '2026-09-16',
+    session: 'evening',
+    closingTime: '16:25',
+    status: 'settled',
+    winningNumber: '45',
+    multiplier: 85,
+    commissionRate: 12
+  };
+  const blockedLogs2D: BlockedBetRecord[] = [
+    {
+      id: 'blk2d-1',
+      roundId: round2DId,
+      number: '45',
+      amount: 10000,
+      betType: 'straight',
+      customerName: 'ကိုကျော်',
+      source: 'manual',
+      status: 'pending',
+      createdAt: '2026-09-16T14:00:00.000Z'
+    }
+  ];
+  const rec2D = reconcileForwardedBlockedBets<TwoDVoucher>({
+    mode: '2d',
+    roundId: round2DId,
+    forwardSlipId: 'fwd2d-1',
+    forwardSlipNo: 'DEV-FWD2D-000001',
+    masterAgentName: '2D ဒိုင်ချုပ်',
+    forwardedItems: [{ number: '45', amount: 10000, blockedRecordIds: ['blk2d-1'] }],
+    blockedBetLogs: blockedLogs2D,
+    unforwardedNormalByNumber: {},
+    defaultCustomerDiscount: 0,
+    nowIso: '2026-09-16T15:00:00.000Z',
+    startVoucherCounter: 1,
+    shortCode: 'DEV',
+    payoutMultiplier: 85,
+    globalRates: { 'ကိုကျော်': 8 },
+    roundRates: {}
+  });
+  const fwdSlip2D: TwoDForwardSlip = {
+    id: 'fwd2d-1',
+    slipNo: 'DEV-FWD2D-000001',
+    roundId: round2DId,
+    masterAgentName: '2D ဒိုင်ချုပ်',
+    items: [{ number: '45', amount: 10000 }],
+    totalAmount: 10000,
+    commissionRate: 12,
+    commissionAmount: 1200,
+    netPaid: 8800,
+    createdAt: '2026-09-16T15:00:00.000Z',
+    upperCommissionRate: 12,
+    linkedBlockedVoucherIds: rec2D.linkedVoucherIds
+  };
+  const stmt2DWin = calculateTwoDSingleRoundStatement({
+    round: round2D,
+    vouchers: rec2D.createdVouchers,
+    forwardSlips: [fwdSlip2D],
+    winningNumber: '45',
+    multiplier: 85,
+    settings: { defaultCommissionRate: 12, defaultCustomerDiscount: 0 },
+    globalRates: { 'ကိုကျော်': 8 },
+    roundRates: {},
+    uplineGlobalRates: { '2D ဒိုင်ချုပ်': 12 },
+    uplineRoundRates: {}
+  });
+  assert(
+    stmt2DWin.turnover === 10000 &&
+      stmt2DWin.agentCommission === 800 &&
+      stmt2DWin.totalForwarded === 10000 &&
+      stmt2DWin.forwardCommission === 1200 &&
+      stmt2DWin.totalPayout === 850000 &&
+      stmt2DWin.masterPayout === 850000 &&
+      stmt2DWin.retainedPayout === 0 &&
+      stmt2DWin.netProfit === 400,
+    '2D blocked full-forward win (45 @ 85x): turnover=10000, agentComm=800, fwdComm=1200, payout=850k, master=850k, netProfit=+400'
   );
 
   console.log(`\n====================================================`);

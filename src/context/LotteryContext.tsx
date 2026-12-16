@@ -54,6 +54,12 @@ import { getDeviceShortCode } from '../utils/deviceId';
 import { assertDateOpen, dateOfRound } from '../utils/periodGuard';
 import { delete3DVouchersAndForwardsBatch } from '../utils/orphanCleanupUtils';
 import { sort3DRoundsCanonical } from '../utils/roundSortUtils';
+import {
+  reconcileForwardedBlockedBets,
+  revertBlockedBetsOnForwardSlipDelete,
+  restoreBlockedBetsAndReconcileVouchers,
+  ReconcileBlockedDraftItem
+} from '../utils/blockedBetReconciliation';
 
 function normalizeLoaded3DVouchers(loaded: unknown): Voucher[] {
   if (!loaded || !Array.isArray(loaded)) return [];
@@ -101,7 +107,10 @@ interface LotteryContextType {
 
   forwardSlips: ForwardSlip[];
   activeRoundForwardSlips: ForwardSlip[];
-  addForwardSlip: (slip: Omit<ForwardSlip, 'id' | 'slipNo' | 'createdAt'>) => ForwardSlip;
+  addForwardSlip: (
+    slip: Omit<ForwardSlip, 'id' | 'slipNo' | 'createdAt'>,
+    options?: { reconcileBlockedBets?: boolean; draftItems?: ReconcileBlockedDraftItem[] }
+  ) => ForwardSlip & { reconciledBlockedVouchersCount?: number; reconciledBlockedAmount?: number };
   deleteForwardSlip: (id: string, reason?: string) => void;
 
   limits: NumberLimit;
@@ -467,20 +476,35 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const restoreBlockedBetsToPending = useCallback((ids: string[]) => {
     if (!ids || ids.length === 0) return;
     const idSet = new Set(ids);
+    const affectedForwarded = blockedBetLogs.filter((b) => idSet.has(b.id) && b.status === 'forwarded' && b.linkedVoucherId);
+    if (affectedForwarded.length > 0) {
+      const uniqueRounds = Array.from(new Set(affectedForwarded.map((b) => b.roundId)));
+      uniqueRounds.forEach((rId) => {
+        assertDateOpen('3D', dateOfRound('3D', rId), 'ပိတ်ဂဏန်း ပြန်ယူခြင်း');
+      });
+    }
     const nowIso = new Date().toISOString();
-    setBlockedBetLogs(prev => prev.map(b => {
-      if (!idSet.has(b.id)) return b;
-      return {
-        ...b,
-        status: 'pending',
-        forwardedAmount: undefined,
-        forwardedSlipId: undefined,
-        forwardedSlipNo: undefined,
-        forwardedTo: undefined,
-        updatedAt: nowIso
-      };
-    }));
-  }, []);
+    const defaultRate = typeof settings.defaultCustomerDiscount === 'number' ? settings.defaultCustomerDiscount : 0;
+    const reconciled = restoreBlockedBetsAndReconcileVouchers<Voucher>({
+      mode: '3d',
+      ids,
+      blockedBetLogs,
+      vouchers: rawVouchers,
+      defaultCustomerDiscount: defaultRate,
+      nowIso
+    });
+    if (reconciled.vouchersModified) {
+      const saved = saveMultipleAtomic({
+        [STORAGE_KEYS.BLOCKED_BETS_3D]: reconciled.updatedBlockedBetLogs,
+        [STORAGE_KEYS.VOUCHERS]: reconciled.updatedVouchers
+      });
+      if (!saved) {
+        throw new Error('ပိတ်ဂဏန်း ပြန်ယူမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+      }
+      setVouchers(reconciled.updatedVouchers);
+    }
+    setBlockedBetLogs(reconciled.updatedBlockedBetLogs);
+  }, [blockedBetLogs, rawVouchers, settings.defaultCustomerDiscount]);
 
   const deleteBlockedBetLogs = useCallback((ids: string[]) => {
     if (!ids || ids.length === 0) return;
@@ -901,9 +925,39 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     if (result.deletedForwards > 0) {
       setForwardSlips(result.updatedForwardSlips);
+      if (forwardIds.length > 0) {
+        const nowIso = new Date().toISOString();
+        let nextVouchers = result.deletedVouchers > 0 ? result.updatedVouchers : rawVouchers;
+        let nextBlockedLogs = blockedBetLogs;
+        let revertedAny = false;
+        forwardIds.forEach((fId) => {
+          const existingFwd = rawForwardSlips.find((f) => f.id === fId);
+          const rev = revertBlockedBetsOnForwardSlipDelete<Voucher>({
+            forwardSlipId: fId,
+            linkedBlockedVoucherIds: existingFwd?.linkedBlockedVoucherIds,
+            vouchers: nextVouchers,
+            blockedBetLogs: nextBlockedLogs,
+            reason,
+            nowIso
+          });
+          if (rev.revertedVoucherCount > 0 || rev.revertedBlockedCount > 0) {
+            revertedAny = true;
+            nextVouchers = rev.updatedVouchers;
+            nextBlockedLogs = rev.updatedBlockedBetLogs;
+          }
+        });
+        if (revertedAny) {
+          saveMultipleAtomic({
+            [STORAGE_KEYS.VOUCHERS]: nextVouchers,
+            [STORAGE_KEYS.BLOCKED_BETS_3D]: nextBlockedLogs
+          });
+          setVouchers(nextVouchers);
+          setBlockedBetLogs(nextBlockedLogs);
+        }
+      }
     }
     return result.deletedVouchers + result.deletedForwards;
-  }, [rawVouchers, rawForwardSlips]);
+  }, [rawVouchers, rawForwardSlips, blockedBetLogs]);
 
   const deleteAllOrphaned = useCallback((reason: string = 'orphan-cleanup') => {
     const activeRoundIds = new Set(rounds.map(r => r.id));
@@ -958,7 +1012,10 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     deleteVouchersBatch([id], reason);
   }, [deleteVouchersBatch]);
 
-  const addForwardSlip = useCallback((slipData: Omit<ForwardSlip, 'id' | 'slipNo' | 'createdAt'>): ForwardSlip => {
+  const addForwardSlip = useCallback((
+    slipData: Omit<ForwardSlip, 'id' | 'slipNo' | 'createdAt'>,
+    options?: { reconcileBlockedBets?: boolean; draftItems?: ReconcileBlockedDraftItem[] }
+  ): ForwardSlip & { reconciledBlockedVouchersCount?: number; reconciledBlockedAmount?: number } => {
     const resolvedRoundId = (slipData.roundId && slipData.roundId !== 'default') ? slipData.roundId : (activeRound?.id || activeRoundId);
     assertDateOpen('3D', dateOfRound('3D', resolvedRoundId), 'ဒိုင်လွှဲထည့်ခြင်း');
     const targetRound = rounds.find(r => r.id === resolvedRoundId);
@@ -990,23 +1047,133 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const netPaid = safeRound(slipData.totalAmount - commAmt);
 
     const nowIso = new Date().toISOString();
+    const slipId = generateUUID();
+    const slipNo = `${shortCode}-FWD3D-${pad}`;
     const newSlip: ForwardSlip = {
       ...slipData,
       roundId: resolvedRoundId,
       commissionRate: commRate,
       commissionAmount: commAmt,
       netPaid,
-      id: generateUUID(),
-      slipNo: `${shortCode}-FWD3D-${pad}`,
+      id: slipId,
+      slipNo,
       createdAt: nowIso,
       updatedAt: nowIso,
       upperCommissionRate: commRate,
       snapshotSource: 'created'
     } as ForwardSlip;
 
+    let reconciledCount = 0;
+    let reconciledAmount = 0;
+
+    if (options?.reconcileBlockedBets) {
+      const soldByNum: Record<string, number> = {};
+      vouchers.forEach((v) => {
+        if (v.roundId !== resolvedRoundId || v.deletedAt || v.status === 'cancelled') return;
+        v.items.forEach((it) => {
+          const n = String(it.number || '').trim().padStart(3, '0');
+          soldByNum[n] = (soldByNum[n] || 0) + (Number(it.amount) || 0);
+        });
+      });
+      const fwdByNum: Record<string, number> = {};
+      forwardSlips.forEach((f) => {
+        if (f.roundId !== resolvedRoundId) return;
+        f.items.forEach((it) => {
+          const n = String(it.number || '').trim().padStart(3, '0');
+          fwdByNum[n] = (fwdByNum[n] || 0) + (Number(it.amount) || 0);
+        });
+      });
+      const unforwardedNormalByNumber: Record<string, number> = {};
+      Object.keys(soldByNum).forEach((n) => {
+        const rem = Math.max(0, soldByNum[n] - (fwdByNum[n] || 0));
+        if (rem > 0) unforwardedNormalByNumber[n] = rem;
+      });
+
+      let vCounter = 1;
+      try {
+        const storedVCount = localStorage.getItem('voucher_counter_v1');
+        if (storedVCount) vCounter = parseInt(storedVCount, 10) + 1;
+      } catch {
+        // ignore
+      }
+      const maxExistingV = rawVouchers.reduce((max, v) => {
+        const match = v.voucherNo?.match(/\d+$/);
+        return match ? Math.max(max, parseInt(match[0], 10)) : max;
+      }, 0);
+      vCounter = Math.max(vCounter, maxExistingV + 1);
+
+      const reconcileItems: ReconcileBlockedDraftItem[] =
+        options.draftItems && options.draftItems.length > 0
+          ? options.draftItems
+          : slipData.items.map((it) => ({ number: it.number, amount: it.amount }));
+
+      const recResult = reconcileForwardedBlockedBets<Voucher>({
+        mode: '3d',
+        roundId: resolvedRoundId,
+        forwardSlipId: slipId,
+        forwardSlipNo: slipNo,
+        masterAgentName: slipData.masterAgentName,
+        forwardedItems: reconcileItems,
+        blockedBetLogs,
+        unforwardedNormalByNumber,
+        defaultCustomerDiscount: typeof settings.defaultCustomerDiscount === 'number' ? settings.defaultCustomerDiscount : 0,
+        nowIso,
+        startVoucherCounter: vCounter,
+        shortCode,
+        payoutMultiplier: targetRound.multiplier || settings.defaultMultiplier
+      });
+
+      if (recResult.createdVouchers.length > 0) {
+        newSlip.linkedBlockedVoucherIds = recResult.linkedVoucherIds;
+        reconciledCount = recResult.createdVouchers.length;
+        reconciledAmount = recResult.allocatedTotal;
+
+        const nextForwardSlips = [newSlip, ...rawForwardSlips];
+        const nextVouchers = [...recResult.createdVouchers, ...rawVouchers];
+
+        const saved = saveMultipleAtomic({
+          [STORAGE_KEYS.FORWARD_SLIPS]: nextForwardSlips,
+          [STORAGE_KEYS.VOUCHERS]: nextVouchers,
+          [STORAGE_KEYS.BLOCKED_BETS_3D]: recResult.updatedBlockedBetLogs
+        });
+        if (!saved) {
+          throw new Error('ပိတ်ဂဏန်း အထက်တင်စာရင်းနှင့် ဘောင်ချာများ Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+        }
+        try {
+          localStorage.setItem('voucher_counter_v1', String(recResult.nextVoucherCounter));
+        } catch {
+          // ignore
+        }
+        setForwardSlips(nextForwardSlips);
+        setVouchers(nextVouchers);
+        setBlockedBetLogs(recResult.updatedBlockedBetLogs);
+        return {
+          ...newSlip,
+          reconciledBlockedVouchersCount: reconciledCount,
+          reconciledBlockedAmount: reconciledAmount
+        };
+      }
+    }
+
     setForwardSlips(prev => [newSlip, ...prev]);
-    return newSlip;
-  }, [activeRound?.id, activeRoundId, rounds, rawForwardSlips, settings.defaultCommissionRate]);
+    return {
+      ...newSlip,
+      reconciledBlockedVouchersCount: reconciledCount,
+      reconciledBlockedAmount: reconciledAmount
+    };
+  }, [
+    activeRound?.id,
+    activeRoundId,
+    rounds,
+    rawForwardSlips,
+    forwardSlips,
+    rawVouchers,
+    vouchers,
+    blockedBetLogs,
+    settings.defaultCommissionRate,
+    settings.defaultCustomerDiscount,
+    settings.defaultMultiplier
+  ]);
 
   const deleteForwardSlip = useCallback((id: string, reason: string = 'user-deleted') => {
     const existingFwd = rawForwardSlips.find(f => f.id === id);
@@ -1014,10 +1181,33 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       assertDateOpen('3D', dateOfRound('3D', existingFwd.roundId), 'ဒိုင်လွှဲဖျက်ခြင်း');
     }
     const nowIso = new Date().toISOString();
-    setForwardSlips(prev =>
-      prev.map(f => f.id === id ? { ...f, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any : f)
+    const updatedForwards = rawForwardSlips.map(f =>
+      f.id === id ? ({ ...f, deletedAt: nowIso, deletedReason: reason, updatedAt: nowIso } as any) : f
     );
-  }, [rawForwardSlips]);
+    const rev = revertBlockedBetsOnForwardSlipDelete<Voucher>({
+      forwardSlipId: id,
+      linkedBlockedVoucherIds: existingFwd?.linkedBlockedVoucherIds,
+      vouchers: rawVouchers,
+      blockedBetLogs,
+      reason,
+      nowIso
+    });
+    if (rev.revertedVoucherCount > 0 || rev.revertedBlockedCount > 0) {
+      const saved = saveMultipleAtomic({
+        [STORAGE_KEYS.FORWARD_SLIPS]: updatedForwards,
+        [STORAGE_KEYS.VOUCHERS]: rev.updatedVouchers,
+        [STORAGE_KEYS.BLOCKED_BETS_3D]: rev.updatedBlockedBetLogs
+      });
+      if (!saved) {
+        throw new Error('3D အထက်တင်စလစ် ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+      }
+      setForwardSlips(updatedForwards);
+      setVouchers(rev.updatedVouchers);
+      setBlockedBetLogs(rev.updatedBlockedBetLogs);
+      return;
+    }
+    setForwardSlips(updatedForwards);
+  }, [rawForwardSlips, rawVouchers, blockedBetLogs]);
 
   const setNumberLimit = useCallback((num: string, limit: number) => {
     const formatted = num.padStart(3, '0');

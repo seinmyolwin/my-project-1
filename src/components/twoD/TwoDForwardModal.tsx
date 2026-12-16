@@ -83,7 +83,6 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
     addForwardSlip,
     updateSettings,
     activeRoundBlockedBets,
-    markBlockedBetsForwarded,
     dismissBlockedBets
   } = useTwoDLottery();
   const isMyanmar = settings.language === 'my';
@@ -121,6 +120,7 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
 
   // Completed Slip for display / copy / print
   const [createdSlip, setCreatedSlip] = useState<TwoDForwardSlip | null>(null);
+  const [reconciledBlockedInfo, setReconciledBlockedInfo] = useState<{ count: number; amount: number } | null>(null);
   const [copySuccess, setCopySuccess] = useState(false);
 
   // Compute all excess / over-limit numbers from active round aggregates
@@ -212,6 +212,7 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       setCreatedSlip(null);
+      setReconciledBlockedInfo(null);
       setCopySuccess(false);
       setSavedDefaultSuccess(false);
       setDraftItems([]);
@@ -222,6 +223,7 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
     // If round is settled or closed, forward operations are shut down / blank
     if (isRoundSettledOrClosed) {
       setCreatedSlip(null);
+      setReconciledBlockedInfo(null);
       setDraftItems([]);
       setManualNum('');
       onClose();
@@ -615,28 +617,21 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
     };
 
     try {
-      const newSlip = addForwardSlip(forwardPayload);
-      const explicitIds = activeSelectedItems.flatMap((i) => i.blockedRecordIds || []);
-      const numbersWithoutIds = activeSelectedItems
-        .filter((i) => !i.blockedRecordIds || i.blockedRecordIds.length === 0)
-        .map((i) => i.number);
-      if (explicitIds.length > 0) {
-        markBlockedBetsForwarded({
-          ids: explicitIds,
-          roundId: activeRound?.id,
-          slipId: newSlip.id,
-          slipNo: newSlip.slipNo,
-          masterAgentName: newSlip.masterAgentName
+      const newSlip = addForwardSlip(forwardPayload, {
+        reconcileBlockedBets: true,
+        draftItems: activeSelectedItems.map((i) => ({
+          number: i.number,
+          amount: i.forwardAmount,
+          blockedRecordIds: i.blockedRecordIds
+        }))
+      });
+      if ((newSlip.reconciledBlockedVouchersCount || 0) > 0) {
+        setReconciledBlockedInfo({
+          count: newSlip.reconciledBlockedVouchersCount || 0,
+          amount: newSlip.reconciledBlockedAmount || 0
         });
-      }
-      if (numbersWithoutIds.length > 0) {
-        markBlockedBetsForwarded({
-          numbers: numbersWithoutIds,
-          roundId: activeRound?.id,
-          slipId: newSlip.id,
-          slipNo: newSlip.slipNo,
-          masterAgentName: newSlip.masterAgentName
-        });
+      } else {
+        setReconciledBlockedInfo(null);
       }
       playSuccessSound();
       setCreatedSlip(newSlip);
@@ -711,6 +706,16 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
               <p className="text-xs text-slate-500 font-mono">
                 {createdSlip.slipNo} • {cleanMasterAgentName(createdSlip.masterAgentName)}
               </p>
+              {reconciledBlockedInfo && reconciledBlockedInfo.count > 0 && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>
+                    {isMyanmar
+                      ? `ပိတ်ဂဏန်း ${formatAmount(reconciledBlockedInfo.amount, settings.currency)} → ထိုးသားဘောင်ချာ ${reconciledBlockedInfo.count} စောင် စာရင်းသွင်းပြီး`
+                      : `Auto-created ${reconciledBlockedInfo.count} customer voucher(s) (${formatAmount(reconciledBlockedInfo.amount, settings.currency)})`}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Receipt Box (Spread Multi-Column & Printable as Single Sheet) */}

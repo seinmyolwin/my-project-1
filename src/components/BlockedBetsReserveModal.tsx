@@ -88,6 +88,7 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
   const [selectedNumbers, setSelectedNumbers] = useState<string[]>([]);
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
   const [copySuccess, setCopySuccess] = useState(false);
+  const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
 
   const isRoundClosedOrSettled = useMemo(() => {
     if (!activeRound) return false;
@@ -183,6 +184,7 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
     setStatusTab('pending');
     setSearchQuery('');
     setCopySuccess(false);
+    setConfirmRestoreId(null);
     setSelectedNumbers(groupedPending.map(g => g.number));
     setSelectedEntryIds(pendingBets.map(b => b.id));
   }, [isOpen]);
@@ -717,8 +719,15 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
                       </div>
 
                       {rec.status === 'forwarded' && (
-                        <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
-                          အထက်တင်ပြီး {rec.forwardedTo ? `→ ${rec.forwardedTo}` : ''} {rec.forwardedSlipNo ? `(${rec.forwardedSlipNo})` : ''}
+                        <div className="text-[11px] text-emerald-700 font-semibold mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span>
+                            အထက်တင်ပြီး {rec.forwardedTo ? `→ ${rec.forwardedTo}` : ''} {rec.forwardedSlipNo ? `(${rec.forwardedSlipNo})` : ''}
+                          </span>
+                          {rec.linkedVoucherId && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                              စာရင်းထဲထည့်ပြီး
+                            </span>
+                          )}
                         </div>
                       )}
                       {rec.status === 'dismissed' && (
@@ -763,13 +772,32 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
                         type="button"
                         onClick={() => {
                           playTapSound();
-                          restoreBlockedBetsToPending([rec.id]);
+                          if (rec.status === 'forwarded' && rec.linkedVoucherId && confirmRestoreId !== rec.id) {
+                            setConfirmRestoreId(rec.id);
+                            return;
+                          }
+                          setConfirmRestoreId(null);
+                          try {
+                            restoreBlockedBetsToPending([rec.id]);
+                          } catch (err: any) {
+                            alert(err?.message || 'ပြန်ယူ၍ မရပါ');
+                          }
                         }}
-                        className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold flex items-center gap-1"
-                        title="တင်ရန်ကျန်ထဲ ပြန်ထည့်မည်"
+                        className={`px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors ${
+                          confirmRestoreId === rec.id
+                            ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                            : 'bg-amber-50 hover:bg-amber-100 text-amber-800'
+                        }`}
+                        title={
+                          rec.status === 'forwarded' && rec.linkedVoucherId
+                            ? 'ပြန်ယူပါက ချိတ်ဆက်ထားသော ထိုးသားဘောင်ချာစာရင်းမှ ဤဂဏန်းကို ပြန်နှုတ်ပေးပါမည်'
+                            : 'တင်ရန်ကျန်ထဲ ပြန်ထည့်မည်'
+                        }
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">ပြန်ယူ</span>
+                        <span className="hidden sm:inline">
+                          {confirmRestoreId === rec.id ? 'သေချာပြန်ယူမည်' : 'ပြန်ယူ'}
+                        </span>
                       </button>
                     )}
 

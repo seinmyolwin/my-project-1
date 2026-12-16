@@ -45,6 +45,8 @@ export interface Voucher {
   snapshotSource?: 'created' | 'migrated';
   updatedAt?: string;
   sourceRawClipId?: string;
+  sourceBlockedForwardSlipId?: string;
+  sourceBlockedRecordIds?: string[];
   deletedAt?: string | null;
   deletedReason?: string;
   deletedBy?: string;
@@ -73,6 +75,7 @@ export interface ForwardSlip {
   actualPayout?: number; // ဒိုင်ကြီးဆီမှ ပြန်ရငွေ (Master Agent Payout)
   upperCommissionRate?: number;
   snapshotSource?: 'created' | 'migrated';
+  linkedBlockedVoucherIds?: string[];
 }
 
 export interface DrawRound {
@@ -267,6 +270,8 @@ export interface TwoDVoucher {
   snapshotSource?: 'created' | 'migrated';
   updatedAt?: string;
   sourceRawClipId?: string;
+  sourceBlockedForwardSlipId?: string;
+  sourceBlockedRecordIds?: string[];
   deletedAt?: string | null;
   deletedReason?: string;
   deletedBy?: string;
@@ -288,6 +293,7 @@ export interface TwoDForwardSlip {
   actualPayout?: number; // ဒိုင်ကြီးဆီမှ ပြန်ရငွေ (Master Agent Payout)
   upperCommissionRate?: number;
   snapshotSource?: 'created' | 'migrated';
+  linkedBlockedVoucherIds?: string[];
 }
 
 export interface TwoDQuickActionButtonsConfig {
@@ -609,6 +615,8 @@ export interface BlockedBetRecord {
   forwardedSlipId?: string;
   forwardedSlipNo?: string;
   forwardedTo?: string;
+  linkedVoucherId?: string;
+  splitFromRecordId?: string;
   createdAt: string;
   updatedAt?: string;
 }
