@@ -67,6 +67,12 @@ import {
 } from '../../utils/rawClipsUtils';
 import { OverLimitConfirmModal } from '../OverLimitConfirmModal';
 import { InlinePhotoScanWorkspace } from '../InlinePhotoScanWorkspace';
+import { CustomerNameAutocomplete } from '../CustomerNameAutocomplete';
+import {
+  getCustomerCommissionRates,
+  getRoundCustomerCommissions,
+  COMMISSION_UPDATED_EVENT
+} from '../../utils/commissionUtils';
 import {
   playTapSound,
   playAddSound,
@@ -89,6 +95,7 @@ interface TwoDQuickSaleEntryProps {
   onOpenCommandRules?: () => void;
   onOpenRawClipsModal?: () => void;
   onOpenTelegramHub?: () => void;
+  onOpenBlockedReserve?: () => void;
   externalCartBatch?: { nonce: number; items: any[] } | null;
   onExternalCartConsumed?: () => void;
 }
@@ -101,6 +108,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
   onOpenCommandRules,
   onOpenRawClipsModal,
   onOpenTelegramHub,
+  onOpenBlockedReserve,
   externalCartBatch,
   onExternalCartConsumed
 }) => {
@@ -113,8 +121,22 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     limits,
     isNumberBlocked,
     getNumberLimit,
-    vouchers
+    vouchers,
+    activeRoundBlockedBets,
+    recordBlockedBets
   } = useTwoDLottery();
+
+  const pendingBlockedStats = useMemo(() => {
+    let count = 0;
+    let total = 0;
+    for (const b of activeRoundBlockedBets) {
+      if (b.status === 'pending') {
+        count += 1;
+        total += b.amount;
+      }
+    }
+    return { count, total };
+  }, [activeRoundBlockedBets]);
 
   const isMyanmar = settings.language === 'my';
 
@@ -138,12 +160,18 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
   // Tracking unconfirmed/active draft items (Yellow) vs confirmed staged items (Green)
   const [latestDraftIds, setLatestDraftIds] = useState<string[]>([]);
   const [rulesRevision, setRulesRevision] = useState(0);
+  const [commissionRevision, setCommissionRevision] = useState(0);
   const lastConsumedExternalNonceRef = useRef<number>(0);
 
   useEffect(() => {
     const onRulesUpdated = () => setRulesRevision((r) => r + 1);
+    const onCommUpdated = () => setCommissionRevision((r) => r + 1);
     window.addEventListener(COMMAND_RULES_UPDATED_EVENT, onRulesUpdated);
-    return () => window.removeEventListener(COMMAND_RULES_UPDATED_EVENT, onRulesUpdated);
+    window.addEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    return () => {
+      window.removeEventListener(COMMAND_RULES_UPDATED_EVENT, onRulesUpdated);
+      window.removeEventListener(COMMISSION_UPDATED_EVENT, onCommUpdated);
+    };
   }, []);
 
   // Batch text entry modal
@@ -268,14 +296,31 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     const allowed = parsed.filter(p => !isNumberBlocked(p.number));
 
     if (blocked.length > 0) {
+      recordBlockedBets(
+        blocked.map(b => ({
+          number: b.number,
+          amount: b.amount,
+          betType: b.betType || (b.isRumble ? 'rumble' : 'straight'),
+          customerName: detectedCustomer?.trim() || customerName.trim() || undefined,
+          source: 'ocr' as const,
+          originalInput: b.originalInput
+        }))
+      );
       playWarningSound();
       const list = Array.from(new Set(blocked.map(b => b.number))).join(', ');
-      showToast(isMyanmar ? `ဒိုင်ကာဂဏန်း [${list}] များကို အလိုအလျောက် ပယ်ဖျက်ထားပါသည်` : `Removed blocked numbers`, 'warning');
+      showToast(
+        isMyanmar
+          ? `ပိတ်ဂဏန်း [${list}] များကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းဆည်းထားပါသည်`
+          : `Saved blocked numbers to reserve`,
+        'warning'
+      );
     }
 
     if (allowed.length === 0) {
       playWarningSound();
-      showToast(isMyanmar ? 'ထည့်သွင်းထားသော ဂဏန်းများအားလုံး ဒိုင်ကာဖြစ်နေပါသည်' : 'All entered numbers are blocked', 'error');
+      if (blocked.length === 0) {
+        showToast(isMyanmar ? 'ဖတ်ရှု၍ရသော 2D ဂဏန်းမရှိပါ' : 'No valid 2D numbers found', 'error');
+      }
       return;
     }
 
@@ -338,7 +383,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     lastConsumedExternalNonceRef.current = externalCartBatch.nonce;
 
     const allowedItems: TwoDBetItem[] = [];
-    const blockedFound: string[] = [];
+    const blockedEntries: Array<{ number: string; amount: number; betType?: string; customerName?: string; source: 'command_rule'; originalInput?: string }> = [];
 
     externalCartBatch.items.forEach((rawIt: any) => {
       const cleanNum = convertMyanmarToEnglishDigits(String(rawIt?.number || ''))
@@ -349,7 +394,14 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       if (!/^\d{2}$/.test(cleanNum) || amt <= 0) return;
 
       if (isNumberBlocked(cleanNum)) {
-        blockedFound.push(cleanNum);
+        blockedEntries.push({
+          number: cleanNum,
+          amount: amt,
+          betType: rawIt?.betType || (rawIt?.isRumble ? 'rumble' : 'straight'),
+          customerName: customerName.trim() || undefined,
+          source: 'command_rule',
+          originalInput: rawIt?.originalInput || cleanNum
+        });
       } else {
         allowedItems.push({
           id: `item-${generateUUID()}`,
@@ -366,12 +418,13 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       }
     });
 
-    if (blockedFound.length > 0) {
+    if (blockedEntries.length > 0) {
+      recordBlockedBets(blockedEntries);
       playWarningSound();
       showToast(
         isMyanmar
-          ? `ဒိုင်ကာဂဏန်း [${Array.from(new Set(blockedFound)).join(', ')}] ကို ပယ်ဖျက်ခဲ့သည်`
-          : `Removed blocked numbers`,
+          ? `ပိတ်ဂဏန်း [${Array.from(new Set(blockedEntries.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းဆည်းခဲ့သည်`
+          : `Saved blocked numbers to reserve`,
         'warning'
       );
     }
@@ -401,21 +454,41 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     }
 
     onExternalCartConsumed?.();
-  }, [externalCartBatch, isNumberBlocked, isMyanmar, onExternalCartConsumed]);
+  }, [externalCartBatch, isNumberBlocked, isMyanmar, onExternalCartConsumed, recordBlockedBets]);
 
   // Check if current input number is blocked
   const isInputBlocked = numberInput.length === 2 && isNumberBlocked(numberInput);
 
-  // Unique customer names list for auto-complete (matching 3D)
+  // Unique customer names list for auto-complete (recent vouchers + registered commission customers)
   const previousCustomers = useMemo(() => {
     const names = new Set<string>();
-    vouchers.forEach(v => {
-      if (v.customerName && v.customerName !== 'အထွေထွေ' && v.customerName !== 'အထွေထွေ (General)') {
-        names.add(v.customerName);
+    const sortedVouchers = [...vouchers].sort((a, b) => {
+      const ta = new Date(a.createdAt || 0).getTime();
+      const tb = new Date(b.createdAt || 0).getTime();
+      return tb - ta;
+    });
+    sortedVouchers.forEach((v) => {
+      const c = (v.customerName || '').trim();
+      if (c && c !== 'အထွေထွေ' && c !== 'အထွေထွေ (General)' && c !== 'General') {
+        names.add(c);
+      }
+    });
+    if (activeRound?.id) {
+      Object.keys(getRoundCustomerCommissions(`2d-${activeRound.id}`)).forEach((c) => {
+        const trimmed = c.trim();
+        if (trimmed && trimmed !== 'အထွေထွေ' && trimmed !== 'အထွေထွေ (General)') {
+          names.add(trimmed);
+        }
+      });
+    }
+    Object.keys(getCustomerCommissionRates('2d')).forEach((c) => {
+      const trimmed = c.trim();
+      if (trimmed && trimmed !== 'အထွေထွေ' && trimmed !== 'အထွေထွေ (General)') {
+        names.add(trimmed);
       }
     });
     return Array.from(names);
-  }, [vouchers]);
+  }, [vouchers, activeRound?.id, commissionRevision]);
 
   // Quick Action Buttons visibility & active status config
   const enabledButtons = useMemo<TwoDQuickActionButtonsConfig>(() => {
@@ -561,10 +634,17 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       }
 
       const newItems: TwoDBetItem[] = [];
-      const blockedFound: string[] = [];
+      const blockedEntries: Array<{ number: string; amount: number; betType: string; customerName?: string; source: 'pattern'; originalInput: string }> = [];
       generatedNumbers.forEach((n) => {
         if (isNumberBlocked(n)) {
-          blockedFound.push(n);
+          blockedEntries.push({
+            number: n,
+            amount: targetAmt,
+            betType: 'straight',
+            customerName: customerName.trim() || undefined,
+            source: 'pattern',
+            originalInput: label
+          });
         } else {
           newItems.push({
             id: `item-${generateUUID()}`,
@@ -574,9 +654,20 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
           });
         }
       });
-      if (blockedFound.length > 0) {
+      if (blockedEntries.length > 0) {
+        recordBlockedBets(blockedEntries);
         playWarningSound();
-        showToast(isMyanmar ? `ဒိုင်ကာဂဏန်း [${blockedFound.join(', ')}] ကို ပယ်ဖျက်ခဲ့သည်` : `Removed blocked numbers`, 'warning');
+        showToast(
+          isMyanmar
+            ? `ပိတ်ဂဏန်း [${Array.from(new Set(blockedEntries.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းဆည်းခဲ့သည်`
+            : `Saved blocked numbers to reserve`,
+          'warning'
+        );
+        if (newItems.length === 0) {
+          setNumberInput('');
+          setIsRumble(false);
+          numberInputRef.current?.focus();
+        }
       }
       if (newItems.length > 0) {
         playAddSound();
@@ -658,16 +749,24 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
 
       if (parsedList && parsedList.length > 0) {
         const newItems: TwoDBetItem[] = [];
-        const blockedFound: string[] = [];
+        const blockedEntries: Array<{ number: string; amount: number; betType?: string; customerName?: string; source: 'pattern'; originalInput?: string }> = [];
 
         parsedList.forEach((it: any) => {
+          const resolvedAmt = it.amount || defAmt;
           if (isNumberBlocked(it.number)) {
-            blockedFound.push(it.number);
+            blockedEntries.push({
+              number: it.number,
+              amount: resolvedAmt,
+              betType: it.betType || 'straight',
+              customerName: customerName.trim() || undefined,
+              source: 'pattern',
+              originalInput: rawInput
+            });
           } else {
             newItems.push({
               id: `item-${generateUUID()}`,
               number: it.number,
-              amount: it.amount || defAmt,
+              amount: resolvedAmt,
               isRumble: it.isRumble,
               betType: it.betType || 'straight',
               groupId: it.groupId,
@@ -679,9 +778,20 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
           }
         });
 
-        if (blockedFound.length > 0) {
+        if (blockedEntries.length > 0) {
+          recordBlockedBets(blockedEntries);
           playWarningSound();
-          showToast(isMyanmar ? `ဒိုင်ကာဂဏန်း [${Array.from(new Set(blockedFound)).join(', ')}] ကို ပယ်ဖျက်ခဲ့သည်` : `Removed blocked numbers`, 'warning');
+          showToast(
+            isMyanmar
+              ? `ပိတ်ဂဏန်း [${Array.from(new Set(blockedEntries.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းဆည်းခဲ့သည်`
+              : `Saved blocked numbers to reserve`,
+            'warning'
+          );
+          if (newItems.length === 0) {
+            setNumberInput('');
+            setIsRumble(false);
+            numberInputRef.current?.focus();
+          }
         }
 
         if (newItems.length > 0) {
@@ -793,15 +903,26 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     }
 
     const newItems: TwoDBetItem[] = [];
-    const blockedFound: string[] = [];
+    const blockedEntries: Array<{ number: string; amount: number; betType: string; customerName?: string; source: 'manual'; originalInput: string }> = [];
 
     targetNumbers.forEach(cleanNum => {
       if (effectiveRumble) {
         const revs = getTwoDReversal(cleanNum);
         const groupId = `r2d-${generateUUID()}`;
+        const seenBlockedRev = new Set<string>();
         revs.forEach(r => {
           if (isNumberBlocked(r)) {
-            blockedFound.push(r);
+            if (!seenBlockedRev.has(r)) {
+              seenBlockedRev.add(r);
+              blockedEntries.push({
+                number: r,
+                amount: amt,
+                betType: 'rumble',
+                customerName: customerName.trim() || undefined,
+                source: 'manual',
+                originalInput: `${cleanNum} R`
+              });
+            }
           } else {
             newItems.push({
               id: `item-${generateUUID()}`,
@@ -819,7 +940,14 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
         });
       } else {
         if (isNumberBlocked(cleanNum)) {
-          blockedFound.push(cleanNum);
+          blockedEntries.push({
+            number: cleanNum,
+            amount: amt,
+            betType: 'straight',
+            customerName: customerName.trim() || undefined,
+            source: 'manual',
+            originalInput: cleanNum
+          });
         } else {
           newItems.push({
             id: `item-${generateUUID()}`,
@@ -833,9 +961,20 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       }
     });
 
-    if (blockedFound.length > 0) {
+    if (blockedEntries.length > 0) {
+      recordBlockedBets(blockedEntries);
       playWarningSound();
-      showToast(isMyanmar ? `ဒိုင်ကာဂဏန်း [${Array.from(new Set(blockedFound)).join(', ')}] ကို ပယ်ဖျက်ခဲ့သည်` : `Removed blocked numbers`, 'warning');
+      showToast(
+        isMyanmar
+          ? `ပိတ်ဂဏန်း [${Array.from(new Set(blockedEntries.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းဆည်းခဲ့သည်`
+          : `Saved blocked numbers to reserve`,
+        'warning'
+      );
+      if (newItems.length === 0) {
+        setNumberInput('');
+        setIsRumble(false);
+        numberInputRef.current?.focus();
+      }
     }
 
     if (newItems.length > 0) {
@@ -1366,14 +1505,33 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     const allowed = parsed.filter(p => !isNumberBlocked(p.number));
 
     if (blocked.length > 0) {
+      recordBlockedBets(
+        blocked.map(b => ({
+          number: b.number,
+          amount: b.amount,
+          betType: b.betType || (b.isRumble ? 'rumble' : 'straight'),
+          customerName: customerName.trim() || undefined,
+          source: 'batch' as const,
+          originalInput: b.originalInput
+        }))
+      );
       playWarningSound();
       const list = Array.from(new Set(blocked.map(b => b.number))).join(', ');
-      showToast(isMyanmar ? `ဒိုင်ကာဂဏန်း [${list}] များကို အလိုအလျောက် ပယ်ဖျက်ထားပါသည်` : `Removed blocked numbers`, 'warning');
+      showToast(
+        isMyanmar
+          ? `ပိတ်ဂဏန်း [${list}] များကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းဆည်းထားပါသည်`
+          : `Saved blocked numbers to reserve`,
+        'warning'
+      );
     }
 
     if (allowed.length === 0) {
       playWarningSound();
-      showToast(isMyanmar ? 'ထည့်သွင်းထားသော ဂဏန်းများအားလုံး ဒိုင်ကာဖြစ်နေပါသည်' : 'All entered numbers are blocked', 'error');
+      if (blocked.length > 0) {
+        setBatchText('');
+      } else {
+        showToast(isMyanmar ? 'ဖတ်ရှု၍ရသော 2D ဂဏန်းမရှိပါ' : 'No valid numbers found', 'error');
+      }
       return;
     }
 
@@ -1425,9 +1583,27 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     // Re-check if any numbers in cart are blocked
     const blockedInCart = items.filter(i => isNumberBlocked(i.number));
     if (blockedInCart.length > 0) {
+      recordBlockedBets(
+        blockedInCart.map(b => ({
+          number: b.number,
+          amount: b.amount,
+          betType: b.betType || (b.isRumble ? 'rumble' : 'straight'),
+          customerName: customerName.trim() || undefined,
+          source: 'manual' as const,
+          originalInput: b.originalInput
+        }))
+      );
+      const blockedIdSet = new Set(blockedInCart.map(b => b.id));
+      setItems(prev => prev.filter(i => !isNumberBlocked(i.number)));
+      setStagedRawSources(prev => pruneStagedRawSources(prev, blockedIdSet));
       playWarningSound();
       const list = Array.from(new Set(blockedInCart.map(b => b.number))).join(', ');
-      showToast(isMyanmar ? `ဒိုင်ကာဂဏန်း [${list}] များ ပါဝင်နေပါသည် (ကျေးဇူးပြု၍ စာရင်းမှ ဖယ်ရှားပါ)` : `Contains blocked numbers: ${list}`, 'error');
+      showToast(
+        isMyanmar
+          ? `ပိတ်ဂဏန်း [${list}] များကို ဘောင်ချာမှဖယ်ရှားပြီး ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းဆည်းထားပါသည်`
+          : `Moved blocked numbers (${list}) to reserve`,
+        'warning'
+      );
       return;
     }
 
@@ -1772,6 +1948,26 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
             >
               <XCircle className="w-3.5 h-3.5 text-rose-200" />
               <span>{isMyanmar ? 'ပယ်ဖျက်ပြီး' : 'Rejected'}: {telegramCounts.rejected}</span>
+            </button>
+          )}
+
+          {/* Blocked Bets Reserve Badge */}
+          {onOpenBlockedReserve && (
+            <button
+              type="button"
+              onClick={onOpenBlockedReserve}
+              className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer shadow-xs ${
+                pendingBlockedStats.count > 0
+                  ? 'bg-orange-500 hover:bg-orange-600 text-white ring-2 ring-orange-300/60'
+                  : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700'
+              }`}
+              title="ပိတ်ဂဏန်း ထိုးကြေးမှတ်တမ်း ကြည့်ရန် / အထက်ဒိုင်တင်ရန်"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>
+                ပိတ်ဂဏန်း: {pendingBlockedStats.count}
+                {pendingBlockedStats.total > 0 ? ` (${formatAmount(pendingBlockedStats.total, settings.currency)})` : ''}
+              </span>
             </button>
           )}
         </div>
@@ -2173,29 +2369,15 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
                     <User className="w-3.5 h-3.5 text-slate-400" />
                     <span>{isMyanmar ? 'ဝယ်သူအမည်' : 'Customer Name'}</span>
                   </label>
-                  <input
-                    type="text"
-                    list="twoD-customer-suggestions"
+                  <CustomerNameAutocomplete
                     value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    onFocus={(e) => {
-                      const target = e.currentTarget;
-                      target.select();
-                      setTimeout(() => target.select(), 20);
-                    }}
-                    onClick={(e) => {
-                      const target = e.currentTarget;
-                      target.select();
-                      setTimeout(() => target.select(), 20);
-                    }}
+                    onChange={setCustomerName}
+                    suggestions={previousCustomers}
                     placeholder="ဦးကျော် / မလှ"
-                    className="w-full bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-900 outline-none focus:border-teal-500 transition-colors shadow-2xs"
+                    accent="teal"
+                    defaultResetValue=""
+                    isMyanmar={isMyanmar}
                   />
-                  <datalist id="twoD-customer-suggestions">
-                    {previousCustomers.map((name, i) => (
-                      <option key={i} value={name} />
-                    ))}
-                  </datalist>
                 </div>
 
                 <div className="space-y-1">

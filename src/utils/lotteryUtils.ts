@@ -117,6 +117,89 @@ export const LOTTERY_PATTERNS = {
  * "123/456/789=2000" (multiple numbers same amount)
  * "123,456=500"
  */
+function normalizeThreeDRawPunctuation(input: string): string {
+  return convertMyanmarToEnglishDigits(input)
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[–—−﹣－]/g, '-')
+    .replace(/[＝]/g, '=')
+    .replace(/[：]/g, ':')
+    .replace(/[（]/g, '(')
+    .replace(/[）]/g, ')')
+    .replace(/[．]/g, '.')
+    .replace(/[“”"]/g, '');
+}
+
+function stripTrailingCustomerLabel3D(line: string): string {
+  const trimmed = line.trim();
+  if (!trimmed || !/\d/.test(trimmed)) return trimmed;
+
+  // Find up to the last digit in the line
+  const lastDigitMatch = trimmed.match(/^(.*\d)([\s\S]*)$/);
+  if (!lastDigitMatch) return trimmed;
+
+  let head = lastDigitMatch[1];
+  let tail = lastDigitMatch[2] || '';
+
+  // Keep closing parenthesis if the last number was wrapped in parentheses, e.g. 222.(11700)   မုဘg
+  if (/^\s*\)/.test(tail) && /\(\s*\d+$/.test(head)) {
+    const parenClose = tail.match(/^(\s*\))([\s\S]*)$/);
+    if (parenClose) {
+      head += parenClose[1];
+      tail = parenClose[2] || '';
+    }
+  }
+
+  // If a standalone 3D bet keyword immediately follows (e.g. "123 500 R. မုမု"), keep that keyword only
+  const trailingKeywordMatch = tail.match(
+    /^[\s.,;]*((?:[rRbB]|အာ|ပတ်လည်|ပတ်|ဒဲ့|တဲ့|တည့်|ဘရိတ်|ထိပ်|ပိတ်))(?=$|[\s.,;])/i
+  );
+  if (trailingKeywordMatch) {
+    return `${head} ${trailingKeywordMatch[1]}`.trim();
+  }
+
+  return head.trim();
+}
+
+function isStandaloneParenAmountLine3D(line: string): boolean {
+  return /^\(\s*\d+\s*\)(?:\s*(?:[rR]|အာ|ပတ်လည်|ပတ်|ဒဲ့|တဲ့|တည့်))?$/i.test(line.trim());
+}
+
+function isBareThreeDNumberListLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || /[=:\/@()]/.test(trimmed)) return false;
+  const cleaned = trimmed
+    .replace(/\s*(?:[rR]|အာ|ပတ်လည်|ပတ်|ဒဲ့|တဲ့|တည့်)\s*$/i, '')
+    .replace(/[.,\-\s]+/g, ' ')
+    .trim();
+  if (!cleaned) return false;
+  const tokens = cleaned.split(' ').filter(Boolean);
+  return tokens.length > 0 && tokens.every((tok) => /^\d{3}$/.test(tok));
+}
+
+function mergeStandaloneParenAmountSegments(segments: string[]): string[] {
+  const merged: string[] = [];
+  for (const seg of segments) {
+    if (isStandaloneParenAmountLine3D(seg) && merged.length > 0) {
+      let idx = merged.length - 1;
+      while (idx > 0 && isBareThreeDNumberListLine(merged[idx]) && isBareThreeDNumberListLine(merged[idx - 1])) {
+        idx--;
+      }
+      if (isBareThreeDNumberListLine(merged[idx])) {
+        const group = merged.splice(idx, merged.length - idx);
+        merged.push(`${group.join(' ')} ${seg}`.trim());
+        continue;
+      }
+      // Fallback: if immediate previous line has digits and no amount wrapper yet, append to it
+      if (/\d/.test(merged[merged.length - 1]) && !/[=:\/@]|\(\s*\d+\s*\)/.test(merged[merged.length - 1])) {
+        merged[merged.length - 1] = `${merged[merged.length - 1]} ${seg}`.trim();
+        continue;
+      }
+    }
+    merged.push(seg);
+  }
+  return merged;
+}
+
 export function parseQuickBetText(
   rawText: string,
   fallbackAmount: number = 1000
@@ -125,8 +208,39 @@ export function parseQuickBetText(
   const errors: string[] = [];
   if (!rawText.trim()) return { items, errors };
 
-  // Split by newlines, commas, semicolons, and 2+ consecutive spaces
-  const lines = rawText.split(/[\n,;]+/).flatMap(seg => seg.split(/\s{2,}/)).map(s => s.trim()).filter(Boolean);
+  const normalizedRaw = normalizeThreeDRawPunctuation(rawText);
+
+  // Step 1: Process newline lines first so multi-line "(300)" merges onto preceding bare-number lists
+  // and trailing customer labels after spaces (e.g. "686 R2000.  St", "222.(11700)   မုဘg") are cleaned before 2-space splitting.
+  const rawNewlines = normalizedRaw
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const aliased = applyCustomAliasRules(line, '3d');
+      if (tryExpandCustomNumberSetRule(aliased, '3d', fallbackAmount).matched) {
+        return aliased;
+      }
+      return stripTrailingCustomerLabel3D(aliased);
+    })
+    .filter(Boolean);
+
+  const mergedNewlines = mergeStandaloneParenAmountSegments(rawNewlines);
+
+  // Step 2: Split by commas, semicolons, and 2+ consecutive spaces, then re-merge any standalone "(300)" segments
+  const splitSegments = mergedNewlines
+    .flatMap((seg) => seg.split(/[,;]+/))
+    .flatMap((seg) => seg.split(/\s{2,}/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const lines = mergeStandaloneParenAmountSegments(splitSegments);
+
+  const hasAnyBetLikeSegment = lines.some((l) => {
+    if (/\d/.test(l)) return true;
+    const aliased = applyCustomAliasRules(l, '3d');
+    return tryExpandCustomNumberSetRule(aliased, '3d', fallbackAmount).matched;
+  });
 
   let idCounter = 1;
 
@@ -161,8 +275,21 @@ export function parseQuickBetText(
         continue;
       }
 
+      // Skip standalone non-digit customer name / note lines when valid bet lines are present
+      if (!/\d/.test(myanmarConverted)) {
+        if (hasAnyBetLikeSegment) {
+          continue;
+        }
+        errors.push(`ပုံစံ မမှန်ကန်ပါ: "${line}" (ဥပမာ: 123=1000 သို့မဟုတ် 123 456 R 500)`);
+        continue;
+      }
+
+      const cleanedLine = stripTrailingCustomerLabel3D(myanmarConverted).replace(/[.,]+$/, '').trim();
+      // Normalize parenthesized amounts like "777.(1000)" or "111.222.(300)" -> "777. 1000 "
+      const lineWithParenNormalized = cleanedLine.replace(/\(\s*(\d+)\s*\)/g, ' $1 ').replace(/\s+/g, ' ').trim();
+
       // Check for Head/Tail pattern (e.g., "4 ထိပ် 500 ပိတ် 200" or "4 ထိပ် 500 4 ပိတ် 200")
-      const headTailMatch = myanmarConverted.match(/(\d)\s*ထိပ်\s*(\d+)\s*(?:(\d)\s*)?ပိတ်\s*(\d+)/i);
+      const headTailMatch = lineWithParenNormalized.match(/(\d)\s*ထိပ်\s*(\d+)\s*(?:(\d)\s*)?ပိတ်\s*(\d+)/i);
       if (headTailMatch) {
         const headDigit = headTailMatch[1];
         const headAmt = parseInt(headTailMatch[2], 10);
@@ -203,7 +330,9 @@ export function parseQuickBetText(
       }
 
       // Check for Break pattern (e.g., "3 ဘရိတ် 300" or "3b300" or "3b400")
-      const breakMatch = myanmarConverted.match(/(\d)\s*(?:ဘရိတ်|b|B)\s*(\d+)/i) || myanmarConverted.match(/(?:ဘရိတ်)\s*(\d)\s*(\d+)/i);
+      const breakMatch =
+        lineWithParenNormalized.match(/(\d)\s*(?:ဘရိတ်|b|B)\s*(\d+)/i) ||
+        lineWithParenNormalized.match(/(?:ဘရိတ်)\s*(\d)\s*(\d+)/i);
       if (breakMatch) {
         const breakSum = parseInt(breakMatch[1], 10);
         const breakAmt = parseInt(breakMatch[2], 10);
@@ -230,21 +359,25 @@ export function parseQuickBetText(
         }
       }
 
-      // Check for 3D direct / rumble ratio pattern (e.g. "123 1000/500", "123 1000r500", "123 1000@500", "123=500r200")
+      // Check for 3D direct / remaining-rumble ratio pattern:
+      // - "123 1000/500", "123 1000@500"
+      // - "108=5000r2000", "121=5000r2500", "155=7000r1500", "100=5000r2500", "123=500-R200" (explicit = or :)
+      // - "312-5000-R200", "123 1000r500" (4+ digit straight amount before r/R)
+      // - "123 500r200" (space + 2-3 digits directly attached to r/R without hyphen, distinct from "952 907-527-427-428-429-R200")
       const slash3DMatch =
-        myanmarConverted.match(/^(.+?)\s*(?:=|:|-|\s)\s*(\d+)\s*\/\s*(\d+)\s*$/) ||
-        myanmarConverted.match(/^(.+?)\s*(?:=|:|-|\s)\s*(\d+)\s*@\s*(\d+)\s*$/) ||
-        myanmarConverted.match(/^(.+?)\s*(?:=|:|-|\s)\s*(\d+)[rR](\d+)\s*$/) ||
-        myanmarConverted.match(/^(.+?)\s*(?:=|:|-)\s*(\d+)\s*[rR]\s*(\d+)\s*$/) ||
-        myanmarConverted.match(/^(.+?)\s+(\d{4,})\s*[rR]\s*(\d+)\s*$/) ||
-        myanmarConverted.match(/^(.+?)\s*(?:=|:|-|\s)\s*(\d+)\s*အာ\s*(\d+)\s*$/);
+        lineWithParenNormalized.match(/^(.+?)\s*(?:=+|:+|-+|\s)\s*(\d+)\s*\/\s*(\d+)\s*$/) ||
+        lineWithParenNormalized.match(/^(.+?)\s*(?:=+|:+|-+|\s)\s*(\d+)\s*@\s*(\d+)\s*$/) ||
+        lineWithParenNormalized.match(/^(.+?)\s*(?:=+|:+)\s*(\d+)\s*(?:-|\s)*\s*(?:[rR]|အာ)\s*(\d+)\s*$/) ||
+        lineWithParenNormalized.match(/^(.+?)\s*(?:-+|\s)\s*(\d{4,})\s*(?:-|\s)*\s*(?:[rR]|အာ)\s*(\d+)\s*$/) ||
+        lineWithParenNormalized.match(/^(.+?)\s+(\d{2,3})[rR](\d+)\s*$/) ||
+        lineWithParenNormalized.match(/^(.+?)\s*(?:=+|:+|\s)\s*(\d+)\s*အာ\s*(\d+)\s*$/);
       if (slash3DMatch) {
         const numbersRaw = slash3DMatch[1].trim();
         const straightAmt = parseInt(slash3DMatch[2], 10);
         const rumbleAmt = parseInt(slash3DMatch[3], 10);
 
         if (!isNaN(straightAmt) && straightAmt > 0 && !isNaN(rumbleAmt) && rumbleAmt > 0) {
-          const numTokens = numbersRaw.replace(/[=:\-,;*+\/]/g, ' ').split(/\s+/).filter(Boolean);
+          const numTokens = numbersRaw.replace(/[=:\-,;*+\/.]/g, ' ').split(/\s+/).filter(Boolean);
           for (const tok of numTokens) {
             const cleanNum = tok.replace(/[^0-9]/g, '');
             if (cleanNum.length === 3) {
@@ -285,17 +418,12 @@ export function parseQuickBetText(
         }
       }
 
-      // Normalize line: replace Myanmar digits with standard digits
-      const normalized = convertMyanmarToEnglishDigits(line)
-        .replace(/[=:\-_/]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      // Check for Rumble / R / ပတ် patterns (supports single "123 R 1000" and multiple "123 456 789 R 1000" / "123,456 R 500")
-      const isRumble = /r|R|အာ|ပတ်လည်|ပတ်/i.test(myanmarConverted);
-      const cleanForTokens = myanmarConverted
-        .replace(/r|R|အာ|ပတ်လည်|ပတ်/gi, ' ')
-        .replace(/[=:\-_/,*+]/g, ' ')
+      // Check for Rumble / R / ပတ် patterns (supports single "123 R 1000", "952 -R500", and multiple "952 907-527-427-428-429-R200")
+      const hasStraightKeyword = /ဒဲ့|တဲ့|တည့်/i.test(lineWithParenNormalized);
+      const isRumble = !hasStraightKeyword && /r|R|အာ|ပတ်လည်|ပတ်/i.test(lineWithParenNormalized);
+      const cleanForTokens = lineWithParenNormalized
+        .replace(/ဒဲ့|တဲ့|တည့်|r|R|အာ|ပတ်လည်|ပတ်/gi, ' ')
+        .replace(/[=:\-_/,*+.]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
 

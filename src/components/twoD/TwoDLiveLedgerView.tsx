@@ -23,19 +23,27 @@ import { TwoDSmartCapAdvisory } from './TwoDSmartCapAdvisory';
 interface TwoDLiveLedgerViewProps {
   onOpenForwardModal?: (num?: string, amt?: number) => void;
   onOpenLimitsManager?: (num?: string) => void;
+  onOpenBlockedReserve?: () => void;
 }
 
 export const TwoDLiveLedgerView: React.FC<TwoDLiveLedgerViewProps> = ({
   onOpenForwardModal,
-  onOpenLimitsManager
+  onOpenLimitsManager,
+  onOpenBlockedReserve
 }) => {
   const {
     settings,
     activeRound,
     aggregates,
     toggleBlockNumber,
-    exportToExcel
+    exportToExcel,
+    activeRoundBlockedBets
   } = useTwoDLottery();
+
+  const pendingBlockedCount = useMemo(
+    () => activeRoundBlockedBets.filter(b => b.status === 'pending').length,
+    [activeRoundBlockedBets]
+  );
 
   const isMyanmar = settings.language === 'my';
 
@@ -281,6 +289,27 @@ export const TwoDLiveLedgerView: React.FC<TwoDLiveLedgerViewProps> = ({
                 {excessCount > 0 && (
                   <span className="bg-amber-400 text-slate-950 font-black font-mono text-[10px] px-1.5 rounded-full">
                     {excessCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {onOpenBlockedReserve && (
+              <button
+                type="button"
+                onClick={onOpenBlockedReserve}
+                className={`h-8 px-2.5 text-[11px] font-bold rounded-lg flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  pendingBlockedCount > 0
+                    ? 'bg-orange-500 hover:bg-orange-600 text-white'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
+                }`}
+                title="ပိတ်ဂဏန်း ထိုးကြေးမှတ်တမ်း"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>ပိတ်ဂဏန်း</span>
+                {pendingBlockedCount > 0 && (
+                  <span className="bg-white text-orange-700 font-black font-mono text-[10px] px-1.5 rounded-full">
+                    {pendingBlockedCount}
                   </span>
                 )}
               </button>

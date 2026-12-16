@@ -114,7 +114,8 @@ self.addEventListener('activate', (event) => {
 
   // Vite middleware for development or static serving for production
   const distPath = path.resolve(__dirname, 'dist');
-  if (process.env.NODE_ENV === 'production' || (fs.existsSync(distPath) && !process.env.VITE_DEV_MODE)) {
+  const isBuiltEntry = path.basename(process.argv[1] || '') === 'server.js';
+  if ((process.env.NODE_ENV === 'production' || isBuiltEntry) && fs.existsSync(distPath)) {
     app.use(express.static(distPath, { index: false }));
     app.get('*', (_req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');

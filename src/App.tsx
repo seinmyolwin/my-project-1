@@ -56,6 +56,7 @@ import {
   LinkedVoucherNavigationTarget,
   FocusedRawClipTarget
 } from './components/RawTextClipsModal';
+import { BlockedBetsReserveModal, ForwardPreloadItem } from './components/BlockedBetsReserveModal';
 
 // Security & Setup Modals
 import { LoginForm } from './components/LoginForm';
@@ -169,10 +170,13 @@ function AppContent() {
   const [printingVoucher2D, setPrintingVoucher2D] = useState<TwoDVoucher | null>(null);
 
   const [isForwardModal3DOpen, setIsForwardModal3DOpen] = useState(false);
-  const [forwardInitialData3D, setForwardInitialData3D] = useState<{ num?: string; amt?: number; forwardAll?: boolean }>({});
+  const [forwardInitialData3D, setForwardInitialData3D] = useState<{ num?: string; amt?: number; forwardAll?: boolean; items?: ForwardPreloadItem[] }>({});
 
   const [isForwardModal2DOpen, setIsForwardModal2DOpen] = useState(false);
-  const [forwardInitialData2D, setForwardInitialData2D] = useState<{ num?: string; amt?: number; forwardAll?: boolean }>({});
+  const [forwardInitialData2D, setForwardInitialData2D] = useState<{ num?: string; amt?: number; forwardAll?: boolean; items?: ForwardPreloadItem[] }>({});
+
+  const [isBlockedReserve3DOpen, setIsBlockedReserve3DOpen] = useState(false);
+  const [isBlockedReserve2DOpen, setIsBlockedReserve2DOpen] = useState(false);
 
   // Close 2D forward modal when round is settled or active round changes
   useEffect(() => {
@@ -307,11 +311,15 @@ function AppContent() {
     isTitleModalOpen ||
     isTelegramHubOpen ||
     isCommandRulesOpen ||
-    isRawClipsModalOpen;
+    isRawClipsModalOpen ||
+    isBlockedReserve3DOpen ||
+    isBlockedReserve2DOpen;
 
   const closeActiveModal = useCallback(() => {
     if (printingVoucher3D) setPrintingVoucher3D(null);
     else if (printingVoucher2D) setPrintingVoucher2D(null);
+    else if (isBlockedReserve3DOpen) setIsBlockedReserve3DOpen(false);
+    else if (isBlockedReserve2DOpen) setIsBlockedReserve2DOpen(false);
     else if (isTelegramHubOpen) setIsTelegramHubOpen(false);
     else if (isSettingsOpen) setIsSettingsOpen(false);
     else if (isPinPromptOpen) setIsPinPromptOpen(false);
@@ -332,6 +340,8 @@ function AppContent() {
   }, [
     printingVoucher3D,
     printingVoucher2D,
+    isBlockedReserve3DOpen,
+    isBlockedReserve2DOpen,
     isSettingsOpen,
     isPinPromptOpen,
     isStatementsOpen,
@@ -527,6 +537,10 @@ function AppContent() {
             setIsTelegramHubOpen(true);
             focusIfPip();
           }}
+          onOpenBlockedReserve={() => {
+            setIsBlockedReserve3DOpen(true);
+            focusIfPip();
+          }}
           externalCartBatch={externalCartInjection?.mode === '3d' ? externalCartInjection : null}
           onExternalCartConsumed={() =>
             setExternalCartInjection((prev) => (prev?.mode === '3d' ? null : prev))
@@ -564,6 +578,10 @@ function AppContent() {
         }}
         onOpenTelegramHub={() => {
           setIsTelegramHubOpen(true);
+          focusIfPip();
+        }}
+        onOpenBlockedReserve={() => {
+          setIsBlockedReserve2DOpen(true);
           focusIfPip();
         }}
         externalCartBatch={externalCartInjection?.mode === '2d' ? externalCartInjection : null}
@@ -682,6 +700,7 @@ function AppContent() {
                         setIsRawClipsModalOpen(true);
                       }}
                       onOpenTelegramHub={() => setIsTelegramHubOpen(true)}
+                      onOpenBlockedReserve={() => setIsBlockedReserve3DOpen(true)}
                       externalCartBatch={externalCartInjection?.mode === '3d' ? externalCartInjection : null}
                       onExternalCartConsumed={() =>
                         setExternalCartInjection((prev) => (prev?.mode === '3d' ? null : prev))
@@ -694,6 +713,7 @@ function AppContent() {
                   <LiveLedgerView
                     onOpenForwardModal={handleOpenForwardModal}
                     onOpenLimitsManager={handleOpenLimitsModal}
+                    onOpenBlockedReserve={() => setIsBlockedReserve3DOpen(true)}
                   />
                 )}
 
@@ -754,6 +774,7 @@ function AppContent() {
                         setIsRawClipsModalOpen(true);
                       }}
                       onOpenTelegramHub={() => setIsTelegramHubOpen(true)}
+                      onOpenBlockedReserve={() => setIsBlockedReserve2DOpen(true)}
                       externalCartBatch={externalCartInjection?.mode === '2d' ? externalCartInjection : null}
                       onExternalCartConsumed={() =>
                         setExternalCartInjection((prev) => (prev?.mode === '2d' ? null : prev))
@@ -766,6 +787,7 @@ function AppContent() {
                   <TwoDLiveLedgerView
                     onOpenForwardModal={handleOpenForwardModal}
                     onOpenLimitsManager={(num) => handleOpenLimitsModal(num)}
+                    onOpenBlockedReserve={() => setIsBlockedReserve2DOpen(true)}
                   />
                 )}
 
@@ -883,6 +905,18 @@ function AppContent() {
         initialNumber={forwardInitialData3D.num}
         initialAmount={forwardInitialData3D.amt}
         initialForwardAll={forwardInitialData3D.forwardAll}
+        initialItems={forwardInitialData3D.items}
+      />
+
+      <BlockedBetsReserveModal
+        mode="3d"
+        isOpen={isBlockedReserve3DOpen}
+        onClose={() => setIsBlockedReserve3DOpen(false)}
+        onForwardSelected={(items) => {
+          setIsBlockedReserve3DOpen(false);
+          setForwardInitialData3D({ items });
+          setIsForwardModal3DOpen(true);
+        }}
       />
 
       <LimitManagerModal
@@ -922,6 +956,18 @@ function AppContent() {
         initialNumber={forwardInitialData2D.num}
         initialAmount={forwardInitialData2D.amt}
         initialForwardAll={forwardInitialData2D.forwardAll}
+        initialItems={forwardInitialData2D.items}
+      />
+
+      <BlockedBetsReserveModal
+        mode="2d"
+        isOpen={isBlockedReserve2DOpen}
+        onClose={() => setIsBlockedReserve2DOpen(false)}
+        onForwardSelected={(items) => {
+          setIsBlockedReserve2DOpen(false);
+          setForwardInitialData2D({ items });
+          setIsForwardModal2DOpen(true);
+        }}
       />
 
       <TwoDRoundManagerModal

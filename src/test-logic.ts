@@ -1901,6 +1901,123 @@ async function runFullTestSuite() {
     '3D standard multi-number rumble (123 456 R 500) still expands all 12 permutations at 500'
   );
 
+  // ----------------------------------------------------
+  // SECTION 16: Extended 3D Shorthand Formats (အိုးစည်လေး သီးသန့်ဂဏန်းယူနည်း)
+  // ----------------------------------------------------
+  console.log('\n--- 16. Extended 3D Shorthand Formats Tests ---');
+
+  const r108 = parseQuickBetText('108=5000r2000', 0);
+  assert(
+    r108.errors.length === 0 &&
+      r108.items.length === 6 &&
+      r108.items.find(i => i.number === '108')?.amount === 5000 &&
+      !r108.items.find(i => i.number === '108')?.isRumble &&
+      r108.items.filter(i => i.number !== '108').length === 5 &&
+      r108.items.filter(i => i.number !== '108').every(i => i.amount === 2000 && i.isRumble),
+    '108=5000r2000 takes 108=5000 straight and remaining 5 perms=2000'
+  );
+
+  const r121 = parseQuickBetText('121=5000r2500', 0);
+  assert(
+    r121.errors.length === 0 &&
+      r121.items.length === 3 &&
+      r121.items.find(i => i.number === '121')?.amount === 5000 &&
+      r121.items.filter(i => i.number !== '121').every(i => i.amount === 2500 && i.isRumble),
+    '121=5000r2500 takes 121=5000 straight and remaining 2 perms (112, 211)=2500'
+  );
+
+  const r155 = parseQuickBetText('155=7000r1500', 0);
+  assert(
+    r155.errors.length === 0 &&
+      r155.items.length === 3 &&
+      r155.items.find(i => i.number === '155')?.amount === 7000 &&
+      r155.items.filter(i => i.number !== '155').every(i => i.amount === 1500 && i.isRumble),
+    '155=7000r1500 takes 155=7000 straight and remaining 2 perms (515, 551)=1500'
+  );
+
+  const r100Name = parseQuickBetText('100=5000r2500. မုမု', 0);
+  assert(
+    r100Name.errors.length === 0 &&
+      r100Name.items.length === 3 &&
+      r100Name.items.find(i => i.number === '100')?.amount === 5000 &&
+      r100Name.items.filter(i => i.number !== '100').every(i => i.amount === 2500 && i.isRumble),
+    '100=5000r2500. မုမု strips trailing customer name and parses 100=5000 + rest=2500'
+  );
+
+  const r685 = parseQuickBetText('685===1000. ကိုမျိုးကို', 0);
+  assert(
+    r685.errors.length === 0 &&
+      r685.items.length === 1 &&
+      r685.items[0].number === '685' &&
+      r685.items[0].amount === 1000 &&
+      !r685.items[0].isRumble,
+    '685===1000. ကိုမျိုးကို handles repeated === and trailing Burmese customer name'
+  );
+
+  const rBlockSt = parseQuickBetText('552--525==5000\n255--152==1000\n686 R2000.  St', 0);
+  assert(
+    rBlockSt.errors.length === 0 &&
+      rBlockSt.items.length === 7 &&
+      rBlockSt.items.find(i => i.number === '552' && !i.isRumble)?.amount === 5000 &&
+      rBlockSt.items.find(i => i.number === '525' && !i.isRumble)?.amount === 5000 &&
+      rBlockSt.items.find(i => i.number === '255' && !i.isRumble)?.amount === 1000 &&
+      rBlockSt.items.find(i => i.number === '152' && !i.isRumble)?.amount === 1000 &&
+      rBlockSt.items.filter(i => i.isRumble).length === 3 &&
+      rBlockSt.items.filter(i => i.isRumble).every(i => i.amount === 2000),
+    '552--525==5000 / 255--152==1000 / 686 R2000.  St parses all bets cleanly with zero errors'
+  );
+
+  const rDotsParen = parseQuickBetText(
+    '111.222.333.444.555.666.777.888.999.000.\n(300)\n777.(1000)\n222.(11700)   မုဘg',
+    0
+  );
+  const tripleNums = ['111', '222', '333', '444', '555', '666', '777', '888', '999', '000'];
+  assert(
+    rDotsParen.errors.length === 0 &&
+      rDotsParen.items.length === 12 &&
+      tripleNums.every(n => rDotsParen.items.some(i => i.number === n && i.amount === 300 && !i.isRumble)) &&
+      rDotsParen.items.some(i => i.number === '777' && i.amount === 1000 && !i.isRumble) &&
+      rDotsParen.items.some(i => i.number === '222' && i.amount === 11700 && !i.isRumble) &&
+      rDotsParen.items.reduce((s, i) => s + i.amount, 0) === 15700,
+    'Dot-separated triple list + next-line (300) + 777.(1000) + 222.(11700)   မုဘg parses accurately with 0 errors'
+  );
+
+  const rMyanDashR = parseQuickBetText('၉၅၂ ၉၀၇-၅၂၇-၄၂၇-၄၂၈-၄၂၉-R200', 0);
+  assert(
+    rMyanDashR.errors.length === 0 &&
+      rMyanDashR.items.length === 36 &&
+      rMyanDashR.items.every(i => i.amount === 200 && i.isRumble),
+    '၉၅၂ ၉၀၇-၅၂၇-၄၂၇-၄၂၈-၄၂၉-R200 expands all 6 numbers (36 permutations) at 200 each'
+  );
+
+  const rMyan312Ratio = parseQuickBetText('၃၁၂-၅၀၀၀-R200', 0);
+  assert(
+    rMyan312Ratio.errors.length === 0 &&
+      rMyan312Ratio.items.length === 6 &&
+      rMyan312Ratio.items.find(i => i.number === '312')?.amount === 5000 &&
+      !rMyan312Ratio.items.find(i => i.number === '312')?.isRumble &&
+      rMyan312Ratio.items.filter(i => i.number !== '312').every(i => i.amount === 200 && i.isRumble),
+    '၃၁၂-၅၀၀၀-R200 takes 312=5000 straight and remaining 5 perms=200'
+  );
+
+  const rMyan952R = parseQuickBetText('၉၅၂ -R500', 0);
+  assert(
+    rMyan952R.errors.length === 0 &&
+      rMyan952R.items.length === 6 &&
+      rMyan952R.items.every(i => i.amount === 500 && i.isRumble),
+    '၉၅၂ -R500 expands all 6 permutations of 952 at 500 each'
+  );
+
+  const rCustomerRose = parseQuickBetText('123 500 Rose', 0);
+  assert(
+    rCustomerRose.errors.length === 0 &&
+      rCustomerRose.items.length === 1 &&
+      rCustomerRose.items[0].number === '123' &&
+      rCustomerRose.items[0].amount === 500 &&
+      !rCustomerRose.items[0].isRumble,
+    'Customer name starting with R (123 500 Rose) does NOT falsely trigger rumble'
+  );
+
   console.log(`\n====================================================`);
   console.log(`ALL ${passedTests}/${totalTests} TESTS PASSED SUCCESSFULLY!`);
   console.log(`====================================================\n`);

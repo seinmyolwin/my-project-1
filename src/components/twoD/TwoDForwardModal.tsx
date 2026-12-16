@@ -16,7 +16,9 @@ import {
   AlertTriangle,
   CheckSquare,
   Square,
-  Info
+  Info,
+  Lock,
+  Ban
 } from 'lucide-react';
 import { useTwoDLottery } from '../../context/TwoDLotteryContext';
 import { TwoDNumberAggregate, TwoDForwardSlip, TwoDQuickActionButtonsConfig } from '../../types';
@@ -52,6 +54,7 @@ interface TwoDForwardModalProps {
   initialNumber?: string;
   initialAmount?: number;
   initialForwardAll?: boolean;
+  initialItems?: Array<{ number: string; amount: number; blockedRecordIds?: string[] }>;
 }
 
 interface ForwardDraftItem {
@@ -62,6 +65,7 @@ interface ForwardDraftItem {
   excessAmount: number;
   forwardAmount: number;
   selected: boolean;
+  blockedRecordIds?: string[];
 }
 
 export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
@@ -69,9 +73,19 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
   onClose,
   initialNumber,
   initialAmount,
-  initialForwardAll
+  initialForwardAll,
+  initialItems
 }) => {
-  const { settings, activeRound, aggregates, addForwardSlip, updateSettings } = useTwoDLottery();
+  const {
+    settings,
+    activeRound,
+    aggregates,
+    addForwardSlip,
+    updateSettings,
+    activeRoundBlockedBets,
+    markBlockedBetsForwarded,
+    dismissBlockedBets
+  } = useTwoDLottery();
   const isMyanmar = settings.language === 'my';
 
   // Saved Master Agents List (Empty by default as requested)
@@ -176,6 +190,24 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
 
   const isRoundSettledOrClosed = activeRound?.status === 'settled' || activeRound?.status === 'closed';
 
+  const pendingBlockedGroups = useMemo(() => {
+    const map = new Map<string, { number: string; amount: number; ids: string[] }>();
+    for (const b of activeRoundBlockedBets) {
+      if (b.status !== 'pending') continue;
+      const num = String(b.number || '').trim().padStart(2, '0');
+      const cur = map.get(num) || { number: num, amount: 0, ids: [] };
+      cur.amount += b.amount;
+      cur.ids.push(b.id);
+      map.set(num, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
+  }, [activeRoundBlockedBets]);
+
+  const pendingBlockedTotal = useMemo(
+    () => pendingBlockedGroups.reduce((sum, g) => sum + g.amount, 0),
+    [pendingBlockedGroups]
+  );
+
   // Initialize draft items on open, round change, or settlement
   useEffect(() => {
     if (!isOpen) {
@@ -196,7 +228,25 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
       return;
     }
 
-    if (initialNumber && initialAmount && initialAmount > 0) {
+    if (initialItems && initialItems.length > 0) {
+      const preloaded: ForwardDraftItem[] = initialItems
+        .filter((it) => it.amount > 0)
+        .map((it, idx) => {
+          const cleanNum = String(it.number || '').trim().padStart(2, '0');
+          const agg = aggregates[cleanNum];
+          return {
+            id: `blocked-2d-${cleanNum}-${idx}`,
+            number: cleanNum,
+            totalSold: agg?.totalSold || 0,
+            limit: agg?.limit || 0,
+            excessAmount: it.amount,
+            forwardAmount: it.amount,
+            selected: true,
+            blockedRecordIds: it.blockedRecordIds
+          };
+        });
+      setDraftItems(preloaded);
+    } else if (initialNumber && initialAmount && initialAmount > 0) {
       // Direct single number trigger (only load this specific number)
       const cleanNum = initialNumber.padStart(2, '0');
       const agg = aggregates[cleanNum];
@@ -219,7 +269,54 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
         setManualNum(initialNumber.padStart(2, '0'));
       }
     }
-  }, [isOpen, activeRound?.id, activeRound?.status, isRoundSettledOrClosed, initialForwardAll]);
+  }, [isOpen, activeRound?.id, activeRound?.status, isRoundSettledOrClosed, initialForwardAll, initialItems]);
+
+  const handlePullPendingBlockedBets = () => {
+    if (pendingBlockedGroups.length === 0) return;
+    playAddSound();
+    setDraftItems((prev) => {
+      const next = [...prev];
+      for (const grp of pendingBlockedGroups) {
+        const existingIdx = next.findIndex((i) => i.number === grp.number);
+        if (existingIdx !== -1) {
+          const existing = next[existingIdx];
+          const existingIds = new Set(existing.blockedRecordIds || []);
+          const newIds = grp.ids.filter((id) => !existingIds.has(id));
+          if (newIds.length > 0) {
+            const addedAmt = activeRoundBlockedBets
+              .filter((b) => newIds.includes(b.id))
+              .reduce((s, b) => s + b.amount, 0);
+            next[existingIdx] = {
+              ...existing,
+              forwardAmount: existing.forwardAmount + addedAmt,
+              selected: true,
+              blockedRecordIds: [...Array.from(existingIds), ...newIds]
+            };
+          } else {
+            next[existingIdx] = { ...existing, selected: true };
+          }
+        } else {
+          const agg = aggregates[grp.number];
+          next.push({
+            id: `blocked-pull-2d-${grp.number}-${generateUUID()}`,
+            number: grp.number,
+            totalSold: agg?.totalSold || 0,
+            limit: agg?.limit || 0,
+            excessAmount: grp.amount,
+            forwardAmount: grp.amount,
+            selected: true,
+            blockedRecordIds: grp.ids
+          });
+        }
+      }
+      return next;
+    });
+    showQuickToast(
+      isMyanmar
+        ? `ပိတ်ဂဏန်း ${pendingBlockedGroups.length} ကွက် (${formatAmount(pendingBlockedTotal, settings.currency)}) ထည့်သွင်းပြီးပါပြီ`
+        : `Pulled ${pendingBlockedGroups.length} blocked numbers`
+    );
+  };
 
   // Handle setting active master agent as default
   const handleSaveAsDefaultAgent = () => {
@@ -519,6 +616,28 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
 
     try {
       const newSlip = addForwardSlip(forwardPayload);
+      const explicitIds = activeSelectedItems.flatMap((i) => i.blockedRecordIds || []);
+      const numbersWithoutIds = activeSelectedItems
+        .filter((i) => !i.blockedRecordIds || i.blockedRecordIds.length === 0)
+        .map((i) => i.number);
+      if (explicitIds.length > 0) {
+        markBlockedBetsForwarded({
+          ids: explicitIds,
+          roundId: activeRound?.id,
+          slipId: newSlip.id,
+          slipNo: newSlip.slipNo,
+          masterAgentName: newSlip.masterAgentName
+        });
+      }
+      if (numbersWithoutIds.length > 0) {
+        markBlockedBetsForwarded({
+          numbers: numbersWithoutIds,
+          roundId: activeRound?.id,
+          slipId: newSlip.id,
+          slipNo: newSlip.slipNo,
+          masterAgentName: newSlip.masterAgentName
+        });
+      }
       playSuccessSound();
       setCreatedSlip(newSlip);
       // Clear draft items so the active forward operational state is reset to a clean blank page
@@ -770,6 +889,49 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
                       ? 'အထက်ဒိုင်ဆီ ထပ်မံလွှဲတင်၍ မရတော့ပါ။ ပွဲစဉ်အသစ် ဖွင့်လှစ်ပြီးမှသာ ဒိုင်ကြီးလွှဲစာရင်း အသစ် ထည့်သွင်းနိုင်ပါမည်။'
                       : 'New forward slips can only be created after opening a new round.'}
                   </p>
+                </div>
+              </div>
+            )}
+
+            {!isRoundSettledOrClosed && pendingBlockedGroups.length > 0 && (
+              <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-amber-950">
+                      ပိတ်ဂဏန်း ထိုးကြေးမှတ်တမ်း ({pendingBlockedGroups.length} ကွက် • {formatAmount(pendingBlockedTotal, settings.currency)})
+                    </div>
+                    <div className="text-[11px] text-amber-800">
+                      တင်ရန်ကျန်နေသော ပိတ်ဂဏန်းထိုးကြေးများကို ဤစာရင်းထဲ ဆွဲယူတင်နိုင်ပါသည်
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handlePullPendingBlockedBets}
+                    className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>ဒီထဲဆွဲထည့်မည်</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playDeleteSound();
+                      dismissBlockedBets({
+                        ids: pendingBlockedGroups.flatMap((g) => g.ids),
+                        roundId: activeRound?.id
+                      });
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 hover:bg-rose-50 hover:text-rose-700 text-amber-900 font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                    title="မတင်တော့ပါ (ပယ်ထားမည်)"
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                    <span>မတင်ပါ</span>
+                  </button>
                 </div>
               </div>
             )}

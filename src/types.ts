@@ -584,3 +584,31 @@ export interface PeriodReopenLog {
   previousHash: string;
 }
 
+export type BlockedBetSource =
+  | 'manual'
+  | 'batch'
+  | 'pattern'
+  | 'ocr'
+  | 'telegram'
+  | 'command_rule'
+  | 'other';
+
+export type BlockedBetStatus = 'pending' | 'forwarded' | 'dismissed';
+
+export interface BlockedBetRecord {
+  id: string;
+  roundId: string;
+  number: string;
+  amount: number;
+  betType?: string;
+  customerName?: string;
+  source?: BlockedBetSource;
+  originalInput?: string;
+  status: BlockedBetStatus;
+  forwardedAmount?: number;
+  forwardedSlipId?: string;
+  forwardedSlipNo?: string;
+  forwardedTo?: string;
+  createdAt: string;
+  updatedAt?: string;
+}

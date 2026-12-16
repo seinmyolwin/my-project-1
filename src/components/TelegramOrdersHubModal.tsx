@@ -523,7 +523,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
     if (isAll2D) effectiveCategory = '2d';
     else if (isAll3D) effectiveCategory = '3d';
 
-    const subtotal = validItems.reduce((acc, it) => acc + (it.amount || 0), 0);
+    let effectiveSubtotal = validItems.reduce((acc, it) => acc + (it.amount || 0), 0);
     const finalCustomerName = voucherCustomerName.trim() || 'အထွေထွေ';
     const open3DRoundCandidate = effectiveCategory === '3d'
       ? (lottery3D.rounds.find(r => r.id === lottery3D.activeRoundId && r.status === 'open') ||
@@ -532,12 +532,13 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
     const appliedDiscountPercent = effectiveCategory === '3d'
       ? resolve3DDiscountForOrder(finalCustomerName, open3DRoundCandidate?.id)
       : (voucherDiscountPercent || 0);
-    const discountAmount = safeRound((subtotal * appliedDiscountPercent) / 100);
-    const netPayable = Math.max(0, safeRound(subtotal - discountAmount));
+    let effectiveDiscountAmount = safeRound((effectiveSubtotal * appliedDiscountPercent) / 100);
+    let effectiveNetPayable = Math.max(0, safeRound(effectiveSubtotal - effectiveDiscountAmount));
 
     let createdVoucherNo = '';
     let createdVoucherId = '';
     let activeRoundObj: any = null;
+    let approvedItemCount = validItems.length;
 
     if (effectiveCategory === '3d') {
       const open3DRound = open3DRoundCandidate;
@@ -548,21 +549,52 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       }
 
       activeRoundObj = open3DRound;
-      const items: VoucherItem[] = validItems.map(pi => ({
+      const allItems: VoucherItem[] = validItems.map(pi => ({
         number: pi.number.trim(),
         amount: pi.amount,
         betType: pi.isRumble ? 'rumble' : 'straight'
       }));
+      const blockedItems = allItems.filter(it => lottery3D.isNumberBlocked(it.number));
+      const items = allItems.filter(it => !lottery3D.isNumberBlocked(it.number));
+
+      if (blockedItems.length > 0) {
+        lottery3D.recordBlockedBets(
+          blockedItems.map(b => ({
+            number: b.number,
+            amount: b.amount,
+            betType: b.betType,
+            customerName: finalCustomerName,
+            source: 'telegram' as const
+          })),
+          open3DRound.id
+        );
+      }
+
+      if (items.length === 0) {
+        const bNums = Array.from(new Set(blockedItems.map(b => b.number))).join(', ');
+        const updated = orders.map(o => o.id === order.id ? { ...o, status: 'approved' as const } : o);
+        handleUpdateOrders(updated);
+        updateTelegramOrderOnServer(order.id, { status: 'approved' });
+        setIsVoucherEntryMode(false);
+        playSuccessSound();
+        alert(`🔒 ဂဏန်း [${bNums}] အားလုံး ပိတ်ဂဏန်းဖြစ်နေသဖြင့် ဘောင်ချာမသွင်းဘဲ ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းဆည်းထားပါပြီ။`);
+        return;
+      }
+
+      approvedItemCount = items.length;
+      effectiveSubtotal = items.reduce((acc, it) => acc + (it.amount || 0), 0);
+      effectiveDiscountAmount = safeRound((effectiveSubtotal * appliedDiscountPercent) / 100);
+      effectiveNetPayable = Math.max(0, safeRound(effectiveSubtotal - effectiveDiscountAmount));
 
       try {
         const created = lottery3D.addVoucher({
           roundId: open3DRound.id,
           customerName: finalCustomerName,
           items,
-          subtotal,
+          subtotal: effectiveSubtotal,
           discountPercent: appliedDiscountPercent,
-          discountAmount,
-          netPayable,
+          discountAmount: effectiveDiscountAmount,
+          netPayable: effectiveNetPayable,
           isPaid: true,
           status: 'active',
           notes: `[Telegram Bot] ${order.notes || ''}`
@@ -572,7 +604,10 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         createdVoucherId = created.id;
         lottery3D.setActiveRoundId(open3DRound.id);
         playSuccessSound();
-        alert(`✅ မင်္ဂလာပါ! အိုးစည်လေး (3D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ! (အသားတင်: ${formatAmount(netPayable, 'Ks')})`);
+        const blockedMsg = blockedItems.length > 0
+          ? `\n(ပိတ်ဂဏန်း [${Array.from(new Set(blockedItems.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းထားပြီးပါပြီ)`
+          : '';
+        alert(`✅ မင်္ဂလာပါ! အိုးစည်လေး (3D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ! (အသားတင်: ${formatAmount(effectiveNetPayable, 'Ks')})${blockedMsg}`);
       } catch (err: any) {
         alert(`⚠️ အိုးစည်လေး (3D) စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
         return;
@@ -588,21 +623,52 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       }
 
       activeRoundObj = open2DRound;
-      const items: TwoDVoucherItem[] = validItems.map(pi => ({
+      const allItems: TwoDVoucherItem[] = validItems.map(pi => ({
         number: pi.number.trim(),
         amount: pi.amount,
         betType: pi.isRumble ? 'rumble' : 'straight'
       }));
+      const blockedItems = allItems.filter(it => lottery2D.isNumberBlocked(it.number));
+      const items = allItems.filter(it => !lottery2D.isNumberBlocked(it.number));
+
+      if (blockedItems.length > 0) {
+        lottery2D.recordBlockedBets(
+          blockedItems.map(b => ({
+            number: b.number,
+            amount: b.amount,
+            betType: b.betType,
+            customerName: finalCustomerName,
+            source: 'telegram' as const
+          })),
+          open2DRound.id
+        );
+      }
+
+      if (items.length === 0) {
+        const bNums = Array.from(new Set(blockedItems.map(b => b.number))).join(', ');
+        const updated = orders.map(o => o.id === order.id ? { ...o, status: 'approved' as const } : o);
+        handleUpdateOrders(updated);
+        updateTelegramOrderOnServer(order.id, { status: 'approved' });
+        setIsVoucherEntryMode(false);
+        playSuccessSound();
+        alert(`🔒 ဂဏန်း [${bNums}] အားလုံး ပိတ်ဂဏန်းဖြစ်နေသဖြင့် ဘောင်ချာမသွင်းဘဲ ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းဆည်းထားပါပြီ။`);
+        return;
+      }
+
+      approvedItemCount = items.length;
+      effectiveSubtotal = items.reduce((acc, it) => acc + (it.amount || 0), 0);
+      effectiveDiscountAmount = safeRound((effectiveSubtotal * appliedDiscountPercent) / 100);
+      effectiveNetPayable = Math.max(0, safeRound(effectiveSubtotal - effectiveDiscountAmount));
 
       try {
         const created = lottery2D.addVoucher({
           roundId: open2DRound.id,
           customerName: finalCustomerName,
           items,
-          subtotal,
+          subtotal: effectiveSubtotal,
           discountPercent: voucherDiscountPercent || 0,
-          discountAmount,
-          netPayable,
+          discountAmount: effectiveDiscountAmount,
+          netPayable: effectiveNetPayable,
           isPaid: true,
           status: 'active',
           notes: `[Telegram Bot] ${order.notes || ''}`
@@ -611,7 +677,10 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         createdVoucherNo = created.voucherNo;
         lottery2D.setActiveRoundId(open2DRound.id);
         playSuccessSound();
-        alert(`✅ မင်္ဂလာပါ! ဇီးကွက် (2D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ! (အသားတင်: ${formatAmount(netPayable, 'Ks')})`);
+        const blockedMsg = blockedItems.length > 0
+          ? `\n(ပိတ်ဂဏန်း [${Array.from(new Set(blockedItems.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းထားပြီးပါပြီ)`
+          : '';
+        alert(`✅ မင်္ဂလာပါ! ဇီးကွက် (2D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ! (အသားတင်: ${formatAmount(effectiveNetPayable, 'Ks')})${blockedMsg}`);
       } catch (err: any) {
         alert(`⚠️ ဇီးကွက် (2D) စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
         return;
@@ -640,7 +709,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       });
 
       const combinedOdds = selections.reduce((acc, s) => acc * s.odds, 1.0);
-      const potentialPayout = safeRound(netPayable * combinedOdds);
+      const potentialPayout = safeRound(effectiveNetPayable * combinedOdds);
 
       try {
         const createdSlip = football.addSlip({
@@ -649,10 +718,10 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
           slipType: selections.length > 1 ? 'maung' : 'body_single',
           teamCount: selections.length,
           selections,
-          stakeAmount: subtotal,
+          stakeAmount: effectiveSubtotal,
           discountPercent: voucherDiscountPercent || 0,
-          discountAmount,
-          netPayable,
+          discountAmount: effectiveDiscountAmount,
+          netPayable: effectiveNetPayable,
           combinedOdds,
           potentialPayout,
           status: 'active',
@@ -660,7 +729,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         });
         createdVoucherNo = createdSlip.slipNo || `FB-${createdSlip.id}`;
         playSuccessSound();
-        alert(`✅ မင်္ဂလာပါ! ဘောလုံး ဒိုင်စာရင်း သို့ Slip အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ! (အသားတင်: ${formatAmount(netPayable, 'Ks')})`);
+        alert(`✅ မင်္ဂလာပါ! ဘောလုံး ဒိုင်စာရင်း သို့ Slip အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ! (အသားတင်: ${formatAmount(effectiveNetPayable, 'Ks')})`);
       } catch (err: any) {
         alert(`⚠️ ဘောလုံး စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
         return;
@@ -690,8 +759,8 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       customerPhone: order.senderPhone || undefined,
       rawText: rawTextToArchive,
       imageDataUrl: hasPhoto ? order.photoUrl : undefined,
-      itemCount: validItems.length,
-      totalAmountPreview: subtotal,
+      itemCount: approvedItemCount,
+      totalAmountPreview: effectiveSubtotal,
       source: hasPhoto ? 'ocr' : 'telegram'
     });
 
@@ -706,7 +775,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
     if (order.chatId) {
       sendTelegramMessage(
         order.chatId,
-        generateTelegramConfirmationMessage(finalCustomerName, netPayable)
+        generateTelegramConfirmationMessage(finalCustomerName, effectiveNetPayable)
       ).catch(() => {});
     }
 
@@ -1025,11 +1094,42 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       }
 
       activeRoundObj = open3DRound;
-      const voucherItems: VoucherItem[] = effectiveParsedItems.map(pi => ({
+      const allVoucherItems: VoucherItem[] = effectiveParsedItems.map(pi => ({
         number: pi.number.trim(),
         amount: pi.amount,
         betType: pi.isRumble ? 'rumble' : 'straight'
       }));
+      const blockedItems = allVoucherItems.filter(it => lottery3D.isNumberBlocked(it.number));
+      const voucherItems = allVoucherItems.filter(it => !lottery3D.isNumberBlocked(it.number));
+
+      if (blockedItems.length > 0) {
+        lottery3D.recordBlockedBets(
+          blockedItems.map(b => ({
+            number: b.number,
+            amount: b.amount,
+            betType: b.betType,
+            customerName: finalCustomerName,
+            source: 'telegram' as const
+          })),
+          open3DRound.id
+        );
+      }
+
+      if (voucherItems.length === 0) {
+        const bNums = Array.from(new Set(blockedItems.map(b => b.number))).join(', ');
+        const updated = orders.map(o => o.id === order.id ? {
+          ...o,
+          status: 'approved' as const,
+          parsedItems: effectiveParsedItems,
+          totalAmount: effectiveTotal || order.totalAmount
+        } : o);
+        handleUpdateOrders(updated);
+        updateTelegramOrderOnServer(order.id, { status: 'approved', parsedItems: effectiveParsedItems, totalAmount: effectiveTotal || order.totalAmount });
+        playSuccessSound();
+        alert(`🔒 ဂဏန်း [${bNums}] အားလုံး ပိတ်ဂဏန်းဖြစ်နေသဖြင့် ဘောင်ချာမသွင်းဘဲ ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းဆည်းထားပါပြီ။`);
+        return;
+      }
+
       subtotal = voucherItems.reduce((s, it) => s + it.amount, 0);
       const discPct3D = resolve3DDiscountForOrder(finalCustomerName, open3DRound.id);
       const discAmt3D = discPct3D > 0 ? safeRound((subtotal * discPct3D) / 100) : 0;
@@ -1054,7 +1154,10 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         createdVoucherId = created.id;
         lottery3D.setActiveRoundId(open3DRound.id);
         playSuccessSound();
-        alert(`✅ အိုးစည်လေး (3D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းလိုက်ပါပြီ! (အသားတင်: ${formatAmount(netPayable3D, 'Ks')})`);
+        const blockedMsg = blockedItems.length > 0
+          ? `\n(ပိတ်ဂဏန်း [${Array.from(new Set(blockedItems.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းထားပြီးပါပြီ)`
+          : '';
+        alert(`✅ အိုးစည်လေး (3D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းလိုက်ပါပြီ! (အသားတင်: ${formatAmount(netPayable3D, 'Ks')})${blockedMsg}`);
       } catch (err: any) {
         alert(`⚠️ အိုးစည်လေး (3D) စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
         return;
@@ -1070,11 +1173,42 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       }
 
       activeRoundObj = open2DRound;
-      const voucherItems: TwoDVoucherItem[] = effectiveParsedItems.map(pi => ({
+      const allVoucherItems: TwoDVoucherItem[] = effectiveParsedItems.map(pi => ({
         number: pi.number.trim(),
         amount: pi.amount,
         betType: pi.isRumble ? 'rumble' : 'straight'
       }));
+      const blockedItems = allVoucherItems.filter(it => lottery2D.isNumberBlocked(it.number));
+      const voucherItems = allVoucherItems.filter(it => !lottery2D.isNumberBlocked(it.number));
+
+      if (blockedItems.length > 0) {
+        lottery2D.recordBlockedBets(
+          blockedItems.map(b => ({
+            number: b.number,
+            amount: b.amount,
+            betType: b.betType,
+            customerName: finalCustomerName,
+            source: 'telegram' as const
+          })),
+          open2DRound.id
+        );
+      }
+
+      if (voucherItems.length === 0) {
+        const bNums = Array.from(new Set(blockedItems.map(b => b.number))).join(', ');
+        const updated = orders.map(o => o.id === order.id ? {
+          ...o,
+          status: 'approved' as const,
+          parsedItems: effectiveParsedItems,
+          totalAmount: effectiveTotal || order.totalAmount
+        } : o);
+        handleUpdateOrders(updated);
+        updateTelegramOrderOnServer(order.id, { status: 'approved', parsedItems: effectiveParsedItems, totalAmount: effectiveTotal || order.totalAmount });
+        playSuccessSound();
+        alert(`🔒 ဂဏန်း [${bNums}] အားလုံး ပိတ်ဂဏန်းဖြစ်နေသဖြင့် ဘောင်ချာမသွင်းဘဲ ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းဆည်းထားပါပြီ။`);
+        return;
+      }
+
       subtotal = voucherItems.reduce((s, it) => s + it.amount, 0);
 
       try {
@@ -1094,7 +1228,10 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         createdVoucherNo = created.voucherNo;
         lottery2D.setActiveRoundId(open2DRound.id);
         playSuccessSound();
-        alert(`✅ ဇီးကွက် (2D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းလိုက်ပါပြီ!`);
+        const blockedMsg = blockedItems.length > 0
+          ? `\n(ပိတ်ဂဏန်း [${Array.from(new Set(blockedItems.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းထားပြီးပါပြီ)`
+          : '';
+        alert(`✅ ဇီးကွက် (2D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းလိုက်ပါပြီ!${blockedMsg}`);
       } catch (err: any) {
         alert(`⚠️ ဇီးကွက် (2D) စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
         return;

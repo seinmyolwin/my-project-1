@@ -10,7 +10,10 @@ import {
   NumberAggregate,
   RoundSummary,
   LowStockAlert,
-  VoucherItem
+  VoucherItem,
+  BlockedBetRecord,
+  BlockedBetSource,
+  BlockedBetStatus
 } from '../types';
 import {
   DEFAULT_SETTINGS,
@@ -111,6 +114,32 @@ interface LotteryContextType {
   setBatchBlocked: (numbers: string[], blocked: boolean) => void;
   isNumberBlocked: (number: string) => boolean;
   getNumberLimit: (number: string) => number;
+
+  blockedBetLogs: BlockedBetRecord[];
+  activeRoundBlockedBets: BlockedBetRecord[];
+  recordBlockedBets: (
+    entries: Array<{
+      number: string;
+      amount: number;
+      betType?: string;
+      customerName?: string;
+      source?: BlockedBetSource;
+      originalInput?: string;
+    }>,
+    roundIdOverride?: string
+  ) => void;
+  markBlockedBetsForwarded: (opts: {
+    ids?: string[];
+    numbers?: string[];
+    roundId?: string;
+    slipId?: string;
+    slipNo?: string;
+    masterAgentName?: string;
+  }) => void;
+  dismissBlockedBets: (opts: { ids?: string[]; numbers?: string[]; roundId?: string }) => void;
+  restoreBlockedBetsToPending: (ids: string[]) => void;
+  deleteBlockedBetLogs: (ids: string[]) => void;
+  clearRoundBlockedBets: (roundId?: string, statusFilter?: BlockedBetStatus) => void;
 
   aggregates: { [num: string]: NumberAggregate };
   hotNumbers: NumberAggregate[];
@@ -267,6 +296,11 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     loadStoredData(STORAGE_KEYS.BLOCKED, INITIAL_BLOCKED)
   );
 
+  const [blockedBetLogs, setBlockedBetLogs] = useState<BlockedBetRecord[]>(() => {
+    const loaded = loadStoredData<BlockedBetRecord[]>(STORAGE_KEYS.BLOCKED_BETS_3D, []);
+    return Array.isArray(loaded) ? loaded : [];
+  });
+
   // Sync to localStorage (only after migrations settle so pre-migration state never overwrites migrated keys)
   useEffect(() => {
     if (!migrationDone) return;
@@ -303,6 +337,11 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     saveStoredData(STORAGE_KEYS.BLOCKED, blockedNumbers);
   }, [blockedNumbers, migrationDone]);
 
+  useEffect(() => {
+    if (!migrationDone) return;
+    saveStoredData(STORAGE_KEYS.BLOCKED_BETS_3D, blockedBetLogs);
+  }, [blockedBetLogs, migrationDone]);
+
   const activeRound = useMemo(() => {
     return rounds.find(r => r.id === activeRoundId) || rounds[0];
   }, [rounds, activeRoundId]);
@@ -329,6 +368,134 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       f.roundId === curRoundId || (f.roundId === activeRoundId && activeRoundId)
     );
   }, [forwardSlips, activeRound?.id, activeRoundId]);
+
+  const activeRoundBlockedBets = useMemo(() => {
+    const curRoundId = activeRound?.id || activeRoundId;
+    return blockedBetLogs.filter(b =>
+      b.roundId === curRoundId || (b.roundId === activeRoundId && activeRoundId)
+    );
+  }, [blockedBetLogs, activeRound?.id, activeRoundId]);
+
+  const recordBlockedBets = useCallback((
+    entries: Array<{
+      number: string;
+      amount: number;
+      betType?: string;
+      customerName?: string;
+      source?: BlockedBetSource;
+      originalInput?: string;
+    }>,
+    roundIdOverride?: string
+  ) => {
+    const targetRoundId = roundIdOverride || activeRound?.id || activeRoundId;
+    if (!targetRoundId || !Array.isArray(entries) || entries.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const validRecords: BlockedBetRecord[] = [];
+    for (const entry of entries) {
+      const cleanNum = String(entry.number || '').trim().padStart(3, '0');
+      const amt = Number(entry.amount) || 0;
+      if (!cleanNum || amt <= 0) continue;
+      validRecords.push({
+        id: generateUUID(),
+        roundId: targetRoundId,
+        number: cleanNum,
+        amount: amt,
+        betType: entry.betType,
+        customerName: entry.customerName?.trim() || undefined,
+        source: entry.source || 'other',
+        originalInput: entry.originalInput,
+        status: 'pending',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      });
+    }
+    if (validRecords.length === 0) return;
+    setBlockedBetLogs(prev => [...validRecords, ...prev]);
+  }, [activeRound?.id, activeRoundId]);
+
+  const markBlockedBetsForwarded = useCallback((opts: {
+    ids?: string[];
+    numbers?: string[];
+    roundId?: string;
+    slipId?: string;
+    slipNo?: string;
+    masterAgentName?: string;
+  }) => {
+    const targetRoundId = opts.roundId || activeRound?.id || activeRoundId;
+    const idSet = opts.ids ? new Set(opts.ids) : null;
+    const numSet = opts.numbers ? new Set(opts.numbers.map(n => String(n).trim().padStart(3, '0'))) : null;
+    if (!idSet && !numSet) return;
+    const nowIso = new Date().toISOString();
+    setBlockedBetLogs(prev => prev.map(b => {
+      if (b.status !== 'pending') return b;
+      if (targetRoundId && b.roundId !== targetRoundId) return b;
+      const matchesId = idSet ? idSet.has(b.id) : false;
+      const matchesNum = numSet ? numSet.has(String(b.number).trim().padStart(3, '0')) : false;
+      if (!matchesId && !matchesNum) return b;
+      return {
+        ...b,
+        status: 'forwarded',
+        forwardedAmount: b.amount,
+        forwardedSlipId: opts.slipId,
+        forwardedSlipNo: opts.slipNo,
+        forwardedTo: opts.masterAgentName,
+        updatedAt: nowIso
+      };
+    }));
+  }, [activeRound?.id, activeRoundId]);
+
+  const dismissBlockedBets = useCallback((opts: { ids?: string[]; numbers?: string[]; roundId?: string }) => {
+    const targetRoundId = opts.roundId || activeRound?.id || activeRoundId;
+    const idSet = opts.ids ? new Set(opts.ids) : null;
+    const numSet = opts.numbers ? new Set(opts.numbers.map(n => String(n).trim().padStart(3, '0'))) : null;
+    if (!idSet && !numSet) return;
+    const nowIso = new Date().toISOString();
+    setBlockedBetLogs(prev => prev.map(b => {
+      if (b.status !== 'pending') return b;
+      if (targetRoundId && b.roundId !== targetRoundId) return b;
+      const matchesId = idSet ? idSet.has(b.id) : false;
+      const matchesNum = numSet ? numSet.has(String(b.number).trim().padStart(3, '0')) : false;
+      if (!matchesId && !matchesNum) return b;
+      return {
+        ...b,
+        status: 'dismissed',
+        updatedAt: nowIso
+      };
+    }));
+  }, [activeRound?.id, activeRoundId]);
+
+  const restoreBlockedBetsToPending = useCallback((ids: string[]) => {
+    if (!ids || ids.length === 0) return;
+    const idSet = new Set(ids);
+    const nowIso = new Date().toISOString();
+    setBlockedBetLogs(prev => prev.map(b => {
+      if (!idSet.has(b.id)) return b;
+      return {
+        ...b,
+        status: 'pending',
+        forwardedAmount: undefined,
+        forwardedSlipId: undefined,
+        forwardedSlipNo: undefined,
+        forwardedTo: undefined,
+        updatedAt: nowIso
+      };
+    }));
+  }, []);
+
+  const deleteBlockedBetLogs = useCallback((ids: string[]) => {
+    if (!ids || ids.length === 0) return;
+    const idSet = new Set(ids);
+    setBlockedBetLogs(prev => prev.filter(b => !idSet.has(b.id)));
+  }, []);
+
+  const clearRoundBlockedBets = useCallback((roundId?: string, statusFilter?: BlockedBetStatus) => {
+    const targetRoundId = roundId || activeRound?.id || activeRoundId;
+    setBlockedBetLogs(prev => prev.filter(b => {
+      if (b.roundId !== targetRoundId) return true;
+      if (statusFilter && b.status !== statusFilter) return true;
+      return false;
+    }));
+  }, [activeRound?.id, activeRoundId]);
 
   const updateSettings = useCallback((newSettings: Partial<AppSettings>) => {
     setSettingsState(prev => ({ ...prev, ...newSettings }));
@@ -1258,6 +1425,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setForwardSlips([]);
     setLimits(INITIAL_LIMITS);
     setBlockedNumbers(INITIAL_BLOCKED);
+    setBlockedBetLogs([]);
     clearRawClipsByCategory('3d');
     pruneRoundCommissionKeys('3d');
   }, []);
@@ -1267,6 +1435,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setForwardSlips([]);
     setLimits({});
     setBlockedNumbers({});
+    setBlockedBetLogs([]);
     clearRawClipsByCategory('3d');
     pruneRoundCommissionKeys('3d');
   }, []);
@@ -1284,11 +1453,12 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         vouchers,
         forwardSlips,
         limits,
-        blockedNumbers
+        blockedNumbers,
+        blockedBetLogs
       }
     };
     return JSON.stringify(backupObj, null, 2);
-  }, [settings, rounds, activeRoundId, vouchers, forwardSlips, limits, blockedNumbers]);
+  }, [settings, rounds, activeRoundId, vouchers, forwardSlips, limits, blockedNumbers, blockedBetLogs]);
 
   const importJSONBackup = useCallback((jsonString: string): boolean => {
     try {
@@ -1308,6 +1478,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (Array.isArray(data.forwardSlips)) setForwardSlips(data.forwardSlips);
       if (data.limits && typeof data.limits === 'object') setLimits(data.limits);
       if (data.blockedNumbers && typeof data.blockedNumbers === 'object') setBlockedNumbers(data.blockedNumbers);
+      if (Array.isArray(data.blockedBetLogs)) setBlockedBetLogs(data.blockedBetLogs);
 
       return true;
     } catch (err) {
@@ -1450,6 +1621,14 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setBatchBlocked,
         isNumberBlocked,
         getNumberLimit,
+        blockedBetLogs,
+        activeRoundBlockedBets,
+        recordBlockedBets,
+        markBlockedBetsForwarded,
+        dismissBlockedBets,
+        restoreBlockedBetsToPending,
+        deleteBlockedBetLogs,
+        clearRoundBlockedBets,
         aggregates,
         hotNumbers,
         lowStockAlerts,
