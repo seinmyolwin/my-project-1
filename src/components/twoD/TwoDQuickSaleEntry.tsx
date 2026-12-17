@@ -569,7 +569,8 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     const isSpecialPattern =
       textContainsCustomRule(rawInput, '2d') ||
       aliasedPreviewInput !== rawInput ||
-      /[bB]|ဘရိတ်|ထိပ်|ထိတ်|ပိတ်|h|t|အပါ|\bပါ\b|စုံစုံ|မမ|စုံမ|မစုံ|ပါဝါ|နက္ခတ်|ညီကို/i.test(rawInput) ||
+      /[bB]|ဘရိတ်|ထိပ်|ထိတ်|ပိတ်|h|t|အပါ|ပါ|စုံစုံ|မမ|စုံမ|မစုံ|ပါဝါ|နက္ခတ်|ညီကို/i.test(rawInput) ||
+      /(?:^|[^\d])\d\s*ပတ်(?!လည်)|^\s*ပတ်(?!လည်)\s*\d/i.test(rawInput) ||
       (/\s{2,}/.test(rawInput)) ||
       (/\d{3,}\s*(?:\/|@|r|R|အာ)\s*\d+/.test(rawInput)) ||
       (/(?:r|R|အာ|ပတ်လည်|ပတ်)/i.test(rawInput) && /\d{2}\s+\d{2}/.test(rawInput));
@@ -752,7 +753,8 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     const isSpecialPattern =
       textContainsCustomRule(rawInput, '2d') ||
       aliasedAddInput !== rawInput ||
-      /[bB]|ဘရိတ်|ထိပ်|ထိတ်|ပိတ်|အပါ|\bပါ\b|စုံစုံ|မမ|စုံမ|မစုံ|ပါဝါ|နက္ခတ်|ညီကို/.test(rawInput) ||
+      /[bB]|ဘရိတ်|ထိပ်|ထိတ်|ပိတ်|အပါ|ပါ|စုံစုံ|မမ|စုံမ|မစုံ|ပါဝါ|နက္ခတ်|ညီကို/.test(rawInput) ||
+      /(?:^|[^\d])\d\s*ပတ်(?!လည်)|^\s*ပတ်(?!လည်)\s*\d/i.test(rawInput) ||
       (/\s{2,}/.test(rawInput)) ||
       (/\d{3,}\s*(?:\/|@|r|R|အာ)\s*\d+/.test(rawInput)) ||
       (/\d{1,2}\s*@\s*\d+/.test(rawInput)) ||

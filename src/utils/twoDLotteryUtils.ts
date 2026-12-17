@@ -314,10 +314,10 @@ export function parseTwoDBatchInput(
       return (upToLastDigit + khwayMatch[0]).trim();
     }
 
-    // 2. Single-digit quick keywords (only valid when preceded by a single digit 0-9, e.g. "5 ထိတ် ကိုမောင်", "5 အပါ Mg", "3b ကိုမောင်")
+    // 2. Single-digit quick keywords (only valid when preceded by a single digit 0-9, e.g. "5 ထိတ် ကိုမောင်", "5 အပါ Mg", "1ပတ် ကိုမောင်", "3b ကိုမောင်")
     if (lastDigitGroup.length === 1) {
       const singleDigitKwMatch = afterLastDigit.match(
-        /^[\s,\-./=]*(?:ရှေ့ပိတ်|ရှေ့စီး|နောက်ပိတ်|နောက်စီး|ထိပ်|ထိတ်|ပိတ်|နောက်|အပါ|ပါ|ဘရိတ်|ဘ|[bBhHtT])(?=$|[\s,.;:\-=/()])/i
+        /^[\s,\-./=]*(?:ရှေ့ပိတ်|ရှေ့စီး|နောက်ပိတ်|နောက်စီး|ထိပ်|ထိတ်|ပိတ်|နောက်|အပါ|ပါ|ပတ်|ဘရိတ်|ဘ|[bBhHtT])(?=$|[\s,.;:\-=/()])/i
       );
       if (singleDigitKwMatch) {
         return (upToLastDigit + singleDigitKwMatch[0]).trim();
@@ -437,7 +437,7 @@ export function parseTwoDBatchInput(
     const commaSegments = trimmedInput.split(',').map(s => s.trim()).filter(Boolean);
     if (
       commaSegments.length > 1 &&
-      commaSegments.every(seg => /\d{3,}|(?:r|R|အာ|ပတ်လည်|ပတ်|@)\s*\d+/i.test(seg))
+      commaSegments.every(seg => /\d{3,}|(?:r|R|အာ|ပတ်လည်|ပတ်|အပါ|ပါ|@)\s*\d+/i.test(seg))
     ) {
       commaSegments.forEach(seg => processSingleLine(seg));
       return;
@@ -908,8 +908,61 @@ export function parseTwoDBatchInput(
       return;
     }
 
-    // Pattern: "5 ပါ 1000", "5ပါ 500", "အပါ 5 1000"
+    // Pattern: "1ပတ်100", "၁ပတ်၁၀၀", "1 ပတ် 100", "ပတ် 1 100" (single digit + ပတ် -> all 19 numbers containing that digit)
+    const singleDigitPatMatch =
+      line.match(/^\s*(\d)\s*ပတ်(?!လည်)\s*[=\-:,./]*\s*(\d*)(?:\s+(.*)|-(?=.*[က-႟a-zA-Z])(.*))?$/i) ||
+      line.match(/^\s*ပတ်(?!လည်)\s*(\d)\s*[=\-:,./]*\s*(\d*)(?:\s+(.*)|-(?=.*[က-႟a-zA-Z])(.*))?$/i);
+    if (singleDigitPatMatch) {
+      const targetDigit = singleDigitPatMatch[1];
+      const amtStr = singleDigitPatMatch[2];
+      const amt = amtStr && parseInt(amtStr, 10) > 0 ? parseInt(amtStr, 10) : defaultAmount;
+      const remainder = (singleDigitPatMatch[3] || singleDigitPatMatch[4] || '').replace(/^[\s\-:,./=]+/, '').trim();
+      if (!amt || isNaN(amt) || amt <= 0) {
+        warnings.push(`[${line}] ထိုးကြေးပမာဏ မပါရှိပါ`);
+        return;
+      }
+      getTwoDIncludesNumbers(targetDigit).forEach(num => {
+        items.push({
+          id: `batch-${generateUUID()}`,
+          number: num,
+          amount: amt,
+          originalInput: `${targetDigit} ပတ်`
+        });
+      });
+      if (remainder) {
+        processSingleLine(remainder);
+      }
+      return;
+    }
+
+    // Pattern: "5 ပါ 1000", "5ပါ 500", "အပါ 5 1000", "၁ပါ၁၀၀"
     if (/(?:အပါ|ပါ)/i.test(line) && !/ပါဝါ/i.test(line)) {
+      const singleDigitPaaMatch =
+        line.match(/^\s*(\d)\s*(?:အပါ|ပါ)\s*[=\-:,./]*\s*(\d*)(?:\s+(.*)|-(?=.*[က-႟a-zA-Z])(.*))?$/i) ||
+        line.match(/^\s*(?:အပါ|ပါ)\s*(\d)\s*[=\-:,./]*\s*(\d*)(?:\s+(.*)|-(?=.*[က-႟a-zA-Z])(.*))?$/i);
+      if (singleDigitPaaMatch) {
+        const targetDigit = singleDigitPaaMatch[1];
+        const amtStr = singleDigitPaaMatch[2];
+        const amt = amtStr && parseInt(amtStr, 10) > 0 ? parseInt(amtStr, 10) : defaultAmount;
+        const remainder = (singleDigitPaaMatch[3] || singleDigitPaaMatch[4] || '').replace(/^[\s\-:,./=]+/, '').trim();
+        if (!amt || isNaN(amt) || amt <= 0) {
+          warnings.push(`[${line}] ထိုးကြေးပမာဏ မပါရှိပါ`);
+          return;
+        }
+        getTwoDIncludesNumbers(targetDigit).forEach(num => {
+          items.push({
+            id: `batch-${generateUUID()}`,
+            number: num,
+            amount: amt,
+            originalInput: `${targetDigit} ပါ`
+          });
+        });
+        if (remainder) {
+          processSingleLine(remainder);
+        }
+        return;
+      }
+
       const nums = line.match(/\d+/g);
       if (nums && nums.length >= 1) {
         const targetDigit = nums[0].slice(-1);

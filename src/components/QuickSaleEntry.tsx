@@ -1581,8 +1581,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
                 </div>
                 <textarea
                   value={rawBatchText}
-                  onChange={(e) => setRawBatchText(convertMyanmarToEnglishDigits(e.target.value))}
-                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setRawBatchText(e.target.value)}
                   placeholder={`123 456 1000/200\n123=1000\n456-500\n789 R 1000\n555=2000`}
                   rows={4}
                   className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-900 font-mono placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"

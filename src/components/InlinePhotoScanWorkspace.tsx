@@ -971,7 +971,7 @@ export const InlinePhotoScanWorkspace: React.FC<InlinePhotoScanWorkspaceProps> =
                 <textarea
                   rows={8}
                   value={rawText}
-                  onChange={(e) => onRawTextChange(convertMyanmarToEnglishDigits(e.target.value))}
+                  onChange={(e) => onRawTextChange(e.target.value)}
                   placeholder={
                     mode === '2d'
                       ? `ဥပမာ-\n52=57=58=50=59=500\n52=7000r3000\n42 R 500\n44 2000\n4ပါ 200`

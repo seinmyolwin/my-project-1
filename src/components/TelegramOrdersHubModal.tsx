@@ -2158,7 +2158,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
                       <div className="space-y-2 pt-1 animate-in fade-in duration-150">
                         <textarea
                           value={rawBatchInputText}
-                          onChange={(e) => setRawBatchInputText(convertMyanmarToEnglishDigits(e.target.value))}
+                          onChange={(e) => setRawBatchInputText(e.target.value)}
                           rows={4}
                           className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs font-mono text-emerald-400 focus:outline-none focus:border-sky-400"
                           placeholder="23 63 15 21 29r300..."
@@ -2469,7 +2469,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
                 <label className="block text-xs font-bold text-slate-700 mb-1">ထိုးကြေးစာရင်း</label>
                 <textarea
                   value={newRawText}
-                  onChange={(e) => setNewRawText(convertMyanmarToEnglishDigits(e.target.value))}
+                  onChange={(e) => setNewRawText(e.target.value)}
                   placeholder={`123=1000\n456=500`}
                   rows={4}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs font-mono text-slate-900"
