@@ -17,8 +17,8 @@ import {
   Sun,
   Sunset
 } from 'lucide-react';
-import history2DJson from '../data/history2d.json';
-import history3DJson from '../data/history3d.json';
+import { history2DData } from '../utils/history2dData';
+import { history3DData } from '../utils/history3dData';
 import { useLottery } from '../context/LotteryContext';
 import { useTwoDLottery } from '../context/TwoDLotteryContext';
 import {
@@ -222,7 +222,7 @@ export const NumberPredictionModal: React.FC<NumberPredictionModalProps> = ({
     const map = new Map<string, HistoricalDraw>();
 
     // 1. Archive JSON (12:01 & 16:30 only)
-    const archiveDraws = (history2DJson?.draws || []) as [string, string, string][];
+    const archiveDraws = (history2DData?.draws || []) as [string, string, string][];
     for (const [d, slot, num] of archiveDraws) {
       if (!/^\d{2}$/.test(num)) continue;
       if (slot !== '12:01' && slot !== '16:30') continue;
@@ -257,7 +257,7 @@ export const NumberPredictionModal: React.FC<NumberPredictionModalProps> = ({
 
   const dataset3D = useMemo<HistoricalDraw[]>(() => {
     const map = new Map<string, HistoricalDraw>();
-    const archive = history3DJson as {
+    const archive = history3DData as {
       draws?: { d: string; n: string; x?: string[] }[];
       archive10kPacked?: string[][];
     };
