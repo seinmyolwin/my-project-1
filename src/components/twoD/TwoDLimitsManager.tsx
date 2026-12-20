@@ -383,7 +383,7 @@ export const TwoDLimitsManager: React.FC<TwoDLimitsManagerProps> = ({
               </div>
               <div>
                 <h3 className="text-sm font-black text-white leading-tight">
-                  {isMyanmar ? 'ဇီးကွက် (2D) ဘရိတ်နှင့် ဒိုင်ကာ စီမံခန့်ခွဲခြင်း' : '2D Limits & Blocked Numbers'}
+                  {isMyanmar ? 'ဇီးကွက် ဘရိတ်နှင့် ဒိုင်ကာ စီမံခန့်ခွဲခြင်း' : 'ဇီးကွက် Limits & Blocked Numbers'}
                 </h3>
                 <p className="text-[10px] text-slate-400">
                   မူလဘရိတ်၊ သီးသန့်ဘရိတ်နှင့် အပူး/ပါဝါ/နက္ခတ် ဒိုင်ကာ ပိတ်ပင်ခြင်း

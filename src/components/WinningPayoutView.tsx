@@ -1081,7 +1081,7 @@ ${settings.shopName} (${settings.shopPhone})`;
                 </span>
               </span>
               <span className="text-[10px] text-slate-300 font-bold">
-                {activeRound?.drawDate || getLocalDateString()} • အိုးစည်လေး (3D)
+                {activeRound?.drawDate || getLocalDateString()} • အိုးစည်လေး
               </span>
             </div>
             <div className="overflow-x-auto whitespace-nowrap text-xs">
@@ -1345,7 +1345,7 @@ ${settings.shopName} (${settings.shopPhone})`;
         currency={settings.currency}
         defaultFallbackRate={settings.defaultCustomerDiscount ?? 0}
         defaultUplineFallbackRate={settings.defaultCommissionRate ?? 0}
-        title={`${activeRound?.name || '3D ပွဲစဉ်'} - ထိုးသား / အထက်ဒိုင်ကော် သတ်မှတ်ရန်`}
+        title={`${activeRound?.name || 'အိုးစည်လေး ပွဲစဉ်'} - ထိုးသား / အထက်ဒိုင်ကော် သတ်မှတ်ရန်`}
         onConfirm={() => {
           setCommissionRevision((r) => r + 1);
           setIsCommissionPromptOpen(false);

@@ -160,7 +160,7 @@ export const TwoDVouchersView: React.FC<TwoDVouchersViewProps> = ({
       }
       setEditingVoucherId(null);
     } catch (err: any) {
-      setActionError(err?.message || '2D ဘောင်ချာပြင်ဆင်၍ မရပါ');
+      setActionError(err?.message || 'ဇီးကွက် ဘောင်ချာပြင်ဆင်၍ မရပါ');
     }
   };
 
@@ -306,7 +306,7 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
           <div>
             <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
               <Receipt className="w-5 h-5 text-teal-600" />
-              <span>{isMyanmar ? '၂ လုံး ပြေစာနှင့် ဘောင်ချာမှတ်တမ်းများ' : '2D Vouchers & Forward Slips'}</span>
+              <span>{isMyanmar ? '၂ လုံး ပြေစာနှင့် ဘောင်ချာမှတ်တမ်းများ' : 'ဇီးကွက် Vouchers & Forward Slips'}</span>
             </h2>
             <p className="text-xs text-slate-500 font-medium">
               {activeRound?.name} ({activeRound?.session === 'morning' ? 'မနက် ၁၂:၀၁' : 'ညနေ ၀၄:၃၀'}) • စုစုပေါင်း အရောင်း {formatAmount(totalCustomerSales, settings.currency)} | ဒိုင်ကြီးတင်ငွေ {formatAmount(totalForwardAmount, settings.currency)}
@@ -574,7 +574,7 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
                                   deleteForwardSlip(s.id);
                                   setActionError(null);
                                 } catch (err: any) {
-                                  setActionError(err?.message || '2D ဒိုင်လွှဲစလစ် ဖျက်သိမ်း၍ မရပါ');
+                                  setActionError(err?.message || 'ဇီးကွက် ဒိုင်လွှဲစလစ် ဖျက်သိမ်း၍ မရပါ');
                                 }
                               }
                             }}
@@ -842,7 +842,7 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
                                   deleteVoucher(v.id);
                                   setActionError(null);
                                 } catch (err: any) {
-                                  setActionError(err?.message || '2D ဘောင်ချာ ဖျက်သိမ်း၍ မရပါ');
+                                  setActionError(err?.message || 'ဇီးကွက် ဘောင်ချာ ဖျက်သိမ်း၍ မရပါ');
                                 }
                               }
                             }}

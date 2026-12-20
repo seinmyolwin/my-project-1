@@ -1041,10 +1041,10 @@ const parseArraySafe = (raw: string | null | undefined): any[] => {
 export function inspectLiveStorageState(): LiveStorageDiagnostics {
   const storage = getStorage();
   const defs: Array<{ key: string; label: string }> = [
-    { key: '2d_ledger_vouchers_v1', label: '2D ဘောင်ချာ' },
-    { key: '2d_ledger_forward_slips_v1', label: '2D အထက်တင်' },
-    { key: '3d_ledger_vouchers_v1', label: '3D ဘောင်ချာ' },
-    { key: '3d_ledger_forward_slips_v1', label: '3D အထက်တင်' },
+    { key: '2d_ledger_vouchers_v1', label: 'ဇီးကွက် ဘောင်ချာ' },
+    { key: '2d_ledger_forward_slips_v1', label: 'ဇီးကွက် အထက်တင်' },
+    { key: '3d_ledger_vouchers_v1', label: 'အိုးစည်လေး ဘောင်ချာ' },
+    { key: '3d_ledger_forward_slips_v1', label: 'အိုးစည်လေး အထက်တင်' },
     { key: 'football_ledger_slips_v1', label: 'ဘောလုံး စလစ်' },
     { key: 'football_ledger_forward_slips_v1', label: 'ဘောလုံး အထက်တင်' }
   ];
@@ -1087,7 +1087,7 @@ export function inspectLiveStorageState(): LiveStorageDiagnostics {
         unsettledRoundsWithData.push({
           mode: '2d',
           roundId: r.id,
-          roundName: r.name || `${r.drawDate} 2D`,
+          roundName: r.name || `${r.drawDate} ဇီးကွက်`,
           drawDate: r.drawDate || '',
           status: r.status || 'open',
           vouchersCount: vc,
@@ -1109,7 +1109,7 @@ export function inspectLiveStorageState(): LiveStorageDiagnostics {
         unsettledRoundsWithData.push({
           mode: '3d',
           roundId: r.id,
-          roundName: r.name || `${r.drawDate} 3D`,
+          roundName: r.name || `${r.drawDate} အိုးစည်လေး`,
           drawDate: r.drawDate || '',
           status: r.status || 'open',
           vouchersCount: vc,

@@ -434,7 +434,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
       if (blockedEntries.length === 0) {
         setToastNotification({
           type: 'error',
-          message: errors[0] || (isMyanmar ? 'ဖတ်ရှု၍ရသော 3D ဂဏန်းမတွေ့ပါ' : 'No valid 3D bets found')
+          message: errors[0] || (isMyanmar ? 'ဖတ်ရှု၍ရသော အိုးစည်လေး ဂဏန်းမတွေ့ပါ' : 'No valid အိုးစည်လေး bets found')
         });
       }
       return;
@@ -1255,7 +1255,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
     saveRawClip({
       category: '3d',
       roundId: activeRound?.id || 'round-3d',
-      roundName: activeRound ? (activeRound.name || `${activeRound.drawDate} (3D)`) : '3D ပွဲစဉ်',
+      roundName: activeRound ? (activeRound.name || `${activeRound.drawDate}`) : 'အိုးစည်လေး ပွဲစဉ်',
       date: activeRound?.drawDate || new Date().toLocaleDateString('en-CA'),
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       voucherNumber: newVoucher.voucherNo || `ဘောင်ချာ (${vouchers.length + 1})`,
@@ -1564,7 +1564,7 @@ export const QuickSaleEntry: React.FC<QuickSaleEntryProps> = ({
                 <div className="flex items-center justify-between flex-wrap gap-1">
                   <span className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                    {isMyanmar ? 'SMS / စာသားများမှ တိုက်ရိုက်ကူးထည့်ရန် (3D Parser)' : 'Paste Text from SMS/Chat'}
+                    {isMyanmar ? 'SMS / စာသားများမှ တိုက်ရိုက်ကူးထည့်ရန် (Parser)' : 'Paste Text from SMS/Chat'}
                   </span>
                   <div className="flex items-center gap-2">
                     <button

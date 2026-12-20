@@ -272,8 +272,8 @@ export const CommandRulesModal: React.FC<CommandRulesModalProps> = ({
       if (parsedNumbers.length === 0) {
         setFormError(
           effectiveMod === '3d'
-            ? '3D ဂဏန်းများ (ဥပမာ- 123, 456) မှန်ကန်စွာ ထည့်သွင်းပါ'
-            : '2D ဂဏန်းများ (ဥပမာ- 12, 34, 56) မှန်ကန်စွာ ထည့်သွင်းပါ'
+            ? 'အိုးစည်လေး ဂဏန်းများ (ဥပမာ- 123, 456) မှန်ကန်စွာ ထည့်သွင်းပါ'
+            : 'ဇီးကွက် ဂဏန်းများ (ဥပမာ- 12, 34, 56) မှန်ကန်စွာ ထည့်သွင်းပါ'
         );
         return;
       }
@@ -556,7 +556,7 @@ export const CommandRulesModal: React.FC<CommandRulesModalProps> = ({
                 </span>
               </h2>
               <p className="text-xs text-slate-300">
-                အိုးစည် (3D)၊ ဇီးကွက် (2D) နှင့် ပစ်တိုင်းထောင် (Football) ထိုးသားများ ထိုးသည့်ပုံစံများအတိုင်း စာသား/ဓာတ်ပုံ/တယ်လီဂရမ်မှ အလိုအလျောက် စာရင်းယူနည်း စည်းမျဉ်းများ
+                အိုးစည်၊ ဇီးကွက် နှင့် ပစ်တိုင်းထောင် (Football) ထိုးသားများ ထိုးသည့်ပုံစံများအတိုင်း စာသား/ဓာတ်ပုံ/တယ်လီဂရမ်မှ အလိုအလျောက် စာရင်းယူနည်း စည်းမျဉ်းများ
               </p>
             </div>
           </div>
@@ -607,7 +607,7 @@ export const CommandRulesModal: React.FC<CommandRulesModalProps> = ({
               }`}
             >
               <Sparkles className="w-4 h-4 text-teal-600" />
-              <span>ဇီးကွက် (2D)</span>
+              <span>ဇီးကွက်</span>
             </button>
 
             <button
@@ -619,7 +619,7 @@ export const CommandRulesModal: React.FC<CommandRulesModalProps> = ({
               }`}
             >
               <Layers className="w-4 h-4 text-indigo-600" />
-              <span>အိုးစည်လေး (3D)</span>
+              <span>အိုးစည်လေး</span>
             </button>
 
             <button
@@ -670,10 +670,10 @@ export const CommandRulesModal: React.FC<CommandRulesModalProps> = ({
                 <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-100">
                   <div className="flex items-center gap-2">
                     <div className="w-8 h-8 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center font-bold text-xs">
-                      2D
+                      ဇီးကွက်
                     </div>
                     <div>
-                      <h3 className="font-black text-sm text-slate-900">ဇီးကွက် (2D) စမ်းသပ်ထည့်သွင်းခန်းနှင့် ညွှန်ကြားချက် အတည်ပြုခြင်း</h3>
+                      <h3 className="font-black text-sm text-slate-900">ဇီးကွက် စမ်းသပ်ထည့်သွင်းခန်းနှင့် ညွှန်ကြားချက် အတည်ပြုခြင်း</h3>
                       <p className="text-[11px] text-slate-500">ဘယ်ဘက်တွင် စာသား/တယ်လီဂရမ်/ဓာတ်ပုံမှ ကူးလာသောစာသားထည့်ပါ၊ ညာဘက်တွင် ဂဏန်းယူပုံ လက်တွေ့မြင်ရမည်။</p>
                     </div>
                   </div>
@@ -809,7 +809,7 @@ export const CommandRulesModal: React.FC<CommandRulesModalProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between text-xs font-bold text-slate-600 flex-wrap gap-2">
-                  <span>ဇီးကွက် (2D) အတည်ပြုပြီး ခလုတ်များနှင့် ဂဏန်းယူပုံ လမ်းညွှန်များ</span>
+                  <span>ဇီးကွက် အတည်ပြုပြီး ခလုတ်များနှင့် ဂဏန်းယူပုံ လမ်းညွှန်များ</span>
                   {resetConfirmOpen ? (
                     <div className="flex items-center gap-2 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-xl">
                       <span className="text-[11px] text-rose-800">မူလအတိုင်း ပြန်ထားမည်လား?</span>
@@ -873,11 +873,11 @@ export const CommandRulesModal: React.FC<CommandRulesModalProps> = ({
                 <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-100">
                   <div className="flex items-center gap-2">
                     <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-xs">
-                      3D
+                      အိုးစည်လေး
                     </div>
                     <div>
-                      <h3 className="font-black text-sm text-slate-900">အိုးစည်လေး (3D) စမ်းသပ်ထည့်သွင်းခန်းနှင့် ညွှန်ကြားချက် အတည်ပြုခြင်း</h3>
-                      <p className="text-[11px] text-slate-500">ဘယ်ဘက်တွင် 3D ထိုးကြေးစာသားထည့်ပါ၊ ညာဘက်တွင် ဂဏန်းယူပုံ လက်တွေ့မြင်ရမည်။</p>
+                      <h3 className="font-black text-sm text-slate-900">အိုးစည်လေး စမ်းသပ်ထည့်သွင်းခန်းနှင့် ညွှန်ကြားချက် အတည်ပြုခြင်း</h3>
+                      <p className="text-[11px] text-slate-500">ဘယ်ဘက်တွင် အိုးစည်လေး ထိုးကြေးစာသားထည့်ပါ၊ ညာဘက်တွင် ဂဏန်းယူပုံ လက်တွေ့မြင်ရမည်။</p>
                     </div>
                   </div>
                 </div>
@@ -889,7 +889,7 @@ export const CommandRulesModal: React.FC<CommandRulesModalProps> = ({
                       <div className="flex items-center justify-between mb-1.5">
                         <label className="font-black text-xs text-slate-800 flex items-center gap-1.5">
                           <span className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-[10px]">၁</span>
-                          <span>ဘယ်ဘက် Box: 3D ထိုးကြေး စာသားထည့်ရန်</span>
+                          <span>ဘယ်ဘက် Box: အိုးစည်လေး ထိုးကြေး စာသားထည့်ရန်</span>
                         </label>
                         <button onClick={() => setInput3d('')} className="text-[11px] text-slate-400 hover:text-slate-700 cursor-pointer">ဖျက်မည်</button>
                       </div>
@@ -925,7 +925,7 @@ export const CommandRulesModal: React.FC<CommandRulesModalProps> = ({
 
                       <div className="border border-slate-200 rounded-xl overflow-hidden bg-white max-h-40 overflow-y-auto">
                         {result3d.items.length === 0 ? (
-                          <div className="p-6 text-center text-xs text-slate-400">ဘယ်ဘက်တွင် 3D ထိုးကြေး စာသားထည့်ပါ</div>
+                          <div className="p-6 text-center text-xs text-slate-400">ဘယ်ဘက်တွင် အိုးစည်လေး ထိုးကြေး စာသားထည့်ပါ</div>
                         ) : (
                           <table className="w-full text-left text-xs">
                             <thead className="bg-slate-100 text-slate-600 font-bold sticky top-0">
@@ -1007,12 +1007,12 @@ export const CommandRulesModal: React.FC<CommandRulesModalProps> = ({
                 <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-2xl flex items-center gap-2.5 text-xs text-indigo-900 font-bold">
                   <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0" />
                   <span>
-                    အောက်ပါ ၃လုံး (3D) ဂဏန်းယူနည်း စည်းမျဉ်းများသည် အမြဲတမ်းအတည် ဖြစ်သည်။ ဂဏန်းကွက်ထဲတွင် ကြိုက်သည့်ဂဏန်းထည့်၍ ခလုတ်နှိပ်ပါက ယူမည့်ဂဏန်းအားလုံး ဂဏန်းကွက်ထဲသို့ တိုက်ရိုက် ထည့်သွင်းပေးပါသည်။
+                    အောက်ပါ ၃ လုံး ဂဏန်းယူနည်း စည်းမျဉ်းများသည် အမြဲတမ်းအတည် ဖြစ်သည်။ ဂဏန်းကွက်ထဲတွင် ကြိုက်သည့်ဂဏန်းထည့်၍ ခလုတ်နှိပ်ပါက ယူမည့်ဂဏန်းအားလုံး ဂဏန်းကွက်ထဲသို့ တိုက်ရိုက် ထည့်သွင်းပေးပါသည်။
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between text-xs font-bold text-slate-600 flex-wrap gap-2">
-                  <span>အိုးစည်လေး (3D) အတည်ပြုပြီး ခလုတ်များနှင့် ဂဏန်းယူပုံ လမ်းညွှန်များ</span>
+                  <span>အိုးစည်လေး အတည်ပြုပြီး ခလုတ်များနှင့် ဂဏန်းယူပုံ လမ်းညွှန်များ</span>
                   {resetConfirmOpen ? (
                     <div className="flex items-center gap-2 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-xl">
                       <span className="text-[11px] text-rose-800">မူလအတိုင်း ပြန်ထားမည်လား?</span>
@@ -1435,8 +1435,8 @@ export const CommandRulesModal: React.FC<CommandRulesModalProps> = ({
                     }}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
                   >
-                    <option value="2d">ဇီးကွက် (2D)</option>
-                    <option value="3d">အိုးစည်လေး (3D)</option>
+                    <option value="2d">ဇီးကွက်</option>
+                    <option value="3d">အိုးစည်လေး</option>
                     <option value="football">ပစ်တိုင်းထောင် (Football)</option>
                   </select>
                 </div>

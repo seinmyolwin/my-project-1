@@ -115,7 +115,7 @@ const SETTINGS_TABS: Array<{
   {
     id: 'lottery',
     title: '၂။ ထီစည်းမျဉ်းနှင့် နှုန်းထားများ',
-    subtitle: '3D / 2D ပေါက်ဆ၊ Limit၊ ပိတ်ဂဏန်းနှင့် ခလုတ်များ',
+    subtitle: 'အိုးစည်လေး/ဇီးကွက် ပေါက်ဆ၊ Limit၊ ပိတ်ဂဏန်းနှင့် ခလုတ်များ',
     icon: <Sliders className="w-4 h-4" />
   },
   {
@@ -127,7 +127,7 @@ const SETTINGS_TABS: Array<{
   {
     id: 'commissions',
     title: '၄။ ဖောက်သည် ကော်မရှင် Hub',
-    subtitle: '3D / 2D / ဘောလုံး ကော်မရှင်နှုန်းထား စုစည်းရာ',
+    subtitle: 'အိုးစည်လေး/ဇီးကွက် / ဘောလုံး ကော်မရှင်နှုန်းထား စုစည်းရာ',
     icon: <Users className="w-4 h-4" />
   },
   {
@@ -706,7 +706,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleReset3DButtons = () => {
-    if (confirm('မူလသတ်မှတ်ထားသော 3D အမြန်ခလုတ်များအတိုင်း ပြန်လည်ထားရှိမည်လား?')) {
+    if (confirm('မူလသတ်မှတ်ထားသော အိုးစည်လေး အမြန်ခလုတ်များအတိုင်း ပြန်လည်ထားရှိမည်လား?')) {
       setCustomButtons3D(DEFAULT_3D_CUSTOM_BUTTONS);
       setActionButtons3D(DEFAULT_3D_ACTION_BUTTONS);
       lottery3D.updateSettings({
@@ -830,7 +830,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleReset2DButtons = () => {
-    if (confirm('မူလသတ်မှတ်ထားသော 2D အမြန်ခလုတ်များအတိုင်း ပြန်လည်ထားရှိမည်လား?')) {
+    if (confirm('မူလသတ်မှတ်ထားသော ဇီးကွက် အမြန်ခလုတ်များအတိုင်း ပြန်လည်ထားရှိမည်လား?')) {
       setCustomButtons2D(DEFAULT_2D_CUSTOM_BUTTONS);
       setActionButtons2D(DEFAULT_2D_ACTION_BUTTONS);
       lottery2D.updateSettings({
@@ -1111,7 +1111,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
               <p className="text-[11px] text-slate-500 truncate">
-                General Profile, ထီစည်းမျဉ်း (3D/2D), ဘောလုံး, ဖောက်သည်ကော်မရှင် Hub နှင့် လုံခြုံရေး
+                General Profile, ထီစည်းမျဉ်း, ဘောလုံး, ဖောက်သည်ကော်မရှင် Hub နှင့် လုံခြုံရေး
               </p>
             </div>
           </div>
@@ -1232,7 +1232,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ဆိုင်အချက်အလက် (Single Source Profile)
                       </h3>
                       <p className="text-[11px] text-slate-500">
-                        ဤနေရာတွင် ပြင်ဆင်သိမ်းဆည်းပါက 3D, 2D နှင့် Football ၃ ခုလုံးသို့ တစ်ပြိုင်နက် အလိုအလျောက် တူညီသွားပါမည်
+                        ဤနေရာတွင် ပြင်ဆင်သိမ်းဆည်းပါက အိုးစည်လေး, ဇီးကွက် နှင့် Football ၃ ခုလုံးသို့ တစ်ပြိုင်နက် အလိုအလျောက် တူညီသွားပါမည်
                       </p>
                     </div>
                   </div>
@@ -1341,7 +1341,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <label className={`p-3 rounded-xl border flex items-center justify-between cursor-pointer transition-all ${
                         localModes['3d'] ? 'bg-indigo-50/70 border-indigo-400 font-black text-indigo-950' : 'bg-slate-50 border-slate-200 text-slate-400'
                       }`}>
-                        <span className="text-xs">အိုးစည်လေး (3D)</span>
+                        <span className="text-xs">အိုးစည်လေး</span>
                         <input
                           type="checkbox"
                           checked={localModes['3d']}
@@ -1352,7 +1352,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <label className={`p-3 rounded-xl border flex items-center justify-between cursor-pointer transition-all ${
                         localModes['2d'] ? 'bg-teal-50/70 border-teal-400 font-black text-teal-950' : 'bg-slate-50 border-slate-200 text-slate-400'
                       }`}>
-                        <span className="text-xs">ဇီးကွက် (2D)</span>
+                        <span className="text-xs">ဇီးကွက်</span>
                         <input
                           type="checkbox"
                           checked={localModes['2d']}
@@ -1462,7 +1462,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       }`}
                     >
                       <span className="w-2 h-2 rounded-full bg-indigo-300" />
-                      <span>အိုးစည်လေး (3D)</span>
+                      <span>အိုးစည်လေး</span>
                     </button>
                     <button
                       type="button"
@@ -1474,12 +1474,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       }`}
                     >
                       <span className="w-2 h-2 rounded-full bg-teal-300" />
-                      <span>ဇီးကွက် (2D)</span>
+                      <span>ဇီးကွက်</span>
                     </button>
                   </div>
 
                   <div className="text-[11px] font-bold text-slate-500 px-2">
-                    {is3DMode ? '3D (၀၀၀ - ၉၉၉) စည်းမျဉ်းများ' : '2D (၀၀ - ၉၉) စည်းမျဉ်းများ'}
+                    {is3DMode ? 'အိုးစည်လေး (၀၀၀ - ၉၉၉) စည်းမျဉ်းများ' : 'ဇီးကွက် (၀၀ - ၉၉) စည်းမျဉ်းများ'}
                   </div>
                 </div>
 
@@ -1498,8 +1498,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </h3>
                         <p className="text-[11px] text-slate-500">
                           {is3DMode
-                            ? '3D ဒဲ့/တွတ် ပေါက်ဆ နှင့် မူလသတ်မှတ်ဘရိတ်'
-                            : '2D ပေါက်ဆ နှင့် မူလသတ်မှတ်ဘရိတ်'}
+                            ? 'အိုးစည်လေး ဒဲ့/တွတ် ပေါက်ဆ နှင့် မူလသတ်မှတ်ဘရိတ်'
+                            : 'ဇီးကွက် ပေါက်ဆ နှင့် မူလသတ်မှတ်ဘရိတ်'}
                         </p>
                       </div>
                     </div>
@@ -1543,7 +1543,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ) : (
                       <div>
                         <label className="block text-xs font-bold text-teal-950 mb-1">
-                          ဇီးကွက် (2D) တိုက်ရိုက် ပေါက်ကြေး (Multiplier):
+                          ဇီးကွက် တိုက်ရိုက် ပေါက်ကြေး (Multiplier):
                         </label>
                         <input
                           type="number"
@@ -1850,7 +1850,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {is3DMode && isAddingNew3DBtn && (
                     <div className="bg-indigo-50/50 p-4 rounded-2xl border-2 border-indigo-400 space-y-3">
                       <div className="flex items-center justify-between border-b border-indigo-200 pb-2">
-                        <span className="font-black text-xs text-indigo-950">စိတ်ကြိုက် 3D အမြန်ခလုတ် အသစ်ထည့်သွင်းခြင်း</span>
+                        <span className="font-black text-xs text-indigo-950">စိတ်ကြိုက် အိုးစည်လေး အမြန်ခလုတ် အသစ်ထည့်သွင်းခြင်း</span>
                         <button type="button" onClick={() => setIsAddingNew3DBtn(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                           <X className="w-4 h-4" />
                         </button>
@@ -1933,7 +1933,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {!is3DMode && isAddingNew2DBtn && (
                     <div className="bg-teal-50/50 p-4 rounded-2xl border-2 border-teal-400 space-y-3">
                       <div className="flex items-center justify-between border-b border-teal-200 pb-2">
-                        <span className="font-black text-xs text-teal-950">စိတ်ကြိုက် 2D ခလုတ်အသစ် ထည့်သွင်းခြင်း</span>
+                        <span className="font-black text-xs text-teal-950">စိတ်ကြိုက် ဇီးကွက် ခလုတ်အသစ် ထည့်သွင်းခြင်း</span>
                         <button type="button" onClick={() => setIsAddingNew2DBtn(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                           <X className="w-4 h-4" />
                         </button>
@@ -2576,7 +2576,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <span>Excel (.xlsx / .xls / .csv) မှ ဘောင်ချာများ စာရင်းထဲ ပြန်သွင်းရန်</span>
                       </div>
                       <div className="text-[11px] text-slate-600 mt-0.5">
-                        3D, 2D, Football Excel ဘောင်ချာစာရင်းများကို မူလဒေတာမပျက် ပေါင်းစည်းထည့်သွင်းပေးပါမည်
+                        အိုးစည်လေး, ဇီးကွက်, Football Excel ဘောင်ချာစာရင်းများကို မူလဒေတာမပျက် ပေါင်းစည်းထည့်သွင်းပေးပါမည်
                       </div>
                     </div>
                     <button
@@ -2622,8 +2622,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="flex items-center gap-1 flex-wrap">
                         {[
                           { id: 'all', label: 'လုပ်ငန်းအားလုံး' },
-                          { id: '3d', label: '3D' },
-                          { id: '2d', label: '2D' },
+                          { id: '3d', label: 'အိုးစည်လေး' },
+                          { id: '2d', label: 'ဇီးကွက်' },
                           { id: 'football', label: 'ဘောလုံး' }
                         ].map((m) => (
                           <button
@@ -2673,7 +2673,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <FileSpreadsheet className="w-5 h-5" />
                       </div>
                       <div>
-                        <span className="text-xs font-black text-slate-900 block">ဇီးကွက် (2D) ဘောင်ချာများ</span>
+                        <span className="text-xs font-black text-slate-900 block">ဇီးကွက် ဘောင်ချာများ</span>
                         <span className="text-[11px] text-slate-500">{lottery2D.vouchers.filter((v) => !v.deletedAt && v.status !== 'cancelled').length} စောင်</span>
                       </div>
                     </button>
@@ -2701,7 +2701,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <FileSpreadsheet className="w-5 h-5" />
                       </div>
                       <div>
-                        <span className="text-xs font-black text-slate-900 block">အိုးစည်လေး (3D) ဘောင်ချာများ</span>
+                        <span className="text-xs font-black text-slate-900 block">အိုးစည်လေး ဘောင်ချာများ</span>
                         <span className="text-[11px] text-slate-500">{lottery3D.vouchers.filter((v) => !v.deletedAt && v.status !== 'cancelled').length} စောင်</span>
                       </div>
                     </button>
@@ -2761,7 +2761,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           ကာလအလိုက် ဘောင်ချာများ အားလုံး စုစည်း Excel ထုတ်ယူမည်
                         </span>
                         <span className="text-[11px] text-slate-500">
-                          {excelStartDate} မှ {excelEndDate} အတွင်း 2D, 3D, Football ဘောင်ချာများ အကုန်လုံး ထုတ်ယူမည်
+                          {excelStartDate} မှ {excelEndDate} အတွင်း ဇီးကွက်, အိုးစည်လေး, Football ဘောင်ချာများ အကုန်လုံး ထုတ်ယူမည်
                         </span>
                       </div>
                     </button>

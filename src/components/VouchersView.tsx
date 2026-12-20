@@ -148,7 +148,7 @@ export const VouchersView: React.FC<VouchersViewProps> = ({
       }
       setEditingVoucherId(null);
     } catch (err: any) {
-      setActionError(err?.message || '3D ဘောင်ချာပြင်ဆင်၍ မရပါ');
+      setActionError(err?.message || 'အိုးစည်လေး ဘောင်ချာပြင်ဆင်၍ မရပါ');
     }
   };
 
@@ -203,7 +203,7 @@ export const VouchersView: React.FC<VouchersViewProps> = ({
       .map(i => `${i.number}${i.betType === 'rumble' ? ' R' : ''} = ${formatAmount(i.amount, settings.currency)}`)
       .join('\n');
 
-    const text = `🧾 ${settings.shopName || 'အိုးစည်လေး'} (3D)
+    const text = `🧾 ${settings.shopName || 'အိုးစည်လေး'}
 ဘောင်ချာအမှတ်: ${v.voucherNo}
 ပွဲစဉ်: ${activeRound?.name || '-'}
 ရက်စွဲ: ${new Date(v.createdAt).toLocaleString('en-GB')}
@@ -310,7 +310,7 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
           <div>
             <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
               <Receipt className="w-5 h-5 text-indigo-600" />
-              <span>{isMyanmar ? 'အိုးစည်လေး ပြေစာနှင့် ဘောင်ချာမှတ်တမ်းများ' : '3D Vouchers & Forward Slips'}</span>
+              <span>{isMyanmar ? 'အိုးစည်လေး ပြေစာနှင့် ဘောင်ချာမှတ်တမ်းများ' : 'အိုးစည်လေး Vouchers & Forward Slips'}</span>
             </h2>
             <p className="text-xs text-slate-500 font-medium">
               {activeRound?.name} • စုစုပေါင်း အရောင်း {formatAmount(totalCustomerSales, settings.currency)} | ဒိုင်ကြီးတင်ငွေ {formatAmount(totalForwardAmount, settings.currency)}
@@ -576,7 +576,7 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
                                     deleteForwardSlip(s.id);
                                     setActionError(null);
                                   } catch (err: any) {
-                                    setActionError(err?.message || '3D ဒိုင်လွှဲစလစ် ဖျက်သိမ်း၍ မရပါ');
+                                    setActionError(err?.message || 'အိုးစည်လေး ဒိုင်လွှဲစလစ် ဖျက်သိမ်း၍ မရပါ');
                                   }
                                 }
                               }}
@@ -837,7 +837,7 @@ ${s.notes ? `မှတ်ချက်: ${s.notes}\n` : ''}`;
                                     deleteVoucher(v.id);
                                     setActionError(null);
                                   } catch (err: any) {
-                                    setActionError(err?.message || '3D ဘောင်ချာ ဖျက်သိမ်း၍ မရပါ');
+                                    setActionError(err?.message || 'အိုးစည်လေး ဘောင်ချာ ဖျက်သိမ်း၍ မရပါ');
                                   }
                                 }
                               }}

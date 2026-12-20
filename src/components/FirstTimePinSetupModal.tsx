@@ -178,7 +178,7 @@ export const FirstTimePinSetupModal: React.FC<FirstTimePinSetupModalProps> = ({
                     L-1
                   </span>
                   <div className="text-left leading-tight">
-                    <span className="text-xs font-black block">အိုးစည်လေး (3D)</span>
+                    <span className="text-xs font-black block">အိုးစည်လေး</span>
                     <span className="text-[10px] text-slate-500">၃ လုံး စာရင်းသွင်းခြင်းနှင့် နေ့စဉ်ချုပ်</span>
                   </div>
                 </div>
@@ -206,7 +206,7 @@ export const FirstTimePinSetupModal: React.FC<FirstTimePinSetupModalProps> = ({
                     L-2
                   </span>
                   <div className="text-left leading-tight">
-                    <span className="text-xs font-black block">ဇီးကွက် (2D)</span>
+                    <span className="text-xs font-black block">ဇီးကွက်</span>
                     <span className="text-[10px] text-slate-500">၂ လုံး မနက်/ညနေ စာရင်းသွင်းခြင်း</span>
                   </div>
                 </div>

@@ -118,9 +118,9 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
       });
       setEditingRoundId(null);
       setRoundActionError(null);
-      setRoundActionSuccess(isMyanmar ? '2D ပွဲစဉ်အချက်အလက်ကို ပြင်ဆင်သိမ်းဆည်းပြီးပါပြီ' : '2D Round updated successfully');
+      setRoundActionSuccess(isMyanmar ? 'ဇီးကွက် ပွဲစဉ်အချက်အလက်ကို ပြင်ဆင်သိမ်းဆည်းပြီးပါပြီ' : 'ဇီးကွက် Round updated successfully');
     } catch (err: any) {
-      setRoundActionError(err?.message || '2D ပွဲစဉ် ပြင်ဆင်၍ မရပါ');
+      setRoundActionError(err?.message || 'ဇီးကွက် ပွဲစဉ် ပြင်ဆင်၍ မရပါ');
     }
   };
 
@@ -190,7 +190,7 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
       setReopenPassword('');
       setReopenError(null);
       setRoundActionError(null);
-      setRoundActionSuccess(`[${targetName}] 2D ပွဲစဉ်ကို ပြန်လည်ပြင်ဆင်ရန် ဖွင့်လှစ်ပြီး ထိပ်ဆုံးတွင် ပြသထားပါပြီ`);
+      setRoundActionSuccess(`[${targetName}] ဇီးကွက် ပွဲစဉ်ကို ပြန်လည်ပြင်ဆင်ရန် ဖွင့်လှစ်ပြီး ထိပ်ဆုံးတွင် ပြသထားပါပြီ`);
     } catch (err: any) {
       setReopenError(err?.message || 'ပွဲစဉ်ပြန်ဖွင့်၍ မရပါ');
     }
@@ -218,10 +218,10 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
         setCloseTargetRound(null);
         setDeleteTargetRound(null);
         setRoundActionError(null);
-        setRoundActionSuccess(`[${round.name}] 2D ပွဲစဉ်ကို ပြန်လည်ဖွင့်လှစ်ပြီး ထိပ်ဆုံးတွင် ပြသထားပါပြီ`);
+        setRoundActionSuccess(`[${round.name}] ဇီးကွက် ပွဲစဉ်ကို ပြန်လည်ဖွင့်လှစ်ပြီး ထိပ်ဆုံးတွင် ပြသထားပါပြီ`);
       }
     } catch (err: any) {
-      setRoundActionError(err?.message || '2D ပွဲစဉ်အခြေအနေ ပြောင်းလဲ၍ မရပါ');
+      setRoundActionError(err?.message || 'ဇီးကွက် ပွဲစဉ်အခြေအနေ ပြောင်းလဲ၍ မရပါ');
     }
   };
 
@@ -230,10 +230,10 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
     try {
       updateRound(closeTargetRound.id, { status: 'closed', reopenedForEdit: false });
       setRoundActionError(null);
-      setRoundActionSuccess(`[${closeTargetRound.name}] 2D ပွဲစဉ်ကို ပိတ်သိမ်းပြီး ရက်စွဲအစဉ်အလိုက် စီစဉ်ပြီးပါပြီ`);
+      setRoundActionSuccess(`[${closeTargetRound.name}] ဇီးကွက် ပွဲစဉ်ကို ပိတ်သိမ်းပြီး ရက်စွဲအစဉ်အလိုက် စီစဉ်ပြီးပါပြီ`);
       setCloseTargetRound(null);
     } catch (err: any) {
-      setRoundActionError(err?.message || '2D ပွဲစဉ် ပိတ်သိမ်း၍ မရပါ');
+      setRoundActionError(err?.message || 'ဇီးကွက် ပွဲစဉ် ပိတ်သိမ်း၍ မရပါ');
     }
   };
 
@@ -256,9 +256,9 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
       deleteRound(deleteTargetRound.id);
       setDeleteTargetRound(null);
       setRoundActionError(null);
-      setRoundActionSuccess(`[${deletedName}] 2D ပွဲစဉ်နှင့် ဆက်စပ်ဒေတာအားလုံးကို ဖျက်သိမ်းပြီးပါပြီ`);
+      setRoundActionSuccess(`[${deletedName}] ဇီးကွက် ပွဲစဉ်နှင့် ဆက်စပ်ဒေတာအားလုံးကို ဖျက်သိမ်းပြီးပါပြီ`);
     } catch (err: any) {
-      setRoundActionError(err?.message || '2D ပွဲစဉ် ဖျက်သိမ်း၍ မရပါ');
+      setRoundActionError(err?.message || 'ဇီးကွက် ပွဲစဉ် ဖျက်သိမ်း၍ မရပါ');
     }
   };
 
@@ -307,7 +307,7 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
       setRoundActionError(null);
       onClose();
     } catch (err: any) {
-      setRoundActionError(err?.message || '2D ပွဲစဉ်အသစ် ဖွင့်၍ မရပါ');
+      setRoundActionError(err?.message || 'ဇီးကွက် ပွဲစဉ်အသစ် ဖွင့်၍ မရပါ');
     }
   };
 
@@ -323,7 +323,7 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
             </div>
             <div>
               <h3 className="text-base font-black text-slate-900">
-                {isMyanmar ? 'ဇီးကွက် ပွဲစဉ်များ စီမံခန့်ခွဲခြင်း' : 'Manage 2D Draw Rounds'}
+                {isMyanmar ? 'ဇီးကွက် ပွဲစဉ်များ စီမံခန့်ခွဲခြင်း' : 'Manage ဇီးကွက် Draw Rounds'}
               </h3>
               <p className="text-xs text-slate-500">
                 {isMyanmar ? 'လက်ရှိဖွင့်ထားသော ပွဲစဉ်ကြည့်ရှုခြင်း၊ ပွဲစဉ်ဖွင့်/ပိတ်ခြင်းနှင့် အသစ်စတင်ခြင်း' : 'View active round, toggle open/close status and create new rounds'}
@@ -506,7 +506,7 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
             <div className="flex items-center justify-between">
               <span className="text-xs font-black text-teal-950 flex items-center gap-1.5">
                 <Edit3 className="w-4 h-4 text-teal-600" />
-                <span>{isMyanmar ? '2D ပွဲစဉ်အချက်အလက် ပြန်လည်ပြင်ဆင်ရန်' : 'Edit 2D Round Details'}</span>
+                <span>{isMyanmar ? 'ဇီးကွက် ပွဲစဉ်အချက်အလက် ပြန်လည်ပြင်ဆင်ရန်' : 'Edit ဇီးကွက် Round Details'}</span>
               </span>
               <button
                 type="button"
@@ -638,7 +638,7 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
             <div className="flex items-start gap-2 text-rose-950 text-xs font-bold">
               <Lock className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <span>
-                [{closeTargetRound.name}] 2D ပွဲစဉ်ကို ပိတ်သိမ်းရန် သေချာပါသလား? (ပိတ်လိုက်သည်နှင့် ရက်စွဲစဉ်အလိုက် စာရင်းထဲသို့ ပြန်စီသွားပါမည်)
+                [{closeTargetRound.name}] ဇီးကွက် ပွဲစဉ်ကို ပိတ်သိမ်းရန် သေချာပါသလား? (ပိတ်လိုက်သည်နှင့် ရက်စွဲစဉ်အလိုက် စာရင်းထဲသို့ ပြန်စီသွားပါမည်)
               </span>
             </div>
             <div className="flex justify-end gap-2">
@@ -669,7 +669,7 @@ export const TwoDRoundManagerModal: React.FC<TwoDRoundManagerModalProps> = ({ is
                 <Trash2 className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <p>
-                    [{deleteTargetRound.name}] ({deleteTargetRound.drawDate}) 2D ပွဲစဉ်တစ်ခုလုံးကို ဖျက်သိမ်းရန် သေချာပါသလား?
+                    [{deleteTargetRound.name}] ({deleteTargetRound.drawDate}) ဇီးကွက် ပွဲစဉ်တစ်ခုလုံးကို ဖျက်သိမ်းရန် သေချာပါသလား?
                   </p>
                   <p className="text-[11px] font-medium text-rose-800">
                     ဆက်စပ်ဒေတာအားလုံး (ဘောင်ချာ {counts.vCount} ခု၊ ဒိုင်လွှဲ {counts.fCount} ခု၊ မူရင်းစာသား {counts.rCount} ခု၊ Telegram {counts.tgCount} ခု နှင့် ပွဲစဉ်ကော်မရှင်များ) အကုန်ဖျက်သိမ်းပြီး စာရင်းချုပ်များ အလိုအလျောက် ပြန်လည်မှန်ကန်သွားပါမည်။

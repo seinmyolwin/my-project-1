@@ -264,13 +264,13 @@ interface RawTextClipsModalProps {
 
 const BUSINESS_META: Record<'3d' | '2d' | 'football', { title: string; short: string; headerBadge: string }> = {
   '3d': {
-    title: 'အိုးစည်လေး (3D)',
-    short: '3D',
+    title: 'အိုးစည်လေး',
+    short: 'အိုးစည်လေး',
     headerBadge: 'bg-indigo-500/25 border-indigo-400/50 text-indigo-200',
   },
   '2d': {
-    title: 'ဇီးကွက် (2D)',
-    short: '2D',
+    title: 'ဇီးကွက်',
+    short: 'ဇီးကွက်',
     headerBadge: 'bg-teal-500/25 border-teal-400/50 text-teal-200',
   },
   'football': {
@@ -716,9 +716,9 @@ export const RawTextClipsModal: React.FC<RawTextClipsModalProps> = ({
 
     const lines = manualText.split('\n').filter(l => l.trim().length > 0);
     const roundName = activeCategory === '3d'
-      ? (activeRoundName3D || '3D ပွဲစဉ်')
+      ? (activeRoundName3D || 'အိုးစည်လေး ပွဲစဉ်')
       : activeCategory === '2d'
-      ? (activeRoundName2D || '2D ပွဲစဉ်')
+      ? (activeRoundName2D || 'ဇီးကွက် ပွဲစဉ်')
       : 'ပစ်တိုင်းထောင်';
 
     let computedTotal = 0;

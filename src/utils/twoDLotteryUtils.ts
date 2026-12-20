@@ -596,7 +596,7 @@ export function parseTwoDBatchInput(
         if (/^\d{1,2}$/.test(tok)) {
           validTokens.push(tok.padStart(2, '0'));
         } else {
-          warnings.push(`[${tok}] သည် 2D (00-99) ဂဏန်းမဟုတ်ပါ`);
+          warnings.push(`[${tok}] သည် ဇီးကွက် (00-99) ဂဏန်းမဟုတ်ပါ`);
         }
       }
 
@@ -627,7 +627,7 @@ export function parseTwoDBatchInput(
         if (/^\d{1,2}$/.test(tok)) {
           validTokens.push(tok.padStart(2, '0'));
         } else {
-          warnings.push(`[${tok}] သည် 2D (00-99) ဂဏန်းမဟုတ်ပါ`);
+          warnings.push(`[${tok}] သည် ဇီးကွက် (00-99) ဂဏန်းမဟုတ်ပါ`);
         }
       }
 
@@ -1128,7 +1128,7 @@ export function parseTwoDBatchInput(
           if (/^\d{1,2}$/.test(token)) {
             validNums.push(token.padStart(2, '0'));
           } else {
-            warnings.push(`[${token}] သည် 2D (00-99) ဂဏန်းမဟုတ်ပါ`);
+            warnings.push(`[${token}] သည် ဇီးကွက် (00-99) ဂဏန်းမဟုတ်ပါ`);
           }
         });
 
@@ -1185,10 +1185,10 @@ export function parseTwoDBatchInput(
           numBuffer = [];
           emittedAnyGroup = true;
         } else {
-          warnings.push(`[${token}] သည် 2D (00-99) ဂဏန်းမဟုတ်ပါ`);
+          warnings.push(`[${token}] သည် ဇီးကွက် (00-99) ဂဏန်းမဟုတ်ပါ`);
         }
       } else {
-        warnings.push(`[${token}] သည် 2D (00-99) ဂဏန်းမဟုတ်ပါ`);
+        warnings.push(`[${token}] သည် ဇီးကွက် (00-99) ဂဏန်းမဟုတ်ပါ`);
       }
     }
 
@@ -1220,7 +1220,7 @@ export function parseTwoDBatchInput(
     processSingleLine(line);
 
     if (items.length === prevItemsCount && warnings.length === prevWarningsCount) {
-      warnings.push(`[${line}] သည် တရားဝင် 2D ဂဏန်း သို့မဟုတ် ပုံစံမဟုတ်ပါ`);
+      warnings.push(`[${line}] သည် တရားဝင် ဇီးကွက် ဂဏန်း သို့မဟုတ် ပုံစံမဟုတ်ပါ`);
     }
   }
 
@@ -1312,7 +1312,7 @@ export function exportTwoDLotteryToExcel(
   vouchers: TwoDVoucher[],
   forwardSlips: TwoDForwardSlip[],
   summary: TwoDRoundSummary,
-  shopName: string = '2D Ledger'
+  shopName: string = 'ဇီးကွက် Ledger'
 ) {
   const wb = XLSX.utils.book_new();
   const winningNumber = round.winningNumber;

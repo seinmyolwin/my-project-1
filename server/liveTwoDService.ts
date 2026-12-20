@@ -325,5 +325,59 @@ export function createLiveTwoDRouter() {
     });
   });
 
+  let historyCache: { fetchedAt: number; draws: [string, string, string][] } | null = null;
+  let historyInFlight: Promise<[string, string, string][]> | null = null;
+
+  const fetchRecentTwoDHistory = async (): Promise<[string, string, string][]> => {
+    const now = Date.now();
+    if (historyCache && now - historyCache.fetchedAt < 5 * 60 * 1000) {
+      return historyCache.draws;
+    }
+    if (historyInFlight) return historyInFlight;
+
+    historyInFlight = (async () => {
+      try {
+        const res = await fetch('https://api.thaistock2d.com/2d_result', {
+          headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(7000)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        const draws: [string, string, string][] = [];
+        if (Array.isArray(json)) {
+          for (const dayObj of json) {
+            const ds = typeof dayObj?.date === 'string' ? dayObj.date.trim() : '';
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(ds) || !Array.isArray(dayObj.child)) continue;
+            for (const c of dayObj.child) {
+              const twod = String(c?.twod || '').trim();
+              const t = String(c?.time || '').slice(0, 5);
+              if (/^\d{2}$/.test(twod) && (t === '12:01' || t === '16:30')) {
+                draws.push([ds, t, twod]);
+              }
+            }
+          }
+        }
+        historyCache = { fetchedAt: Date.now(), draws };
+        return draws;
+      } catch {
+        return historyCache?.draws || [];
+      } finally {
+        historyInFlight = null;
+      }
+    })();
+    return historyInFlight;
+  };
+
+  router.get('/2d/history', async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'public, max-age=120');
+    const draws = await fetchRecentTwoDHistory();
+    return res.json({
+      success: true,
+      fetchedAt: historyCache?.fetchedAt || Date.now(),
+      count: draws.length,
+      draws
+    });
+  });
+
   return router;
 }

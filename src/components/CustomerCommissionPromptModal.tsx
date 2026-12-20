@@ -59,10 +59,10 @@ interface UplineAgentAggregate {
 
 const getBusinessBadge = (mode: CommissionBusinessMode): { label: string; cls: string } => {
   if (mode === '2d') {
-    return { label: 'ဇီးကွက် (2D)', cls: 'bg-teal-100 text-teal-900 border-teal-200' };
+    return { label: 'ဇီးကွက်', cls: 'bg-teal-100 text-teal-900 border-teal-200' };
   }
   if (mode === '3d') {
-    return { label: 'အိုးစည်လေး (3D)', cls: 'bg-slate-200 text-slate-900 border-slate-300' };
+    return { label: 'အိုးစည်လေး', cls: 'bg-slate-200 text-slate-900 border-slate-300' };
   }
   return { label: 'ပစ်တိုင်းထောင်', cls: 'bg-emerald-100 text-emerald-900 border-emerald-200' };
 };

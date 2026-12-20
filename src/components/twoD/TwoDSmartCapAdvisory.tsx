@@ -234,7 +234,7 @@ export const TwoDSmartCapAdvisory: React.FC<TwoDSmartCapAdvisoryProps> = ({
             <div>
               <div className="flex items-center justify-between gap-1 mb-0.5">
                 <span className="text-[11px] text-slate-600 font-bold truncate">
-                  {isMyanmar ? 'စုစုပေါင်း အရောင်းရငွေ' : 'Total 2D Sales'}
+                  {isMyanmar ? 'စုစုပေါင်း အရောင်းရငွေ' : 'Total ဇီးကွက် Sales'}
                 </span>
                 <span className="text-[9px] bg-slate-100 text-slate-700 px-1 py-0.25 rounded font-mono font-bold shrink-0">
                   {isMyanmar ? 'အောက်လက်' : 'Downline'} @{downlineCommRate}%

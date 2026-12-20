@@ -396,7 +396,7 @@ export function delete2DVouchersAndForwardsBatch(params: {
   if (Object.keys(toSave).length > 0) {
     const saved = saveMultipleAtomic(toSave);
     if (!saved) {
-      throw new Error('2D ဘောင်ချာဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+      throw new Error('ဇီးကွက် ဘောင်ချာဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
     }
   }
 
@@ -545,7 +545,7 @@ export function delete3DVouchersAndForwardsBatch(params: {
   if (Object.keys(toSave).length > 0) {
     const saved = saveMultipleAtomic(toSave);
     if (!saved) {
-      throw new Error('3D ဘောင်ချာဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+      throw new Error('အိုးစည်လေး ဘောင်ချာဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
     }
   }
 

@@ -296,7 +296,7 @@ export const RoundManagerModal: React.FC<RoundManagerModalProps> = ({ isOpen, on
     const padDay = String(day).padStart(2, '0');
     const month = monthNames[d.getMonth()];
     const year = d.getFullYear();
-    setName(`${padDay}-${month}-${year} (ထိုင်း 3D)`);
+    setName(`${padDay}-${month}-${year} (အိုးစည်လေး)`);
   };
 
   return (
@@ -700,7 +700,7 @@ export const RoundManagerModal: React.FC<RoundManagerModalProps> = ({ isOpen, on
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="01-Oct-2026 (ထိုင်း 3D)"
+                  placeholder="01-Oct-2026 (အိုးစည်လေး)"
                   required
                   className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-indigo-500 shadow-2xs"
                 />

@@ -549,7 +549,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
         [STORAGE_KEYS.VOUCHERS_2D]: reconciled.updatedVouchers
       });
       if (!saved) {
-        throw new Error('2D ပိတ်ဂဏန်း ပြန်ယူမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+        throw new Error('ဇီးကွက် ပိတ်ဂဏန်း ပြန်ယူမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
       }
       setVouchers(reconciled.updatedVouchers);
     }
@@ -761,7 +761,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     const saved = saveMultipleAtomic(toSave);
     if (!saved) {
-      throw new Error('2D ပွဲစဉ်ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+      throw new Error('ဇီးကွက် ပွဲစဉ်ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
     }
 
     pruneRoundCommissionKeys('2d', roundId);
@@ -1195,7 +1195,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
           [STORAGE_KEYS.BLOCKED_BETS_2D]: recResult.updatedBlockedBetLogs
         });
         if (!saved) {
-          throw new Error('2D ပိတ်ဂဏန်း အထက်တင်စာရင်းနှင့် ဘောင်ချာများ Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+          throw new Error('ဇီးကွက် ပိတ်ဂဏန်း အထက်တင်စာရင်းနှင့် ဘောင်ချာများ Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
         }
         try {
           localStorage.setItem('voucher_counter_2d_v1', String(recResult.nextVoucherCounter));
@@ -1257,7 +1257,7 @@ export const TwoDLotteryProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
     const saved = saveMultipleAtomic(toSave);
     if (!saved) {
-      throw new Error('2D အထက်တင်စလစ် ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+      throw new Error('ဇီးကွက် အထက်တင်စလစ် ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
     }
     setForwardSlips(updated);
     if (rev.revertedVoucherCount > 0 || rev.revertedBlockedCount > 0) {

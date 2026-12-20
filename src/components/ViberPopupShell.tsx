@@ -264,7 +264,7 @@ export const ViberMiniBar: React.FC<ViberMiniBarProps> = ({
             <select
               value={activeRoundId3D}
               onChange={(e) => onSelectRound3D(e.target.value)}
-              aria-label="3D ပွဲစဉ်ရွေးရန်"
+              aria-label="အိုးစည်လေး ပွဲစဉ်ရွေးရန်"
               className="bg-slate-800 border border-slate-700 text-slate-100 text-[11px] font-bold rounded-lg px-2 py-1 outline-none cursor-pointer max-w-[140px]"
             >
               {rounds3D.map((r) => (
@@ -277,7 +277,7 @@ export const ViberMiniBar: React.FC<ViberMiniBarProps> = ({
             <select
               value={activeRoundId2D}
               onChange={(e) => onSelectRound2D(e.target.value)}
-              aria-label="2D ပွဲစဉ်ရွေးရန်"
+              aria-label="ဇီးကွက် ပွဲစဉ်ရွေးရန်"
               className="bg-slate-800 border border-slate-700 text-slate-100 text-[11px] font-bold rounded-lg px-2 py-1 outline-none cursor-pointer max-w-[140px]"
             >
               {rounds2D.map((r) => (
@@ -345,7 +345,7 @@ export const ViberPipMainNotice: React.FC<ViberPipMainNoticeProps> = ({
             Viber Floating Pop-up ဖွင့်ထားပါသည်
           </h2>
           <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-            Pop-up Window ထဲမှ ရိုက်ထည့်သိမ်းဆည်းသည့် {dealerMode === '3d' ? 'အိုးစည်လေး (3D)' : 'ဇီးကွက် (2D)'} ဂဏန်းများ၊
+            Pop-up Window ထဲမှ ရိုက်ထည့်သိမ်းဆည်းသည့် {dealerMode === '3d' ? 'အိုးစည်လေး' : 'ဇီးကွက်'} ဂဏန်းများ၊
             မူရင်းစာသား (Raw Text Archive) နှင့် ဘောင်ချာများအားလုံး မူရင်း App အတိုင်း ဤနေရာတွင် တိုက်ရိုက်ဝင်ရောက်နေပါသည်။
           </p>
         </div>

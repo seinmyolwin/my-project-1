@@ -25,7 +25,8 @@ import {
   ChevronDown,
   Terminal,
   FileText,
-  PictureInPicture2
+  PictureInPicture2,
+  Sigma
 } from 'lucide-react';
 import { useLottery } from '../context/LotteryContext';
 import { useTwoDLottery } from '../context/TwoDLotteryContext';
@@ -62,6 +63,7 @@ interface HeaderProps {
   onLockApp?: () => void;
   onOpenRawClipsModal?: () => void;
   onOpenViberPopup?: () => void;
+  onOpenPrediction?: () => void;
   isViberPopupActive?: boolean;
   isSettingsActive?: boolean;
 }
@@ -85,6 +87,7 @@ export const Header: React.FC<HeaderProps> = ({
   onLockApp,
   onOpenRawClipsModal,
   onOpenViberPopup,
+  onOpenPrediction,
   isViberPopupActive,
   isSettingsActive = false
 }) => {
@@ -405,7 +408,7 @@ export const Header: React.FC<HeaderProps> = ({
                         ? 'bg-violet-600 border-violet-400 text-white ring-2 ring-violet-400/40'
                         : 'bg-violet-950/60 hover:bg-violet-900 border-violet-500/50 text-violet-200'
                     }`}
-                    title="Viber ပေါ်တွင် Pop-up / Mini Window အဖြစ် ဖွင့်သုံးရန် (2D / 3D)"
+                    title="Viber ပေါ်တွင် Pop-up / Mini Window အဖြစ် ဖွင့်သုံးရန်"
                   >
                     <PictureInPicture2 className="w-3.5 h-3.5 text-violet-300 shrink-0" />
                     <span className="inline text-[11px] sm:text-xs">Pop-up</span>
@@ -481,7 +484,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <select
                     value={lottery3D.activeRound?.id || lottery3D.activeRoundId || ''}
                     onChange={(e) => lottery3D.setActiveRoundId(e.target.value)}
-                    aria-label={isMyanmar ? '3D ပွဲစဉ်ရွေးရန်' : 'Select 3D Round'}
+                    aria-label={isMyanmar ? 'အိုးစည်လေး ပွဲစဉ်ရွေးရန်' : 'Select အိုးစည်လေး Round'}
                     className="bg-transparent text-[11px] sm:text-xs text-slate-800 font-bold px-1 sm:px-1.5 py-0.5 sm:py-1 outline-none cursor-pointer max-w-[140px] sm:max-w-[220px]"
                   >
                     {lottery3D.rounds.length === 0 ? (
@@ -490,7 +493,7 @@ export const Header: React.FC<HeaderProps> = ({
                       lottery3D.rounds.map((r) => (
                         <option key={r.id} value={r.id} className="bg-white text-slate-800">
                           {r.status === 'open' ? (r.reopenedForEdit ? '🔄 ' : '🟢 ') : ''}
-                          {r.name}{' '}
+                          {String(r.name || '').replace(/\s*\(?(?:2D|3D|2d|3d)\)?\s*/g, ' ').replace(/\s{2,}/g, ' ').trim()}{' '}
                           {r.status === 'settled'
                             ? `✓ (${r.winningNumber || ''})`
                             : r.status === 'closed'
@@ -511,6 +514,17 @@ export const Header: React.FC<HeaderProps> = ({
                     >
                       <Sliders className="w-3 h-3 shrink-0" />
                       <span>{isMyanmar ? 'ပွဲစဉ်' : 'Rounds'}</span>
+                    </button>
+                  )}
+                  {onOpenPrediction && (
+                    <button
+                      type="button"
+                      onClick={onOpenPrediction}
+                      title="အိုးစည်လေး ဂဏန်းခန့်မှန်းချက် (Probability & Possibility)"
+                      className="px-2 py-1 bg-white hover:bg-indigo-50 active:bg-indigo-100 text-indigo-700 border border-indigo-300 rounded-lg text-[11px] font-black transition-all cursor-pointer flex items-center gap-1 shadow-2xs shrink-0"
+                    >
+                      <Sigma className="w-3 h-3 shrink-0 text-indigo-600" />
+                      <span>{isMyanmar ? 'ခန့်မှန်းချက်' : 'Forecast'}</span>
                     </button>
                   )}
                   <label
@@ -580,7 +594,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <select
                     value={lottery2D.activeRound?.id || lottery2D.activeRoundId || ''}
                     onChange={(e) => lottery2D.setActiveRoundId(e.target.value)}
-                    aria-label={isMyanmar ? '2D ပွဲစဉ်ရွေးရန်' : 'Select 2D Round'}
+                    aria-label={isMyanmar ? 'ဇီးကွက် ပွဲစဉ်ရွေးရန်' : 'Select ဇီးကွက် Round'}
                     className="bg-transparent text-[11px] sm:text-xs text-slate-800 font-bold px-1 sm:px-1.5 py-0.5 sm:py-1 outline-none cursor-pointer max-w-[150px] sm:max-w-[230px]"
                   >
                     {lottery2D.rounds.length === 0 ? (
@@ -589,7 +603,7 @@ export const Header: React.FC<HeaderProps> = ({
                       lottery2D.rounds.map((r) => (
                         <option key={r.id} value={r.id} className="bg-white text-slate-800">
                           {r.status === 'open' ? (r.reopenedForEdit ? '🔄 ' : '🟢 ') : ''}
-                          {r.name}{' '}
+                          {String(r.name || '').replace(/\s*\(?(?:2D|3D|2d|3d)\)?\s*/g, ' ').replace(/\s{2,}/g, ' ').trim()}{' '}
                           {r.status === 'settled'
                             ? `✓ (${r.winningNumber || ''})`
                             : r.status === 'closed'
@@ -610,6 +624,17 @@ export const Header: React.FC<HeaderProps> = ({
                     >
                       <Sliders className="w-3 h-3 shrink-0" />
                       <span>{isMyanmar ? 'ပွဲစဉ်' : 'Rounds'}</span>
+                    </button>
+                  )}
+                  {onOpenPrediction && (
+                    <button
+                      type="button"
+                      onClick={onOpenPrediction}
+                      title="ဇီးကွက် ဂဏန်းခန့်မှန်းချက် (Probability & Possibility)"
+                      className="px-2 py-1 bg-white hover:bg-teal-50 active:bg-teal-100 text-teal-700 border border-teal-300 rounded-lg text-[11px] font-black transition-all cursor-pointer flex items-center gap-1 shadow-2xs shrink-0"
+                    >
+                      <Sigma className="w-3 h-3 shrink-0 text-teal-600" />
+                      <span>{isMyanmar ? 'ခန့်မှန်းချက်' : 'Forecast'}</span>
                     </button>
                   )}
                   <label
@@ -922,7 +947,7 @@ export const Header: React.FC<HeaderProps> = ({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    3D
+                    အိုးစည်လေး
                   </button>
                 )}
                 {enabledModes['2d'] && (
@@ -938,7 +963,7 @@ export const Header: React.FC<HeaderProps> = ({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    2D
+                    ဇီးကွက်
                   </button>
                 )}
                 {enabledModes['football'] && (
@@ -1014,6 +1039,21 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <Calendar className="w-3.5 h-3.5 text-amber-100 shrink-0" />
                 <span>{isMyanmar ? 'ပွဲစဉ်' : 'Round'}</span>
+              </button>
+            )}
+            {isHeaderCollapsed && dealerMode !== 'football' && onOpenPrediction && (
+              <button
+                type="button"
+                onClick={onOpenPrediction}
+                className={`text-xs px-2 py-1 rounded-xl border flex items-center gap-1 shadow-xs font-black cursor-pointer shrink-0 ${
+                  dealerMode === '2d'
+                    ? 'bg-white hover:bg-teal-50 text-teal-700 border-teal-300'
+                    : 'bg-white hover:bg-indigo-50 text-indigo-700 border-indigo-300'
+                }`}
+                title="ဂဏန်းခန့်မှန်းချက် (Probability & Possibility)"
+              >
+                <Sigma className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">{isMyanmar ? 'ခန့်မှန်း' : 'Forecast'}</span>
               </button>
             )}
           </div>

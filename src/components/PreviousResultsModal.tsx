@@ -246,8 +246,8 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
 
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, '3D_Previous_Results');
-    XLSX.writeFile(wb, `3D_Winning_Results_${getLocalDateString()}.xlsx`);
+    XLSX.utils.book_append_sheet(wb, ws, 'Osi_Previous_Results');
+    XLSX.writeFile(wb, `Osi_Winning_Results_${getLocalDateString()}.xlsx`);
   };
 
   // ==========================================
@@ -302,7 +302,7 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
         'ရက်စွဲ (Date)': r.drawDate,
         'အချိန်ပိုင်း (Session)': isMorning ? 'မနက် (12:01 PM)' : 'ညနေ (04:30 PM)',
         'ပွဲစဉ်အမည် (Round Name)': r.name,
-        'ထွက်ဂဏန်း (Winning 2D)': r.winningNumber || 'မထွက်သေး',
+        'ထွက်ဂဏန်း (ထွက်ဂဏန်း)': r.winningNumber || 'မထွက်သေး',
         'ထိပ်စီး (Head)': head,
         'နောက်ပိတ် (Tail)': tail,
         'ဘရိတ် (Brake)': brake,
@@ -313,8 +313,8 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
 
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, '2D_Previous_Results');
-    XLSX.writeFile(wb, `2D_Winning_Results_${getLocalDateString()}.xlsx`);
+    XLSX.utils.book_append_sheet(wb, ws, 'Zikwet_Previous_Results');
+    XLSX.writeFile(wb, `Zikwet_Winning_Results_${getLocalDateString()}.xlsx`);
   };
 
   // ==========================================
@@ -771,7 +771,7 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                             <div>
                               <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
                                 <span className="px-2 py-0.5 rounded-md text-[11px] font-black bg-indigo-100 text-indigo-800 border border-indigo-200">
-                                  အိုးစည်လေး (3D)
+                                  အိုးစည်လေး
                                 </span>
                                 <span className="text-xs font-bold text-slate-700 flex items-center gap-1">
                                   <Calendar className="w-3.5 h-3.5 text-slate-400" />
@@ -1188,11 +1188,11 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                                       lottery2D.updateRound(round.id, { status: 'open', reopenedForEdit: true });
                                       lottery2D.setActiveRoundId(round.id);
                                     } catch (err: any) {
-                                      setActionError(err?.message || '2D ပွဲစဉ် ပြန်ဖွင့်၍ မရပါ');
+                                      setActionError(err?.message || 'ဇီးကွက် ပွဲစဉ် ပြန်ဖွင့်၍ မရပါ');
                                     }
                                   }}
                                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-xs transition-colors cursor-pointer border border-emerald-200"
-                                  title="2D ပွဲစဉ်အား ပြန်ဖွင့်၍ ဒေတာပြင်ဆင်မည်"
+                                  title="ဇီးကွက် ပွဲစဉ်အား ပြန်ဖွင့်၍ ဒေတာပြင်ဆင်မည်"
                                 >
                                   <Unlock className="w-3 h-3" />
                                   <span>ပြန်ဖွင့်မည်</span>
@@ -1247,7 +1247,7 @@ export const PreviousResultsModal: React.FC<PreviousResultsModalProps> = ({
                                         setDeleteConfirmId(null);
                                         setActionError(null);
                                       } catch (err: any) {
-                                        setActionError(err?.message || '2D ပွဲစဉ် ဖျက်၍ မရပါ');
+                                        setActionError(err?.message || 'ဇီးကွက် ပွဲစဉ် ဖျက်၍ မရပါ');
                                       }
                                     }}
                                     className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black cursor-pointer"

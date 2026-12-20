@@ -684,7 +684,7 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
       setDraftItems([]);
       setManualNum('');
     } catch (err: any) {
-      alert(err?.message || '2D ဒိုင်လွှဲစာရင်း သိမ်းဆည်း၍ မရပါ');
+      alert(err?.message || 'ဇီးကွက် ဒိုင်လွှဲစာရင်း သိမ်းဆည်း၍ မရပါ');
     }
   };
 
@@ -771,7 +771,7 @@ export const TwoDForwardModal: React.FC<TwoDForwardModalProps> = ({
               <div className="text-center border-b border-dashed border-slate-300 pb-2">
                 <h2 className="font-black text-sm text-slate-900 font-sans">
                   {settings.shopName ? `${settings.shopName} — ` : ''}
-                  {isMyanmar ? 'ဇီးကွက် အထက်တင်ဘောင်ချာ' : '2D Forward Slip'}
+                  {isMyanmar ? 'ဇီးကွက် အထက်တင်ဘောင်ချာ' : 'ဇီးကွက် Forward Slip'}
                 </h2>
                 <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10px] text-slate-600 mt-0.5">
                   <span>စလစ်: {createdSlip.slipNo}</span>

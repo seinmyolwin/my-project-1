@@ -72,7 +72,7 @@ export const V2RestoreConfirmModal: React.FC<V2RestoreConfirmModalProps> = ({
           </div>
           <div className="grid grid-cols-3 gap-1.5 text-[11px]">
             <div className="bg-white border border-slate-200 rounded-lg p-2">
-              <span className="text-[10px] font-bold text-teal-800 block">ဇီးကွက် (2D)</span>
+              <span className="text-[10px] font-bold text-teal-800 block">ဇီးကွက်</span>
               <span className="font-mono font-black text-slate-900">
                 {counts.vouchers2D} ဘောင်ချာ
               </span>
@@ -81,7 +81,7 @@ export const V2RestoreConfirmModal: React.FC<V2RestoreConfirmModalProps> = ({
               </span>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-2">
-              <span className="text-[10px] font-bold text-indigo-800 block">အိုးစည်လေး (3D)</span>
+              <span className="text-[10px] font-bold text-indigo-800 block">အိုးစည်လေး</span>
               <span className="font-mono font-black text-slate-900">
                 {counts.vouchers3D} ဘောင်ချာ
               </span>

@@ -1199,7 +1199,7 @@ export const LotteryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         [STORAGE_KEYS.BLOCKED_BETS_3D]: rev.updatedBlockedBetLogs
       });
       if (!saved) {
-        throw new Error('3D အထက်တင်စလစ် ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
+        throw new Error('အိုးစည်လေး အထက်တင်စလစ် ဖျက်သိမ်းမှု Storage ထဲသို့ သိမ်းဆည်း၍ မရပါ');
       }
       setForwardSlips(updatedForwards);
       setVouchers(rev.updatedVouchers);

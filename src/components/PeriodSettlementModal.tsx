@@ -97,8 +97,8 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
   };
 
   const getModeShortLabel = (mode: CommissionBusinessMode): string => {
-    if (mode === '2d') return 'ဇီးကွက် (2D)';
-    if (mode === '3d') return 'အိုးစည်လေး (3D)';
+    if (mode === '2d') return 'ဇီးကွက်';
+    if (mode === '3d') return 'အိုးစည်လေး';
     return 'ပစ်တိုင်းထောင်';
   };
 
@@ -794,7 +794,7 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
         items.push({
           date: d,
           mode: 'အိုးစည်လေး (ကျန်)',
-          refNo: `${d} 3D (ပွဲစဉ်မရှိ/ကျန်)`,
+          refNo: `${d} အိုးစည်လေး (ပွဲစဉ်မရှိ/ကျန်)`,
           amount: recAgentForwarded,
           commission: recAgentCommission,
           payout: recAgentPayout,
@@ -1208,9 +1208,9 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
             <div>
               <h2 className="text-base sm:text-lg font-black tracking-wide">
                 {modeFilter === '3d'
-                  ? 'အိုးစည်လေး (3D) တဦးချင်းရှင်းတမ်း'
+                  ? 'အိုးစည်လေး တဦးချင်းရှင်းတမ်း'
                   : modeFilter === '2d'
-                  ? 'ဇီးကွက် (2D) တဦးချင်းရှင်းတမ်း'
+                  ? 'ဇီးကွက် တဦးချင်းရှင်းတမ်း'
                   : modeFilter === 'football'
                   ? 'ပစ်တိုင်းထောင် တဦးချင်းရှင်းတမ်း'
                   : 'တဦးချင်းရှင်းတမ်း (လုပ်ငန်း ၃ ခုစုံ)'}
@@ -1375,7 +1375,7 @@ export const PeriodSettlementModal: React.FC<PeriodSettlementModalProps> = ({ is
                           ? 'bg-slate-200 text-slate-900'
                           : 'bg-emerald-100 text-emerald-900'
                       }`}>
-                        {m === '2d' ? '2D' : m === '3d' ? '3D' : 'FB'}
+                        {m === '2d' ? 'ဇီးကွက်' : m === '3d' ? 'အိုးစည်လေး' : 'FB'}
                       </span>
                     )}
                     <input

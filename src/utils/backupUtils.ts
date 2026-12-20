@@ -711,7 +711,7 @@ export async function restoreSecureMasterBackup(rawFileContent: string, ownerPin
       return {
         success: true,
         isLegacy: true,
-        message: `ဘောင်ချာ Archive မှ အောင်မြင်စွာ ပေါင်းစပ်သွင်းယူပြီးပါပြီ (3D: ${incoming3D.length}, 2D: ${incoming2D.length}, ဘောလုံး: ${incomingFB.length})`,
+        message: `ဘောင်ချာ Archive မှ အောင်မြင်စွာ ပေါင်းစပ်သွင်းယူပြီးပါပြီ (အိုးစည်လေး: ${incoming3D.length}, ဇီးကွက်: ${incoming2D.length}, ဘောလုံး: ${incomingFB.length})`,
         counts: { '2d': incoming2D.length, '3d': incoming3D.length, football: incomingFB.length }
       };
     }

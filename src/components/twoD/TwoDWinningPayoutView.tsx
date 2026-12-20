@@ -125,7 +125,7 @@ export const TwoDWinningPayoutView: React.FC<TwoDWinningPayoutViewProps> = ({ on
         setSessionSwitchMsg(null);
       }, 6000);
     } catch (err: any) {
-      alert(err?.message || '2D ပွဲစဉ်အသစ် ဖွင့်လှစ်၍ မရပါ');
+      alert(err?.message || 'ဇီးကွက် ပွဲစဉ်အသစ် ဖွင့်လှစ်၍ မရပါ');
     }
   };
 
@@ -305,7 +305,7 @@ export const TwoDWinningPayoutView: React.FC<TwoDWinningPayoutViewProps> = ({ on
     try {
       settleWinningNumber(targetNum, mult);
     } catch (err: any) {
-      alert(err?.message || '2D ပွဲစဉ်ပိတ်သိမ်း၍ မရပါ');
+      alert(err?.message || 'ဇီးကွက် ပွဲစဉ်ပိတ်သိမ်း၍ မရပါ');
       return;
     }
 
@@ -1388,7 +1388,7 @@ export const TwoDWinningPayoutView: React.FC<TwoDWinningPayoutViewProps> = ({ on
         currency={settings.currency}
         defaultFallbackRate={settings.defaultCustomerDiscount ?? 0}
         defaultUplineFallbackRate={settings.defaultCommissionRate ?? 0}
-        title={`${activeRound?.name || '2D ပွဲစဉ်'} - ထိုးသား / အထက်ဒိုင်ကော် သတ်မှတ်ရန်`}
+        title={`${activeRound?.name || 'ဇီးကွက် ပွဲစဉ်'} - ထိုးသား / အထက်ဒိုင်ကော် သတ်မှတ်ရန်`}
         onConfirm={() => {
           setCommissionRevision((r) => r + 1);
           setIsCommissionPromptOpen(false);

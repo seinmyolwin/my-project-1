@@ -379,7 +379,7 @@ export async function rebuildVouchersFromRawClips(options?: {
         } else {
           round = {
             id: canonicalId,
-            name: clip.roundName || `${clipDate} (3D ပွဲစဉ်)`,
+            name: clip.roundName || `${clipDate} (အိုးစည်လေး ပွဲစဉ်)`,
             drawDate: clipDate,
             closingTime: '15:00',
             status: 'closed',

@@ -101,7 +101,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, onOpenCom
             }`}
           >
             <span className="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
-            <span>3D — အိုးစည်လေး</span>
+            <span>အိုးစည်လေး — အိုးစည်လေး</span>
           </button>
 
           <button
@@ -114,7 +114,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, onOpenCom
             }`}
           >
             <span className="w-2.5 h-2.5 rounded-full bg-teal-600"></span>
-            <span>2D — ဇီးကွက်</span>
+            <span>ဇီးကွက် — ဇီးကွက်</span>
           </button>
 
           <button
@@ -159,9 +159,9 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, onOpenCom
             လက်ရှိဖွင့်ထားသော လမ်းညွှန် -{' '}
             <span className="font-bold text-slate-800">
               {activeTab === '3d'
-                ? '3D — အိုးစည်လေး (ထိုင်း ၃ လုံး)'
+                ? 'အိုးစည်လေး — အိုးစည်လေး (ထိုင်း ၃ လုံး)'
                 : activeTab === '2d'
-                ? '2D — ဇီးကွက် (ထိုင်း ၂ လုံး မနက်/ညနေ)'
+                ? 'ဇီးကွက် — ဇီးကွက် (ထိုင်း ၂ လုံး မနက်/ညနေ)'
                 : 'Football — ပစ်တိုင်းထောင် (ဘောလုံး ဘော်ဒီ/မောင်း)'}
             </span>
           </div>
@@ -188,10 +188,10 @@ const ThreeDManualView: React.FC = () => {
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/20 text-indigo-200 text-xs font-black mb-2 border border-indigo-400/30">
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            <span>အိုးစည်လေး (Thai 3D Lottery Management)</span>
+            <span>အိုးစည်လေး (Thai အိုးစည်လေး Lottery Management)</span>
           </div>
           <h3 className="text-lg sm:text-xl font-black text-white">
-            ၃ လုံး (3D) စာရင်းစီမံခန့်ခွဲမှုစနစ် ပြည့်စုံလက်စွဲ
+            ၃ လုံး စာရင်းစီမံခန့်ခွဲမှုစနစ် ပြည့်စုံလက်စွဲ
           </h3>
           <p className="text-xs text-indigo-200 mt-1 max-w-2xl font-medium">
             ထိုင်း ၃ လုံး (000 မှ 999) ထိုးကြေးများ လက်ခံခြင်း၊ အကန့်အသတ် (Limits) သတ်မှတ်ခြင်း၊ အထက်ဒိုင်သို့ လက်လွှဲခြင်း (Forwarding)၊ ပေါက်ဂဏန်းထွက်ပါက တွက်ချက်ခြင်းနှင့် စာရင်းရှင်းတမ်း ထုတ်ယူခြင်းတို့ကို အသေးစိတ် ဖော်ပြထားပါသည်။
@@ -206,7 +206,7 @@ const ThreeDManualView: React.FC = () => {
         </h4>
         <div className="space-y-2 text-slate-700">
           <p>
-            <b>အိုးစည်လေး (3D)</b> သည် ထိုင်းထီပေါက်ဂဏန်း (လဆန်း ၁ ရက် နှင့် ၁၆ ရက်) အခြေခံ ၃ လုံးထီ စာရင်းများအတွက် တည်ဆောက်ထားသော ဘိုကင်နှင့် ဒိုင်စာရင်း စီမံခန့်ခွဲမှုစနစ် ဖြစ်သည်။
+            <b>အိုးစည်လေး</b> သည် ထိုင်းထီပေါက်ဂဏန်း (လဆန်း ၁ ရက် နှင့် ၁၆ ရက်) အခြေခံ ၃ လုံးထီ စာရင်းများအတွက် တည်ဆောက်ထားသော ဘိုကင်နှင့် ဒိုင်စာရင်း စီမံခန့်ခွဲမှုစနစ် ဖြစ်သည်။
           </p>
           <p><b>အသုံးပြုသူ လုပ်ဆောင်နိုင်သည့် အဓိကလုပ်ငန်းများ:</b></p>
           <ul className="list-disc list-inside space-y-1 ml-2 text-slate-700">
@@ -257,7 +257,7 @@ const ThreeDManualView: React.FC = () => {
                 <li><b>"စာရင်းထဲထည့်မည် (+)" ခလုတ်:</b> ရိုက်ထည့်ထားသော ကွက်များကို လက်ရှိဘောက်ချာထဲသို့ ယာယီထည့်သွင်းသည်။</li>
                 <li><b>"စာသားဖြင့် အများအပြားသွင်းရန် (Batch)" ခလုတ်:</b> Text စာကြောင်းများ ကူးယူထည့်သွင်းရန်။</li>
                 <li><b>"ကင်မရာ/ပုံဖတ် စကင်နာ" ခလုတ်:</b> စလစ်ဓာတ်ပုံဖတ်ရန်။</li>
-                <li><b>"ဘောင်ချာ သိမ်းဆည်းမည်" ခလုတ်:</b> စာရင်းအား အပြီးသတ်သိမ်းဆည်းပြီး ပြေစာအမှတ် (ဥပမာ V-3D-1001) ထုတ်ပေးသည်။</li>
+                <li><b>"ဘောင်ချာ သိမ်းဆည်းမည်" ခလုတ်:</b> စာရင်းအား အပြီးသတ်သိမ်းဆည်းပြီး ပြေစာအမှတ် (ဥပမာ V-1001) ထုတ်ပေးသည်။</li>
               </ul>
             </div>
           </div>
@@ -338,7 +338,7 @@ const ThreeDManualView: React.FC = () => {
             <li><b>ဘာကို ရွေးချယ်ရမလဲ:</b> တည့်သာထိုးမည်ဆိုပါက R ကို ပိတ်ထားပါ၊ ပတ်လည်ထိုးမည်ဆိုပါက <b>"R (ပတ်လည်)"</b> ကို အမှန်ခြစ်ပါ။</li>
             <li><b>ဘယ်ခလုတ်ကို နှိပ်ရမလဲ:</b> <b>"စာရင်းထဲထည့်မည် (+)"</b> ခလုတ်ကို နှိပ်ပါ။ စာရင်းဇယားတွင် အဝါရောင် draft အဖြစ် ပေါ်လာပါမည်။</li>
             <li><b>ဘယ်ခလုတ်နဲ့ သိမ်းဆည်းရမလဲ:</b> အောက်ခြေရှိ <b>"ဘောင်ချာ သိမ်းဆည်းမည် (Save Voucher)"</b> ခလုတ်ကို နှိပ်ပါ။</li>
-            <li><b>သိမ်းဆည်းပြီးနောက် ဘယ်နေရာမှာ ပြန်စစ်ရမလဲ:</b> <b>"ပြေစာမှတ်တမ်းများ (Vouchers)"</b> Tab သို့ သွားရောက်၍ ဘောက်ချာအမှတ် V-3D-xxx ကို စစ်ဆေးပါ။</li>
+            <li><b>သိမ်းဆည်းပြီးနောက် ဘယ်နေရာမှာ ပြန်စစ်ရမလဲ:</b> <b>"ပြေစာမှတ်တမ်းများ (Vouchers)"</b> Tab သို့ သွားရောက်၍ ဘောက်ချာအမှတ် V-xxx ကို စစ်ဆေးပါ။</li>
             <li><b>အောင်မြင်ကြောင်း ဘယ်လိုအတည်ပြုရမလဲ:</b> "ဘောင်ချာ သိမ်းဆည်းပြီးပါပြီ" Toast အချက်ပြသံ မြည်လာပြီး Print Preview ပေါ်လာပါက အောင်မြင်ပါသည်။</li>
           </ol>
         </div>
@@ -417,7 +417,7 @@ const ThreeDManualView: React.FC = () => {
           <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 sm:p-4 space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <span className="font-black text-xs text-indigo-900 bg-indigo-100 border border-indigo-200 px-2.5 py-1 rounded-lg">
-                ပုံ (၁) — အိုးစည်လေး (3D) တိုက်ရိုက်စာရင်းချုပ် (Live Ledger) နှင့် ဂဏန်းအလိုက် ရောင်းရငွေ/ကန့်သတ်ချက် မျက်နှာပြင်
+                ပုံ (၁) — အိုးစည်လေး တိုက်ရိုက်စာရင်းချုပ် (Live Ledger) နှင့် ဂဏန်းအလိုက် ရောင်းရငွေ/ကန့်သတ်ချက် မျက်နှာပြင်
               </span>
               <span className="text-[11px] text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
                 ✓ တကယ့် App Screenshot (Verified Application Screen)
@@ -427,13 +427,13 @@ const ThreeDManualView: React.FC = () => {
             <div className="rounded-xl overflow-hidden border border-slate-300 shadow-xs max-h-[360px] flex items-center justify-center bg-slate-950">
               <img
                 src={img3D}
-                alt="3D Live Ledger and Number Sales Limits Interface"
+                alt="အိုးစည်လေး Live Ledger and Number Sales Limits Interface"
                 className="w-full h-auto max-h-[360px] object-contain"
               />
             </div>
 
             <div className="text-xs space-y-1 text-slate-700 bg-white p-3 rounded-xl border border-slate-200">
-              <p><b>ပုံတွင် ပြသထားသောအရာ:</b> 3D ဂဏန်းများ (000 မှ 999) အလိုက် လက်ရှိရောင်းချထားသော ရောင်းရငွေ (Sales Amount e.g. 1,000 Ks, 500 Ks)၊ သတ်မှတ်ထားသော ကန့်သတ် Limit (e.g. 100,000 Ks)၊ ပေါက်ပါက ပေးလျော်ရမည့် လျော်ကြေး (Payout e.g. 600,000 Ks) နှင့် ဖြတ်ငွေ/ဒိုင်ကိုင်ငွေ/အထက်ဒိုင်တင်ငွေ အခြေအနေများ။</p>
+              <p><b>ပုံတွင် ပြသထားသောအရာ:</b> အိုးစည်လေး ဂဏန်းများ (000 မှ 999) အလိုက် လက်ရှိရောင်းချထားသော ရောင်းရငွေ (Sales Amount e.g. 1,000 Ks, 500 Ks)၊ သတ်မှတ်ထားသော ကန့်သတ် Limit (e.g. 100,000 Ks)၊ ပေါက်ပါက ပေးလျော်ရမည့် လျော်ကြေး (Payout e.g. 600,000 Ks) နှင့် ဖြတ်ငွေ/ဒိုင်ကိုင်ငွေ/အထက်ဒိုင်တင်ငွေ အခြေအနေများ။</p>
               <p><b>အသုံးပြုသူ အဓိက အာရုံစိုက်ရမည့်နေရာ:</b> 3-ဂဏန်း ကော်လံများ၊ ရောင်းရငွေ ပမာဏ၊ Limit ကန့်သတ်ချက်သို့ နီးကပ်လာမှုနှင့် ပေါက်ပါက ပေးလျော်ရမည့် ခန့်မှန်းလျော်ကြေးများ။</p>
               <p><b>ဆက်လက် လုပ်ဆောင်ရမည့်အဆင့်:</b> စာရင်းများ စစ်ဆေးပြီးနောက် ဘရိတ်/Limit ကျော်လွန်နေသော ဂဏန်းများကို "အထက်ဒိုင်တင်မည်" ဖြင့် လွှဲတင်ခြင်း သို့မဟုတ် ပေါက်မဲထွက်ချိန်တွင် "ပေါက်ဂဏန်းရွေးချယ်/ထည့်သွင်းခြင်း" ပြုလုပ်ရန်။</p>
             </div>
@@ -504,7 +504,7 @@ const ThreeDManualView: React.FC = () => {
         </h4>
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs space-y-2 text-slate-700">
           <p>
-            ၃ လုံး (3D) လုပ်ငန်းစဉ်တစ်ခု အောင်မြင်စွာ ပြီးဆုံးကြောင်း အောက်ပါအဆင့်များဖြင့် စိစစ်အတည်ပြုနိုင်ပါသည်:
+            ၃ လုံး လုပ်ငန်းစဉ်တစ်ခု အောင်မြင်စွာ ပြီးဆုံးကြောင်း အောက်ပါအဆင့်များဖြင့် စိစစ်အတည်ပြုနိုင်ပါသည်:
           </p>
           <ul className="list-disc list-inside space-y-1 ml-1">
             <li><b>အရောင်းဘောက်ချာ စစ်ဆေးခြင်း:</b> "ပြေစာမှတ်တမ်းများ" တွင် ဘောက်ချာနံပါတ် အသစ်ပေါ်နေပြီး ပမာဏနှင့် ကွက်ရေ တိကျမှန်ကန်မှု ရှိရမည်။</li>
@@ -528,10 +528,10 @@ const TwoDManualView: React.FC = () => {
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-500/20 text-teal-200 text-xs font-black mb-2 border border-teal-400/30">
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            <span>ဇီးကွက် (Thai 2D Stock Lottery Management)</span>
+            <span>ဇီးကွက် (Thai ဇီးကွက် Stock Lottery Management)</span>
           </div>
           <h3 className="text-lg sm:text-xl font-black text-white">
-            ၂ လုံး (2D) စာရင်းစီမံခန့်ခွဲမှုစနစ် ပြည့်စုံလက်စွဲ
+            ၂ လုံး စာရင်းစီမံခန့်ခွဲမှုစနစ် ပြည့်စုံလက်စွဲ
           </h3>
           <p className="text-xs text-teal-200 mt-1 max-w-2xl font-medium">
             ထိုင်း ၂ လုံး (၀၀ မှ ၉၉) မနက်ပိုင်း (၁၂:၀၁) နှင့် ညနေပိုင်း (၀၄:၃၀) ပွဲစဉ်များအတွက် မြန်မာ့ရိုးရာထိုးကွက်များ (ဘရိတ်၊ အပါ၊ ထိပ်၊ ပိတ်၊ အပူး၊ ပါဝါ၊ နက္ခတ်၊ ညီကို၊ ခွေ) အပါအဝင် ပြည့်စုံစွာ စာရင်းကိုင်တွယ်ပုံ။
@@ -546,7 +546,7 @@ const TwoDManualView: React.FC = () => {
         </h4>
         <div className="space-y-2 text-slate-700">
           <p>
-            <b>ဇီးကွက် (2D)</b> သည် ထိုင်းစတော့အိတ်ချိန်း (SET Index) ၏ နေ့စဉ်ဖွင့်လှစ်သော မနက်ပိုင်း (၁၂:၀၁ PM) နှင့် ညနေပိုင်း (၀၄:၃၀ PM) ၂ လုံးထီ စာရင်းများအား တိကျစွာ လက်ခံစီမံနိုင်ရန် ရေးဆွဲထားခြင်း ဖြစ်သည်။
+            <b>ဇီးကွက်</b> သည် ထိုင်းစတော့အိတ်ချိန်း (SET Index) ၏ နေ့စဉ်ဖွင့်လှစ်သော မနက်ပိုင်း (၁၂:၀၁ PM) နှင့် ညနေပိုင်း (၀၄:၃၀ PM) ၂ လုံးထီ စာရင်းများအား တိကျစွာ လက်ခံစီမံနိုင်ရန် ရေးဆွဲထားခြင်း ဖြစ်သည်။
           </p>
           <p><b>အသုံးပြုသူ လုပ်ဆောင်နိုင်သည့် အဓိကလုပ်ငန်းများ:</b></p>
           <ul className="list-disc list-inside space-y-1 ml-2 text-slate-700">
@@ -569,7 +569,7 @@ const TwoDManualView: React.FC = () => {
           {/* 2D Screen 1 */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
             <span className="font-bold text-teal-900 text-xs px-2 py-0.5 bg-teal-100 rounded-md">Screen 1</span>
-            <h5 className="font-black text-slate-900 text-sm">အမြန်စာရင်းသွင်းရန် (2D Quick Sale Entry)</h5>
+            <h5 className="font-black text-slate-900 text-sm">အမြန်စာရင်းသွင်းရန် (ဇီးကွက် Quick Sale Entry)</h5>
             <p className="text-slate-600 text-xs">
               <b>ရည်ရွယ်ချက်:</b> ၂ လုံး ထိုးကွက်များအား တစ်ကွက်ချင်းသော်လည်းကောင်း၊ Shortcut ခလုတ်များဖြင့်သော်လည်းကောင်း ဘောက်ချာသွင်းရန်။
             </p>
@@ -664,7 +664,7 @@ const TwoDManualView: React.FC = () => {
             </li>
             <li><b>ငွေပမာဏ သတ်မှတ်ခြင်း:</b> အကွက်တစ်ခုချင်းစီအတွက် ထိုးမည့်ငွေ (ဥပမာ 500 Ks စီ) ကို သတ်မှတ်ပါ။</li>
             <li><b>ဘယ်ခလုတ်နဲ့ သိမ်းဆည်းရမလဲ:</b> အောက်ခြေရှိ <b>"ဘောင်ချာ သိမ်းဆည်းမည်"</b> ခလုတ်ကို နှိပ်ပါ။</li>
-            <li><b>အောင်မြင်ကြောင်း ဘယ်လိုအတည်ပြုရမလဲ:</b> ဘောက်ချာနံပါတ် (V-2D-xxx) ကျလာပြီး စလစ်ပုံစံ ပေါ်လာပါက အောင်မြင်ပါသည်။</li>
+            <li><b>အောင်မြင်ကြောင်း ဘယ်လိုအတည်ပြုရမလဲ:</b> ဘောက်ချာနံပါတ် (V-xxx) ကျလာပြီး စလစ်ပုံစံ ပေါ်လာပါက အောင်မြင်ပါသည်။</li>
           </ol>
         </div>
 
@@ -723,7 +723,7 @@ const TwoDManualView: React.FC = () => {
           <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 sm:p-4 space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <span className="font-black text-xs text-teal-900 bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg">
-                ပုံ (၂) — ဇီးကွက် (2D) တိုက်ရိုက်စာရင်းချုပ် (Live Ledger) နှင့် ၂ လုံး ဂဏန်းကွက် အရောင်းအခြေအနေ
+                ပုံ (၂) — ဇီးကွက် တိုက်ရိုက်စာရင်းချုပ် (Live Ledger) နှင့် ၂ လုံး ဂဏန်းကွက် အရောင်းအခြေအနေ
               </span>
               <span className="text-[11px] text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
                 ✓ တကယ့် App Screenshot (Verified Application Screen)
@@ -733,13 +733,13 @@ const TwoDManualView: React.FC = () => {
             <div className="rounded-xl overflow-hidden border border-slate-300 shadow-xs max-h-[380px] flex items-center justify-center bg-slate-950">
               <img
                 src={img2D}
-                alt="2D Module Live Ledger and Number Grid Interface"
+                alt="ဇီးကွက် Module Live Ledger and Number Grid Interface"
                 className="w-full h-auto max-h-[380px] object-contain"
               />
             </div>
 
             <div className="text-xs space-y-1 text-slate-700 bg-white p-3 rounded-xl border border-slate-200">
-              <p><b>ပုံတွင် ပြသထားသောအရာ:</b> 2D စနစ်၏ တိုက်ရိုက်အရောင်းစာရင်းချုပ် (2D Live Ledger)၊ ပွဲချိန်/Session (12:01 PM)၊ အရောင်းဖွင့်ထားမှု Status၊ စုစုပေါင်းရောင်းရငွေ (1,485,000 Ks)၊ သက်ဆိုင်ရာ ၂ လုံးဂဏန်းအလိုက် ရောင်းရငွေ (ဥပမာ- 30 မှ 59 ထိ)၊ သတ်မှတ် Limit ရာခိုင်နှုန်းနှင့် Hot ဂဏန်း သတိပေးအရောင်များ၊ အမြန်အရောင်းနှင့် ပွဲချိန်ခလုတ်များ။</p>
+              <p><b>ပုံတွင် ပြသထားသောအရာ:</b> ဇီးကွက် စနစ်၏ တိုက်ရိုက်အရောင်းစာရင်းချုပ် (ဇီးကွက် Live Ledger)၊ ပွဲချိန်/Session (12:01 PM)၊ အရောင်းဖွင့်ထားမှု Status၊ စုစုပေါင်းရောင်းရငွေ (1,485,000 Ks)၊ သက်ဆိုင်ရာ ၂ လုံးဂဏန်းအလိုက် ရောင်းရငွေ (ဥပမာ- 30 မှ 59 ထိ)၊ သတ်မှတ် Limit ရာခိုင်နှုန်းနှင့် Hot ဂဏန်း သတိပေးအရောင်များ၊ အမြန်အရောင်းနှင့် ပွဲချိန်ခလုတ်များ။</p>
               <p><b>အသုံးပြုသူ အဓိက အာရုံစိုက်ရမည့်နေရာ:</b> ဂဏန်းတစ်ခုချင်းစီအောက်ရှိ လက်ရှိရောင်းရငွေ (Ks)၊ Limit ရာခိုင်နှုန်း Bar နှင့် ကန့်သတ်ချက်နီးကပ်/ကျော်လွန်နေသော Hot ဂဏန်းများ (လိမ္မော်/အနီရောင် Highlight ပြထားသည့် ကွက်များ)။</p>
               <p><b>ဆက်လက် လုပ်ဆောင်ရမည့်အဆင့်:</b> ရောင်းအားများသော ဂဏန်းများကို ကန့်သတ်ရန် "ပွဲချိန် / Limit" သို့မဟုတ် အမြန်ရောင်းချရန် "အမြန်အရောင်း" သို့မဟုတ် စာရင်းချုပ်ရန် "အထွက်ဂဏန်းထည့် / လျော်ကြေးရှင်း" ကို အသုံးပြုခြင်း။</p>
             </div>
@@ -778,7 +778,7 @@ const TwoDManualView: React.FC = () => {
         </h4>
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs space-y-2 text-slate-700">
           <ul className="list-disc list-inside space-y-1 ml-1">
-            <li><b>ဘောက်ချာမှတ်တမ်း:</b> "ပြေစာမှတ်တမ်းများ" တွင် ဘောက်ချာနံပါတ် V-2D-xxx အသစ် ဝင်ရောက်လာခြင်း။</li>
+            <li><b>ဘောက်ချာမှတ်တမ်း:</b> "ပြေစာမှတ်တမ်းများ" တွင် ဘောက်ချာနံပါတ် V-xxx အသစ် ဝင်ရောက်လာခြင်း။</li>
             <li><b>ဂဏန်း ၁၀၀ စာရင်းချုပ်:</b> Master Ledger ရှိ သက်ဆိုင်ရာ ၂ လုံးကွက်တွင် ရောင်းအားပမာဏ တိုးလာခြင်း။</li>
             <li><b>Session ရှင်းတမ်း:</b> ပေါက်ဂဏန်းထည့်ပြီးချိန်တွင် ပေါက်သူဦးရေနှင့် လျော်ကြေးငွေ တိကျစွာ ထွက်ပေါ်လာခြင်း။</li>
           </ul>

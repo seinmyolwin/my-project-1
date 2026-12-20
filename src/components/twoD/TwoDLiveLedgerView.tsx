@@ -165,7 +165,7 @@ export const TwoDLiveLedgerView: React.FC<TwoDLiveLedgerViewProps> = ({
           <div>
             <h2 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5">
               <TrendingUp className="w-4 h-4 text-teal-600 shrink-0" />
-              <span>{isMyanmar ? 'ဇီးကွက် (2D) စာရင်းချုပ် (၀၀-၉၉)' : '2D Live Ledger (00-99)'}</span>
+              <span>{isMyanmar ? 'ဇီးကွက် စာရင်းချုပ် (၀၀-၉၉)' : 'ဇီးကွက် Live Ledger (00-99)'}</span>
             </h2>
             <p className="text-[11px] text-slate-500">
               {isMyanmar

@@ -632,7 +632,7 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
     XLSX.utils.book_append_sheet(wb, ws2, 'ဘောင်ချာနှင့် မှတ်တမ်း');
 
     const roundTag = (activeRound?.drawDate || activeRound?.name || 'round').replace(/[^\w\u1000-\u109F-]+/g, '_');
-    XLSX.writeFile(wb, `Blocked_Numbers_${is3D ? '3D' : '2D'}_${roundTag}.xlsx`);
+    XLSX.writeFile(wb, `Blocked_Numbers_${is3D ? 'Osi' : 'Zikwet'}_${roundTag}.xlsx`);
     playSuccessSound();
   };
 
@@ -664,7 +664,7 @@ export const BlockedBetsReserveModal: React.FC<BlockedBetsReserveModalProps> = (
                   ပိတ်ဂဏန်း ထိုးကြေးမှတ်တမ်း
                 </h2>
                 <span className="px-2 py-0.5 rounded-md bg-white/20 text-[11px] font-bold">
-                  {is3D ? 'အိုးစည်လေး (3D)' : 'ဇီးကွက် (2D)'}
+                  {is3D ? 'အိုးစည်လေး' : 'ဇီးကွက်'}
                 </span>
               </div>
               <p className="text-xs text-amber-100 truncate">

@@ -567,7 +567,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
       const open3DRound = open3DRoundCandidate;
 
       if (!open3DRound) {
-        alert('⚠️ ဖွင့်ထားသော အိုးစည်လေး (3D) ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
+        alert('⚠️ ဖွင့်ထားသော အိုးစည်လေး ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
         return;
       }
 
@@ -630,16 +630,16 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         const blockedMsg = blockedItems.length > 0
           ? `\n(ပိတ်ဂဏန်း [${Array.from(new Set(blockedItems.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းထားပြီးပါပြီ)`
           : '';
-        alert(`✅ မင်္ဂလာပါ! အိုးစည်လေး (3D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ! (အသားတင်: ${formatAmount(effectiveNetPayable, 'Ks')})${blockedMsg}`);
+        alert(`✅ မင်္ဂလာပါ! အိုးစည်လေး ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ! (အသားတင်: ${formatAmount(effectiveNetPayable, 'Ks')})${blockedMsg}`);
       } catch (err: any) {
-        alert(`⚠️ အိုးစည်လေး (3D) စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
+        alert(`⚠️ အိုးစည်လေး စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
         return;
       }
     } else if (effectiveCategory === '2d') {
       const open2DRound = open2DRoundCandidate;
 
       if (!open2DRound) {
-        alert('⚠️ ဖွင့်ထားသော ဇီးကွက် (2D) ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
+        alert('⚠️ ဖွင့်ထားသော ဇီးကွက် ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
         return;
       }
 
@@ -701,9 +701,9 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         const blockedMsg = blockedItems.length > 0
           ? `\n(ပိတ်ဂဏန်း [${Array.from(new Set(blockedItems.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းထားပြီးပါပြီ)`
           : '';
-        alert(`✅ မင်္ဂလာပါ! ဇီးကွက် (2D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ! (အသားတင်: ${formatAmount(effectiveNetPayable, 'Ks')})${blockedMsg}`);
+        alert(`✅ မင်္ဂလာပါ! ဇီးကွက် ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ! (အသားတင်: ${formatAmount(effectiveNetPayable, 'Ks')})${blockedMsg}`);
       } catch (err: any) {
-        alert(`⚠️ ဇီးကွက် (2D) စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
+        alert(`⚠️ ဇီးကွက် စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
         return;
       }
     } else {
@@ -1110,7 +1110,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         lottery3D.rounds.find(r => r.status === 'open');
 
       if (!open3DRound) {
-        alert('⚠️ ဖွင့်ထားသော အိုးစည်လေး (3D) ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
+        alert('⚠️ ဖွင့်ထားသော အိုးစည်လေး ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
         return;
       }
 
@@ -1178,9 +1178,9 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         const blockedMsg = blockedItems.length > 0
           ? `\n(ပိတ်ဂဏန်း [${Array.from(new Set(blockedItems.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းထားပြီးပါပြီ)`
           : '';
-        alert(`✅ အိုးစည်လေး (3D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းလိုက်ပါပြီ! (အသားတင်: ${formatAmount(netPayable3D, 'Ks')})${blockedMsg}`);
+        alert(`✅ အိုးစည်လေး ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းလိုက်ပါပြီ! (အသားတင်: ${formatAmount(netPayable3D, 'Ks')})${blockedMsg}`);
       } catch (err: any) {
-        alert(`⚠️ အိုးစည်လေး (3D) စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
+        alert(`⚠️ အိုးစည်လေး စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
         return;
       }
     } else if (effectiveCategory === '2d') {
@@ -1189,7 +1189,7 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         lottery2D.rounds.find(r => r.status === 'open' && !is2DRoundClosed(r));
 
       if (!open2DRound) {
-        alert('⚠️ ဖွင့်ထားသော ဇီးကွက် (2D) ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
+        alert('⚠️ ဖွင့်ထားသော ဇီးကွက် ပွဲစဉ် မရှိသေးပါ (သို့မဟုတ် ပွဲစဉ်ပိတ်ထားပါသည်)။ "ပွဲစဉ်" စီမံခန့်ခွဲမှုမှ ဖွင့်လှစ်ပြီးမှ စာရင်းသွင်းပါ');
         return;
       }
 
@@ -1255,9 +1255,9 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
         const blockedMsg = blockedItems.length > 0
           ? `\n(ပိတ်ဂဏန်း [${Array.from(new Set(blockedItems.map(b => b.number))).join(', ')}] ကို ပိတ်ဂဏန်းမှတ်တမ်းထဲ သီးသန့်သိမ်းထားပြီးပါပြီ)`
           : '';
-        alert(`✅ ဇီးကွက် (2D) ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းလိုက်ပါပြီ!${blockedMsg}`);
+        alert(`✅ ဇီးကွက် ဒိုင်စာရင်း သို့ ဘောင်ချာနံပါတ် (${created.voucherNo}) ဖြင့် အောင်မြင်စွာ ထည့်သွင်းလိုက်ပါပြီ!${blockedMsg}`);
       } catch (err: any) {
-        alert(`⚠️ ဇီးကွက် (2D) စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
+        alert(`⚠️ ဇီးကွက် စာရင်းသို့ ထည့်သွင်းရာတွင် အမှားရှိပါသည်: ${err.message || err}`);
         return;
       }
     } else {
@@ -2128,8 +2128,8 @@ export const TelegramOrdersHubModal: React.FC<TelegramOrdersHubModalProps> = ({ 
                           }
                           return (
                             <>
-                              {modes['2d'] && <option value="2d">ဇီးကွက် (2D)</option>}
-                              {modes['3d'] && <option value="3d">အိုးစည်လေး (3D)</option>}
+                              {modes['2d'] && <option value="2d">ဇီးကွက်</option>}
+                              {modes['3d'] && <option value="3d">အိုးစည်လေး</option>}
                               {modes['football'] && <option value="football">ဘောလုံး (Football)</option>}
                             </>
                           );

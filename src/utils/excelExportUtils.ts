@@ -216,7 +216,7 @@ export function buildPeriodVouchersExcelRows(params: PeriodVouchersExcelParams) 
     const itemsStr = v.items?.map(it => `${it.number}=${it.amount}`).join(', ') || '-';
     rows.push({
       'စဉ်': idx++,
-      'လုပ်ငန်း': 'ဇီးကွက် (2D)',
+      'လုပ်ငန်း': 'ဇီးကွက်',
       'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
       'ရက်စွဲ/အချိန်': formatLocalDateTimeForExcel(v.createdAt),
       'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
@@ -241,7 +241,7 @@ export function buildPeriodVouchersExcelRows(params: PeriodVouchersExcelParams) 
     const itemsStr = v.items?.map(it => `${it.number}=${it.amount}${it.betType === 'rumble' ? 'R' : ''}`).join(', ') || '-';
     rows.push({
       'စဉ်': idx++,
-      'လုပ်ငန်း': 'အိုးစည်လေး (3D)',
+      'လုပ်ငန်း': 'အိုးစည်လေး',
       'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
       'ရက်စွဲ/အချိန်': formatLocalDateTimeForExcel(v.createdAt),
       'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
@@ -423,7 +423,7 @@ export function exportModeVouchersExcel(
       });
       return {
         'စဉ်': i + 1,
-        'လုပ်ငန်း': 'အိုးစည်လေး (3D)',
+        'လုပ်ငန်း': 'အိုးစည်လေး',
         'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
         'ရက်စွဲ/အချိန်': formatLocalDateTimeForExcel(v.createdAt),
         'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
@@ -450,7 +450,7 @@ export function exportModeVouchersExcel(
       const netPayable = Math.max(0, safeRound(resolved2D.gross - resolved2D.amount));
       return {
         'စဉ်': i + 1,
-        'လုပ်ငန်း': 'ဇီးကွက် (2D)',
+        'လုပ်ငန်း': 'ဇီးကွက်',
         'ဘောင်ချာအမှတ်': v.voucherNo || v.id,
         'ရက်စွဲ/အချိန်': formatLocalDateTimeForExcel(v.createdAt),
         'ဝယ်သူအမည်': v.customerName || 'အထွေထွေ',
@@ -464,10 +464,10 @@ export function exportModeVouchersExcel(
     });
   }
 
-  const filename = `${mode === '3d' ? '3D' : '2D'}_Sales_Ledger_${getLocalDateString()}.xlsx`;
+  const filename = `${mode === '3d' ? 'Osi' : 'Zikwet'}_Sales_Ledger_${getLocalDateString()}.xlsx`;
   const ws = XLSX.utils.json_to_sheet(data);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, mode === '3d' ? '3D Sales' : '2D Sales');
+  XLSX.utils.book_append_sheet(wb, ws, mode === '3d' ? 'Osi Sales' : 'Zikwet Sales');
   XLSX.writeFile(wb, filename);
   return {
     success: true,
@@ -495,10 +495,10 @@ export function exportLedgerMatrixExcel(
       ? 'ဘရိတ်ပြည့် (Full)'
       : 'ပုံမှန် (Safe)'
   }));
-  const filename = `${mode === '3d' ? '3D' : '2D'}_Master_Ledger_Matrix_${getLocalDateString()}.xlsx`;
+  const filename = `${mode === '3d' ? 'Osi' : 'Zikwet'}_Master_Ledger_Matrix_${getLocalDateString()}.xlsx`;
   const ws = XLSX.utils.json_to_sheet(data);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, mode === '3d' ? '3D Master Ledger' : '2D Master Ledger');
+  XLSX.utils.book_append_sheet(wb, ws, mode === '3d' ? 'Osi Master Ledger' : 'Zikwet Master Ledger');
   XLSX.writeFile(wb, filename);
   return filename;
 }

@@ -419,10 +419,10 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
     if (totalDuplicates > 0) {
       const dupeDetails: string[] = [];
       res2D.duplicates.forEach(v => {
-        dupeDetails.push(`[2D] ${v.voucherNo || v.id} - ${v.customerName || 'အမည်မရှိ'} (${v.subtotal} Ks)`);
+        dupeDetails.push(`[ဇီးကွက်] ${v.voucherNo || v.id} - ${v.customerName || 'အမည်မရှိ'} (${v.subtotal} Ks)`);
       });
       res3D.duplicates.forEach(v => {
-        dupeDetails.push(`[3D] ${v.voucherNo || v.id} - ${v.customerName || 'အမည်မရှိ'} (${v.subtotal} Ks)`);
+        dupeDetails.push(`[အိုးစည်လေး] ${v.voucherNo || v.id} - ${v.customerName || 'အမည်မရှိ'} (${v.subtotal} Ks)`);
       });
       resFB.duplicates.forEach(s => {
         dupeDetails.push(`[Football] ${s.slipNo || s.id} - ${s.customerName || 'အမည်မရှိ'} (${s.stakeAmount} Ks)`);
@@ -872,11 +872,11 @@ export const UnifiedBackupModal: React.FC<UnifiedBackupModalProps> = ({ isOpen, 
                 {/* Vouchers Count Summary */}
                 <div className="grid grid-cols-4 gap-1.5 bg-white p-2 rounded-xl border border-slate-200 text-center">
                   <div>
-                    <span className="text-[9px] text-teal-800 font-bold block uppercase">ဇီးကွက် (2D)</span>
+                    <span className="text-[9px] text-teal-800 font-bold block uppercase">ဇီးကွက်</span>
                     <span className="font-mono font-black text-teal-900 text-xs">{filtered2DVouchers.length} စောင်</span>
                   </div>
                   <div>
-                    <span className="text-[9px] text-indigo-800 font-bold block uppercase">အိုးစည်လေး (3D)</span>
+                    <span className="text-[9px] text-indigo-800 font-bold block uppercase">အိုးစည်လေး</span>
                     <span className="font-mono font-black text-indigo-900 text-xs">{filtered3DVouchers.length} စောင်</span>
                   </div>
                   <div>

@@ -589,7 +589,7 @@ export const EmergencyRestoreExplorer: React.FC<EmergencyRestoreExplorerProps> =
                     </span>
                   </div>
                   <p className="text-[11px] text-amber-900">
-                    စုစုပေါင်း ထိုးကြေး <span className="font-mono font-black">{rawClipScan.totalAmount.toLocaleString()} Ks</span> ကို ထိုးသားဘောင်ချာ (2D/3D) အဖြစ် ပြန်လည်တည်ဆောက်နိုင်ပါသည်။ (သတိပြုရန်: Raw Text Archive ထဲတွင် ထိုးသားဘောင်ချာ မူရင်းစာသားများသာ ပါဝင်ပြီး အထက်တင်ကြေး စလစ်များ မပါဝင်ပါ — အထက်တင်ကြေးအတွက် Restore Points / _backup / .rhmg ဖိုင်မှသာ ပြန်ယူနိုင်ပါသည်။)
+                    စုစုပေါင်း ထိုးကြေး <span className="font-mono font-black">{rawClipScan.totalAmount.toLocaleString()} Ks</span> ကို ထိုးသားဘောင်ချာ အဖြစ် ပြန်လည်တည်ဆောက်နိုင်ပါသည်။ (သတိပြုရန်: Raw Text Archive ထဲတွင် ထိုးသားဘောင်ချာ မူရင်းစာသားများသာ ပါဝင်ပြီး အထက်တင်ကြေး စလစ်များ မပါဝင်ပါ — အထက်တင်ကြေးအတွက် Restore Points / _backup / .rhmg ဖိုင်မှသာ ပြန်ယူနိုင်ပါသည်။)
                   </p>
                 </div>
 
@@ -820,13 +820,13 @@ export const EmergencyRestoreExplorer: React.FC<EmergencyRestoreExplorerProps> =
                     {/* Per-Business Breakdown */}
                     <div className="grid grid-cols-3 gap-1.5 text-[11px]">
                       <div className="bg-white border border-slate-200 rounded-lg px-2 py-1">
-                        <span className="text-[10px] font-bold text-teal-800 block">ဇီးကွက် (2D)</span>
+                        <span className="text-[10px] font-bold text-teal-800 block">ဇီးကွက်</span>
                         <span className="font-mono font-bold text-slate-900">
                           {item.summary.vouchers2D} ဘောင်ချာ / {item.summary.forwards2D} တင်
                         </span>
                       </div>
                       <div className="bg-white border border-slate-200 rounded-lg px-2 py-1">
-                        <span className="text-[10px] font-bold text-indigo-800 block">အိုးစည်လေး (3D)</span>
+                        <span className="text-[10px] font-bold text-indigo-800 block">အိုးစည်လေး</span>
                         <span className="font-mono font-bold text-slate-900">
                           {item.summary.vouchers3D} ဘောင်ချာ / {item.summary.forwards3D} တင်
                         </span>

@@ -119,7 +119,7 @@ ${settings.voucherFooterMessage || 'ကံကောင်းပါစေ - က�
           <div className="flex items-center gap-2">
             <Receipt className="w-4 h-4 text-teal-600" />
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-              <span>{isMyanmar ? 'ဇီးကွက် အရောင်းဘောင်ချာ' : '2D Voucher Slip'}</span>
+              <span>{isMyanmar ? 'ဇီးကွက် အရောင်းဘောင်ချာ' : 'ဇီးကွက် Voucher Slip'}</span>
               {isWinningVoucher && <Star className="w-4 h-4 fill-amber-400 text-amber-500 shrink-0" />}
             </h3>
           </div>

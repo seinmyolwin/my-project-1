@@ -485,7 +485,7 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
     playTapSound();
     const cleanNum = convertMyanmarToEnglishDigits(manualNum).trim();
     if (!cleanNum) {
-      showQuickToast(isMyanmar ? 'ဒဲ့ (တိုက်ရိုက်) အတွက် ဂဏန်း ရိုက်ထည့်ပါ' : 'Enter 3D numbers for direct');
+      showQuickToast(isMyanmar ? 'ဒဲ့ (တိုက်ရိုက်) အတွက် ဂဏန်း ရိုက်ထည့်ပါ' : 'Enter အိုးစည်လေး numbers for direct');
       return;
     }
     const cleanForNumbers = cleanNum.replace(/ဒဲ့|တဲ့|တည့်|အာ|ပတ်လည်|ပတ်|r|R/gi, ' ');
@@ -600,7 +600,7 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
   const handleCopyText = () => {
     if (!createdSlip) return;
     const lines = createdSlip.items.map((it) => `${it.number}=${formatAmount(it.amount, settings.currency)}`);
-    const text = `【3D ဒိုင်လွှဲစလစ်: ${createdSlip.slipNo}】\nပွဲစဉ်: ${activeRound?.name}\n${cleanMasterAgentName(createdSlip.masterAgentName)}\n----------------\n${lines.join('\n')}\n----------------\nစုစုပေါင်း: ${formatAmount(createdSlip.totalAmount, settings.currency)}\nကော်မရှင် (${createdSlip.commissionRate}%): +${formatAmount(createdSlip.commissionAmount, settings.currency)}\nအမှန်ပေးငွေ: ${formatAmount(createdSlip.netPaid, settings.currency)}`;
+    const text = `【အိုးစည်လေး ဒိုင်လွှဲစလစ်: ${createdSlip.slipNo}】\nပွဲစဉ်: ${activeRound?.name}\n${cleanMasterAgentName(createdSlip.masterAgentName)}\n----------------\n${lines.join('\n')}\n----------------\nစုစုပေါင်း: ${formatAmount(createdSlip.totalAmount, settings.currency)}\nကော်မရှင် (${createdSlip.commissionRate}%): +${formatAmount(createdSlip.commissionAmount, settings.currency)}\nအမှန်ပေးငွေ: ${formatAmount(createdSlip.netPaid, settings.currency)}`;
 
     navigator.clipboard.writeText(text);
     setCopySuccess(true);
@@ -620,10 +620,10 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
             </div>
             <div>
               <h3 className="text-base font-black text-white leading-tight">
-                {isMyanmar ? 'အိုးစည်လေး ဒိုင်ကြီးဆီ ပြန်တင်စာရင်း (3D Batch Forward Hub)' : '3D Master Agent Forwarding Hub'}
+                {isMyanmar ? 'အိုးစည်လေး ဒိုင်ကြီးဆီ ပြန်တင်စာရင်း (Batch Forward Hub)' : 'အိုးစည်လေး Master Agent Forwarding Hub'}
               </h3>
               <p className="text-[11px] text-indigo-200/80">
-                {isMyanmar ? 'သတ်မှတ်ချက်ကျော် ပိုနေသော 3D ဂဏန်းများကို စုစည်းလွှဲတင်ခြင်း' : 'Batch offload 3D excess liability'}
+                {isMyanmar ? 'သတ်မှတ်ချက်ကျော် ပိုနေသော အိုးစည်လေး ဂဏန်းများကို စုစည်းလွှဲတင်ခြင်း' : 'Batch offload အိုးစည်လေး excess liability'}
               </p>
             </div>
           </div>
@@ -643,7 +643,7 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
                 <CheckCircle2 className="w-7 h-7" />
               </div>
               <h4 className="text-base font-black text-slate-900">
-                {isMyanmar ? '3D ဒိုင်ကြီးဆီ လွှဲတင်စာရင်း အောင်မြင်စွာ မှတ်တမ်းတင်ပြီးပါပြီ' : '3D Forward Slip Created Successfully'}
+                {isMyanmar ? 'အိုးစည်လေး ဒိုင်ကြီးဆီ လွှဲတင်စာရင်း အောင်မြင်စွာ မှတ်တမ်းတင်ပြီးပါပြီ' : 'အိုးစည်လေး Forward Slip Created Successfully'}
               </h4>
               <p className="text-xs text-slate-500 font-mono">
                 {createdSlip.slipNo} • {cleanMasterAgentName(createdSlip.masterAgentName)}
@@ -664,7 +664,7 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
               <div className="text-center border-b border-dashed border-slate-300 pb-2 mb-2">
                 <h2 className="font-black text-sm text-slate-900 font-sans">
                   {settings.shopName ? `${settings.shopName} — ` : ''}
-                  {isMyanmar ? 'အိုးစည်လေး အထက်တင်ဘောင်ချာ' : '3D Forward Slip'}
+                  {isMyanmar ? 'အိုးစည်လေး အထက်တင်ဘောင်ချာ' : 'အိုးစည်လေး Forward Slip'}
                 </h2>
                 <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10px] text-slate-600 mt-0.5">
                   <span>စလစ်: {createdSlip.slipNo}</span>
@@ -1096,7 +1096,7 @@ export const ForwardSlipsModal: React.FC<ForwardSlipsModalProps> = ({
                 <div className="text-center py-8 bg-slate-50 rounded-2xl border border-dashed border-slate-300 space-y-2">
                   <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
                   <p className="text-xs font-bold text-slate-700">
-                    {isMyanmar ? 'လက်ရှိတွင် သတ်မှတ်ကန့်သတ်ငွေ ကျော်လွန်နေသော 3D ဂဏန်း မရှိပါ' : 'No over-limit 3D numbers currently'}
+                    {isMyanmar ? 'လက်ရှိတွင် သတ်မှတ်ကန့်သတ်ငွေ ကျော်လွန်နေသော အိုးစည်လေး ဂဏန်း မရှိပါ' : 'No over-limit အိုးစည်လေး numbers currently'}
                   </p>
                 </div>
               ) : (

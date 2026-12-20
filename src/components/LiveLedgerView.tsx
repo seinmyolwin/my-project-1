@@ -219,7 +219,7 @@ export const LiveLedgerView: React.FC<LiveLedgerViewProps> = ({
           <div>
             <h2 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5">
               <TrendingUp className="w-4 h-4 text-indigo-600 shrink-0" />
-              <span>{isMyanmar ? 'အိုးစည်လေး (3D) စာရင်းချုပ် (၀၀၀-၉၉၉)' : '3D Live Ledger (000-999)'}</span>
+              <span>{isMyanmar ? 'အိုးစည်လေး စာရင်းချုပ် (၀၀၀-၉၉၉)' : 'အိုးစည်လေး Live Ledger (000-999)'}</span>
             </h2>
             <p className="text-[11px] text-slate-500">
               {isMyanmar

@@ -41,8 +41,8 @@ export function gameTypeToBookieMode(game: GameType): BookieMode {
 }
 
 export function getBusinessLabel(mode: BookieMode): string {
-  if (mode === '2d') return 'ဇီးကွက် (2D)';
-  if (mode === '3d') return 'အိုးစည်လေး (3D)';
+  if (mode === '2d') return 'ဇီးကွက်';
+  if (mode === '3d') return 'အိုးစည်လေး';
   return 'ပစ်တိုင်းထောင် (ဘောလုံး)';
 }
 
@@ -240,7 +240,7 @@ export function buildPeriodCloseReport(
         key: `3d-${round.id}`,
         date: rDate,
         sortOrder: 1,
-        roundLabel: round.name || '3D ထီဖွင့်ပွဲ',
+        roundLabel: round.name || 'အိုးစည်လေး ထီဖွင့်ပွဲ',
         winningResult: round.winningNumber ? round.winningNumber.trim().padStart(3, '0') : undefined,
         vouchers,
         forwards,
@@ -275,7 +275,7 @@ export function buildPeriodCloseReport(
         key: `3d-orphaned-${d}`,
         date: d,
         sortOrder: 9,
-        roundLabel: '3D (အခြား)',
+        roundLabel: 'အိုးစည်လေး (အခြား)',
         vouchers: vList,
         forwards: fList,
         roundKey: `3d-orphaned-${d}`

@@ -26,8 +26,8 @@ interface CustomerCommissionManagerProps {
 }
 
 const BUSINESS_TABS: Array<{ id: CommissionBusinessMode; label: string }> = [
-  { id: '3d', label: 'အိုးစည်လေး (3D)' },
-  { id: '2d', label: 'ဇီးကွက် (2D)' },
+  { id: '3d', label: 'အိုးစည်လေး' },
+  { id: '2d', label: 'ဇီးကွက်' },
   { id: 'football', label: 'ပစ်တိုင်းထောင် (Football)' }
 ];
 

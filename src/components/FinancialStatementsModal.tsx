@@ -230,18 +230,18 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
 
   const lineTitle =
     effectiveMode === '2d'
-      ? 'ဇီးကွက် (2D) စာရင်းရှင်းတမ်း'
+      ? 'ဇီးကွက် စာရင်းရှင်းတမ်း'
       : effectiveMode === '3d'
-      ? 'အိုးစည်လေး (3D) စာရင်းရှင်းတမ်း'
+      ? 'အိုးစည်လေး စာရင်းရှင်းတမ်း'
       : effectiveMode === 'football'
       ? 'ပစ်တိုင်းထောင် (ဘောလုံး) စာရင်းရှင်းတမ်း'
       : 'ကာလအလိုက် စာရင်းရှင်းတမ်း (လုပ်ငန်းအားလုံးချုပ်)';
 
   const lineSubtitle =
     effectiveMode === '2d'
-      ? 'ဇီးကွက် (2D) သီးသန့် ကာလအလိုက် စာရင်းရှင်းတမ်းနှင့် အမြတ်/အရှုံး အစီရင်ခံစာ'
+      ? 'ဇီးကွက် သီးသန့် ကာလအလိုက် စာရင်းရှင်းတမ်းနှင့် အမြတ်/အရှုံး အစီရင်ခံစာ'
       : effectiveMode === '3d'
-      ? 'အိုးစည်လေး (3D) သီးသန့် ကာလအလိုက် စာရင်းရှင်းတမ်းနှင့် အမြတ်/အရှုံး အစီရင်ခံစာ'
+      ? 'အိုးစည်လေး သီးသန့် ကာလအလိုက် စာရင်းရှင်းတမ်းနှင့် အမြတ်/အရှုံး အစီရင်ခံစာ'
       : effectiveMode === 'football'
       ? 'ပစ်တိုင်းထောင် (ဘောလုံး) သီးသန့် ကာလအလိုက် စာရင်းရှင်းတမ်းနှင့် အမြတ်/အရှုံး အစီရင်ခံစာ'
       : 'အောက်လက်ကော်မရှင် ပေးငွေ၊ ဒိုင်ကြီးလွှဲကော်မရှင်၊ ထိုးကြေးနှင့် ပေးလျော်ငွေ အတိအကျ ရှင်းတမ်း';
@@ -433,8 +433,8 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
   // Per-business breakdown (used ONLY when effectiveMode === 'all' from Settings)
   const perBusinessBreakdown = useMemo(() => {
     const modes: Array<{ key: '3d' | '2d' | 'football'; label: string; tone: string }> = [
-      { key: '3d', label: 'အိုးစည်လေး (3D)', tone: 'indigo' },
-      { key: '2d', label: 'ဇီးကွက် (2D)', tone: 'teal' },
+      { key: '3d', label: 'အိုးစည်လေး', tone: 'indigo' },
+      { key: '2d', label: 'ဇီးကွက်', tone: 'teal' },
       { key: 'football', label: 'ပစ်တိုင်းထောင်', tone: 'emerald' }
     ];
     return modes.map((m) => {
@@ -683,9 +683,9 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
               <Lock className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">
                 {effectiveMode === '2d'
-                  ? '2D ကာလပိတ်'
+                  ? 'ဇီးကွက် ကာလပိတ်'
                   : effectiveMode === '3d'
-                  ? '3D ကာလပိတ်'
+                  ? 'အိုးစည်လေး ကာလပိတ်'
                   : effectiveMode === 'football'
                   ? 'ဘောလုံး ကာလပိတ်'
                   : 'ကာလပိတ်'}
@@ -748,9 +748,9 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                   />
                   <span>
                     {effectiveMode === '2d'
-                      ? 'ဇီးကွက် (2D) သီးသန့် ရှင်းတမ်း'
+                      ? 'ဇီးကွက် သီးသန့် ရှင်းတမ်း'
                       : effectiveMode === '3d'
-                      ? 'အိုးစည်လေး (3D) သီးသန့် ရှင်းတမ်း'
+                      ? 'အိုးစည်လေး သီးသန့် ရှင်းတမ်း'
                       : 'ပစ်တိုင်းထောင် (ဘောလုံး) သီးသန့် ရှင်းတမ်း'}
                   </span>
                 </div>
@@ -778,7 +778,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  ဇီးကွက် (2D)
+                  ဇီးကွက်
                 </button>
                 <button
                   type="button"
@@ -789,7 +789,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  အိုးစည်လေး (3D)
+                  အိုးစည်လေး
                 </button>
                 <button
                   type="button"
@@ -939,7 +939,7 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
               {periodLabel} ({startDate === allTimeStartStr ? 'စတင်ချိန်' : startDate} မှ {endDate === allTimeEndStr ? 'ယခု' : endDate} အထိ)
             </p>
             <p className="text-[10px] text-slate-500 mt-0.5">
-              အမျိုးအစား: {effectiveMode === 'all' ? 'လုပ်ငန်းအားလုံးချုပ်' : effectiveMode === '3d' ? 'အိုးစည်လေး (3D)' : effectiveMode === '2d' ? 'ဇီးကွက် (2D)' : 'ပစ်တိုင်းထောင် (ဘောလုံး)'}
+              အမျိုးအစား: {effectiveMode === 'all' ? 'လုပ်ငန်းအားလုံးချုပ်' : effectiveMode === '3d' ? 'အိုးစည်လေး' : effectiveMode === '2d' ? 'ဇီးကွက်' : 'ပစ်တိုင်းထောင် (ဘောလုံး)'}
             </p>
           </div>
 
@@ -1019,8 +1019,8 @@ export const FinancialStatementsModal: React.FC<FinancialStatementsModalProps> =
                   </div>
                   <p className="text-[11px] text-rose-800">
                     ရက်စွဲ: <span className="font-mono font-bold">{orphanReport.affectedDates.join(', ') || '-'}</span>
-                    {orphanReport.totalAmount2D > 0 ? ` • 2D ထိုးကြေး ${formatAmount(orphanReport.totalAmount2D, currency)}` : ''}
-                    {orphanReport.totalAmount3D > 0 ? ` • 3D ထိုးကြေး ${formatAmount(orphanReport.totalAmount3D, currency)}` : ''}
+                    {orphanReport.totalAmount2D > 0 ? ` • ဇီးကွက် ထိုးကြေး ${formatAmount(orphanReport.totalAmount2D, currency)}` : ''}
+                    {orphanReport.totalAmount3D > 0 ? ` • အိုးစည်လေး ထိုးကြေး ${formatAmount(orphanReport.totalAmount3D, currency)}` : ''}
                   </p>
                 </div>
                 {!isCleaningOrphans && (

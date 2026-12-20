@@ -625,7 +625,7 @@ export const LiveTwoDTicker: React.FC<LiveTwoDTickerProps> = ({
           <span className="text-[11px] font-bold text-teal-200 truncate max-w-[165px] sm:max-w-none">
             {data?.holiday.isHoliday && data.holiday.name
               ? `ပိတ်ရက် (${data.holiday.name})`
-              : data?.marketStatusLabel || 'Thai SET Live 2D'}
+              : data?.marketStatusLabel || 'Thai SET Live ဇီးကွက်'}
           </span>
 
           {liveClockText && (

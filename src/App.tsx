@@ -56,6 +56,7 @@ import {
   FocusedRawClipTarget
 } from './components/RawTextClipsModal';
 import { BlockedBetsReserveModal, ForwardPreloadItem } from './components/BlockedBetsReserveModal';
+import { NumberPredictionModal } from './components/NumberPredictionModal';
 
 // Security & Setup Modals
 import { LoginForm } from './components/LoginForm';
@@ -209,6 +210,7 @@ function AppContent() {
   const [isSettingsDirty, setIsSettingsDirty] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isPreviousResultsOpen, setIsPreviousResultsOpen] = useState(false);
+  const [isPredictionModalOpen, setIsPredictionModalOpen] = useState(false);
   const [isStatementsOpen, setIsStatementsOpen] = useState(false);
   const [statementModalMode, setStatementModalMode] = useState<'all' | '3d' | '2d' | 'football'>(dealerMode);
   const [statementInitialDate, setStatementInitialDate] = useState<string | undefined>(undefined);
@@ -307,6 +309,7 @@ function AppContent() {
     isBackupModalOpen ||
     isHelpOpen ||
     isPreviousResultsOpen ||
+    isPredictionModalOpen ||
     isTelegramHubOpen ||
     isCommandRulesOpen ||
     isRawClipsModalOpen ||
@@ -338,6 +341,7 @@ function AppContent() {
     else if (isStatementsOpen) setIsStatementsOpen(false);
     else if (isHelpOpen) setIsHelpOpen(false);
     else if (isPreviousResultsOpen) setIsPreviousResultsOpen(false);
+    else if (isPredictionModalOpen) setIsPredictionModalOpen(false);
     else if (isCommandRulesOpen) setIsCommandRulesOpen(false);
     else if (isRawClipsModalOpen) setIsRawClipsModalOpen(false);
   }, [
@@ -359,6 +363,7 @@ function AppContent() {
     isBackupModalOpen,
     isHelpOpen,
     isPreviousResultsOpen,
+    isPredictionModalOpen,
     isTelegramHubOpen,
     isCommandRulesOpen,
     isRawClipsModalOpen
@@ -393,10 +398,10 @@ function AppContent() {
   useEffect(() => {
     if (dealerMode === '3d') {
       const title = settings3D.appName || settings3D.shopName || 'ရွှေမင်္ဂလာ';
-      document.title = `${title} - အိုးစည်လေး စာရင်းစနစ် (3D)`;
+      document.title = `${title} - အိုးစည်လေး စာရင်းစနစ်`;
     } else if (dealerMode === '2d') {
       const title = settings2D.appName || settings2D.shopName || 'ရွှေမင်္ဂလာ';
-      document.title = `${title} - ဇီးကွက် စာရင်းစနစ် (2D)`;
+      document.title = `${title} - ဇီးကွက် စာရင်းစနစ်`;
     } else {
       const title = settingsFB.appName || settingsFB.shopName || 'ရွှေမင်္ဂလာ';
       document.title = `${title} - ပစ်တိုင်းထောင် စာရင်းစနစ် (Football)`;
@@ -673,6 +678,7 @@ function AppContent() {
             setIsRawClipsModalOpen(true);
           }}
           onOpenViberPopup={handleOpenViberPopup}
+          onOpenPrediction={() => setIsPredictionModalOpen(true)}
           isViberPopupActive={isViberActive}
           isSettingsActive={isSettingsOpen}
         />
@@ -1118,6 +1124,13 @@ function AppContent() {
         }}
       />
 
+      {/* Probability & Possibility Number Prediction Modal (3D & 2D) */}
+      <NumberPredictionModal
+        isOpen={isPredictionModalOpen}
+        onClose={() => setIsPredictionModalOpen(false)}
+        initialMode={dealerMode === '2d' ? '2d' : '3d'}
+      />
+
       {/* Period Financial Statements & Profit/Loss Modal */}
       <FinancialStatementsModal
         isOpen={isStatementsOpen}
@@ -1177,8 +1190,8 @@ function AppContent() {
           setIsRawClipsModalOpen(false);
           setFocusedClipTarget(null);
         }}
-        activeRoundName3D={lottery3D.activeRound ? (lottery3D.activeRound.name || `${lottery3D.activeRound.drawDate} (3D)`) : '3D ပွဲစဉ်'}
-        activeRoundName2D={lottery2D.activeRound ? (lottery2D.activeRound.name || `${lottery2D.activeRound.drawDate} 2D`) : '2D ပွဲစဉ်'}
+        activeRoundName3D={lottery3D.activeRound ? (lottery3D.activeRound.name || `${lottery3D.activeRound.drawDate}`) : 'အိုးစည်လေး ပွဲစဉ်'}
+        activeRoundName2D={lottery2D.activeRound ? (lottery2D.activeRound.name || `${lottery2D.activeRound.drawDate} ဇီးကွက်`) : 'ဇီးကွက် ပွဲစဉ်'}
         currentDealerMode={dealerMode}
         onNavigateToVoucher={handleNavigateToVoucher}
         focusedClipRequest={focusedClipTarget}

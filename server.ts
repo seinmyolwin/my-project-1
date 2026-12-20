@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import rateLimit from 'express-rate-limit';
 import { createMessagingRouter, verifyOwnerTokenMiddleware, generateOwnerSessionToken } from './server/messagingHub';
 import { createLiveTwoDRouter } from './server/liveTwoDService';
+import { createLiveThreeDRouter } from './server/liveThreeDService';
 import { createLiveFootballRouter } from './server/liveFootballService';
 import { createOcrRouter } from './server/ocrService';
 
@@ -70,6 +71,9 @@ async function startServer() {
 
   // Mount Live 2D (SET & Value) real-time market feed + SSE stream
   app.use('/api', createLiveTwoDRouter());
+
+  // Mount Official Thai GLO latest 3-digit draw history feed (counting backwards from today)
+  app.use('/api', createLiveThreeDRouter());
 
   // Mount Official Live Football leagues, teams & fixtures feed
   app.use('/api', createLiveFootballRouter());

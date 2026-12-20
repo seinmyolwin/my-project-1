@@ -914,7 +914,7 @@ export function generateStatementRecords(
           date: d,
           mode: '3d',
           modeLabel: 'အိုးစည်လေး',
-          name: `${d} 3D (ပွဲစဉ်ဖျက်ပြီး/မရှိ ကျန်ဘောင်ချာများ)`,
+          name: `${d} အိုးစည်လေး (ပွဲစဉ်ဖျက်ပြီး/မရှိ ကျန်ဘောင်ချာများ)`,
           winningResult: payout > 0 ? `${winnersCount} ဦးပေါက်` : 'မထွက်သေး',
           turnover,
           totalForwarded,

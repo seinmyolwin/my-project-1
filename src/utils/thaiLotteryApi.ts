@@ -113,7 +113,7 @@ export function generateUpToDate3DRounds(
 
     rounds.push({
       id: `round-3d-${dateStr16}`,
-      name: `${label16} (3D ပွဲစဉ်)`,
+      name: `${label16} (အိုးစည်လေး ပွဲစဉ်)`,
       drawDate: dateStr16,
       closingTime: '15:00',
       status: 'open',
@@ -131,7 +131,7 @@ export function generateUpToDate3DRounds(
 
     rounds.push({
       id: `round-3d-${dateStr1}`,
-      name: `${label1} (3D ပွဲစဉ်)`,
+      name: `${label1} (အိုးစည်လေး ပွဲစဉ်)`,
       drawDate: dateStr1,
       closingTime: '15:00',
       status: 'open',

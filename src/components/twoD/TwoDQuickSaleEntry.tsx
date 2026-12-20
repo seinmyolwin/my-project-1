@@ -302,7 +302,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       playWarningSound();
       const warnMsg = warnings.length > 0
         ? warnings.slice(0, 3).join(', ')
-        : (isMyanmar ? 'ထိုးကြေးပမာဏ မပါရှိပါ သို့မဟုတ် ဖတ်ရှု၍ရသော 2D ဂဏန်းမရှိပါ' : 'Missing amount or no valid 2D bets found');
+        : (isMyanmar ? 'ထိုးကြေးပမာဏ မပါရှိပါ သို့မဟုတ် ဖတ်ရှု၍ရသော ဇီးကွက် ဂဏန်းမရှိပါ' : 'Missing amount or no valid ဇီးကွက် bets found');
       showToast(warnMsg, 'warning');
       return;
     }
@@ -338,7 +338,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     if (allowed.length === 0) {
       playWarningSound();
       if (blocked.length === 0) {
-        showToast(isMyanmar ? 'ဖတ်ရှု၍ရသော 2D ဂဏန်းမရှိပါ' : 'No valid 2D numbers found', 'error');
+        showToast(isMyanmar ? 'ဖတ်ရှု၍ရသော ဇီးကွက် ဂဏန်းမရှိပါ' : 'No valid ဇီးကွက် numbers found', 'error');
       }
       return;
     }
@@ -1513,7 +1513,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       playWarningSound();
       const warnMsg = warnings.length > 0
         ? warnings.slice(0, 3).join(', ')
-        : (isMyanmar ? 'ထိုးကြေးပမာဏ မပါရှိပါ သို့မဟုတ် ဖတ်ရှု၍ရသော 2D ဂဏန်းမရှိပါ' : 'Missing amount or no valid 2D bets found');
+        : (isMyanmar ? 'ထိုးကြေးပမာဏ မပါရှိပါ သို့မဟုတ် ဖတ်ရှု၍ရသော ဇီးကွက် ဂဏန်းမရှိပါ' : 'Missing amount or no valid ဇီးကွက် bets found');
       showToast(warnMsg, 'warning');
       return;
     }
@@ -1551,7 +1551,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       if (blocked.length > 0) {
         setBatchText('');
       } else {
-        showToast(isMyanmar ? 'ဖတ်ရှု၍ရသော 2D ဂဏန်းမရှိပါ' : 'No valid numbers found', 'error');
+        showToast(isMyanmar ? 'ဖတ်ရှု၍ရသော ဇီးကွက် ဂဏန်းမရှိပါ' : 'No valid numbers found', 'error');
       }
       return;
     }
@@ -1707,7 +1707,7 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
       });
     } catch (err: any) {
       playWarningSound();
-      showToast(err?.message || (isMyanmar ? '2D ဘောင်ချာ သိမ်းဆည်း၍ မရပါ' : 'Failed to save voucher'), 'error');
+      showToast(err?.message || (isMyanmar ? 'ဇီးကွက် ဘောင်ချာ သိမ်းဆည်း၍ မရပါ' : 'Failed to save voucher'), 'error');
       return;
     }
 
@@ -1725,10 +1725,10 @@ export const TwoDQuickSaleEntry: React.FC<TwoDQuickSaleEntryProps> = ({
     saveRawClip({
       category: '2d',
       roundId: activeRound.id,
-      roundName: activeRound.name || `${activeRound.drawDate || '2D'} (2D)`,
+      roundName: activeRound.name || `${activeRound.drawDate || 'ဇီးကွက်'}`,
       date: activeRound.drawDate || new Date().toLocaleDateString('en-CA'),
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      voucherNumber: voucher.voucherNo || `ဘောင်ချာ (2D)`,
+      voucherNumber: voucher.voucherNo || `ဘောင်ချာ`,
       customerName: voucher.customerName || customerName.trim() || 'အထွေထွေ',
       customerPhone: voucher.customerPhone || customerPhone || undefined,
       rawText: resolvedRawTextForArchive,

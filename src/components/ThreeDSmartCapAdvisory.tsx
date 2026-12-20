@@ -231,7 +231,7 @@ export const ThreeDSmartCapAdvisory: React.FC<ThreeDSmartCapAdvisoryProps> = ({
             <div>
               <div className="flex items-center justify-between gap-1 mb-0.5">
                 <span className="text-[11px] text-slate-600 font-bold truncate">
-                  {isMyanmar ? 'စုစုပေါင်း အရောင်းရငွေ' : 'Total 3D Sales'}
+                  {isMyanmar ? 'စုစုပေါင်း အရောင်းရငွေ' : 'Total အိုးစည်လေး Sales'}
                 </span>
                 <span className="text-[9px] bg-slate-100 text-slate-700 px-1 py-0.25 rounded font-mono font-bold shrink-0">
                   {isMyanmar ? 'အောက်လက်' : 'Downline'} @{downlineCommRate}%
@@ -391,10 +391,10 @@ export const ThreeDSmartCapAdvisory: React.FC<ThreeDSmartCapAdvisoryProps> = ({
                 </div>
                 <div>
                   <h3 className="text-base font-black text-slate-900">
-                    {isMyanmar ? 'အကွက်ဖြန့်ကျက်မှုအလိုက် 3D Smart Exposure Cap အသေးစိတ်' : '3D Distribution Smart Exposure Cap Analytics'}
+                    {isMyanmar ? 'အကွက်ဖြန့်ကျက်မှုအလိုက် အိုးစည်လေး Smart Exposure Cap အသေးစိတ်' : 'အိုးစည်လေး Distribution Smart Exposure Cap Analytics'}
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
-                    {isMyanmar ? 'အကွက် ၁၀၀၀ အနက် ထိုးထားသောအကွက် နှင့် မဝင်သေးသောအကွက်များ၏ မျှော်မှန်းရလဒ် အကြံပေးချက်' : 'Analytical distribution suggestion based on active vs empty 3D numbers'}
+                    {isMyanmar ? 'အကွက် ၁၀၀၀ အနက် ထိုးထားသောအကွက် နှင့် မဝင်သေးသောအကွက်များ၏ မျှော်မှန်းရလဒ် အကြံပေးချက်' : 'Analytical distribution suggestion based on active vs empty အိုးစည်လေး numbers'}
                   </p>
                 </div>
               </div>

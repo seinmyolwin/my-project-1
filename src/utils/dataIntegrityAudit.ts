@@ -104,23 +104,23 @@ interface TrackedKeySpec {
 
 const TRACKED_KEYS: TrackedKeySpec[] = [
   // 3D
-  { key: STORAGE_KEYS.ROUNDS, label: '3D ပွဲစဉ်များ', kind: 'array', criticalLedger: true },
-  { key: STORAGE_KEYS.VOUCHERS, label: '3D ဘောင်ချာများ', kind: 'array', criticalLedger: true },
-  { key: STORAGE_KEYS.FORWARD_SLIPS, label: '3D အထက်တင်', kind: 'array', criticalLedger: true },
-  { key: STORAGE_KEYS.LIMITS, label: '3D လစ်မစ်များ', kind: 'object', criticalLedger: true },
-  { key: STORAGE_KEYS.BLOCKED, label: '3D ပိတ်ဂဏန်းများ', kind: 'object', criticalLedger: true },
-  { key: STORAGE_KEYS.SETTINGS, label: '3D ဆက်တင်', kind: 'object', criticalLedger: false },
-  { key: STORAGE_KEYS.ACTIVE_ROUND_ID, label: '3D Active Round ID', kind: 'scalar', criticalLedger: false },
+  { key: STORAGE_KEYS.ROUNDS, label: 'အိုးစည်လေး ပွဲစဉ်များ', kind: 'array', criticalLedger: true },
+  { key: STORAGE_KEYS.VOUCHERS, label: 'အိုးစည်လေး ဘောင်ချာများ', kind: 'array', criticalLedger: true },
+  { key: STORAGE_KEYS.FORWARD_SLIPS, label: 'အိုးစည်လေး အထက်တင်', kind: 'array', criticalLedger: true },
+  { key: STORAGE_KEYS.LIMITS, label: 'အိုးစည်လေး လစ်မစ်များ', kind: 'object', criticalLedger: true },
+  { key: STORAGE_KEYS.BLOCKED, label: 'အိုးစည်လေး ပိတ်ဂဏန်းများ', kind: 'object', criticalLedger: true },
+  { key: STORAGE_KEYS.SETTINGS, label: 'အိုးစည်လေး ဆက်တင်', kind: 'object', criticalLedger: false },
+  { key: STORAGE_KEYS.ACTIVE_ROUND_ID, label: 'အိုးစည်လေး Active Round ID', kind: 'scalar', criticalLedger: false },
 
   // 2D
-  { key: STORAGE_KEYS.ROUNDS_2D, label: '2D ပွဲစဉ်များ', kind: 'array', criticalLedger: true },
-  { key: STORAGE_KEYS.VOUCHERS_2D, label: '2D ဘောင်ချာများ', kind: 'array', criticalLedger: true },
-  { key: STORAGE_KEYS.FORWARD_SLIPS_2D, label: '2D အထက်တင်', kind: 'array', criticalLedger: true },
-  { key: DELETED_2D_ROUNDS_KEY, label: '2D ဖျက်ထားသော ပွဲစဉ်စာရင်း', kind: 'array', criticalLedger: false },
-  { key: STORAGE_KEYS.LIMITS_2D, label: '2D လစ်မစ်များ', kind: 'object', criticalLedger: true },
-  { key: STORAGE_KEYS.BLOCKED_2D, label: '2D ပိတ်ဂဏန်းများ', kind: 'object', criticalLedger: true },
-  { key: STORAGE_KEYS.SETTINGS_2D, label: '2D ဆက်တင်', kind: 'object', criticalLedger: false },
-  { key: STORAGE_KEYS.ACTIVE_ROUND_ID_2D, label: '2D Active Round ID', kind: 'scalar', criticalLedger: false },
+  { key: STORAGE_KEYS.ROUNDS_2D, label: 'ဇီးကွက် ပွဲစဉ်များ', kind: 'array', criticalLedger: true },
+  { key: STORAGE_KEYS.VOUCHERS_2D, label: 'ဇီးကွက် ဘောင်ချာများ', kind: 'array', criticalLedger: true },
+  { key: STORAGE_KEYS.FORWARD_SLIPS_2D, label: 'ဇီးကွက် အထက်တင်', kind: 'array', criticalLedger: true },
+  { key: DELETED_2D_ROUNDS_KEY, label: 'ဇီးကွက် ဖျက်ထားသော ပွဲစဉ်စာရင်း', kind: 'array', criticalLedger: false },
+  { key: STORAGE_KEYS.LIMITS_2D, label: 'ဇီးကွက် လစ်မစ်များ', kind: 'object', criticalLedger: true },
+  { key: STORAGE_KEYS.BLOCKED_2D, label: 'ဇီးကွက် ပိတ်ဂဏန်းများ', kind: 'object', criticalLedger: true },
+  { key: STORAGE_KEYS.SETTINGS_2D, label: 'ဇီးကွက် ဆက်တင်', kind: 'object', criticalLedger: false },
+  { key: STORAGE_KEYS.ACTIVE_ROUND_ID_2D, label: 'ဇီးကွက် Active Round ID', kind: 'scalar', criticalLedger: false },
 
   // Football
   { key: STORAGE_KEYS.MATCHES_FOOTBALL, label: 'ဘောလုံးပွဲစဉ်များ', kind: 'array', criticalLedger: true },
@@ -495,8 +495,8 @@ export async function runReadOnlyDataIntegrityAudit(): Promise<ReadOnlyDataInteg
       category: 'orphan_reference',
       severity: 'high',
       key: STORAGE_KEYS.VOUCHERS,
-      title: 'ပွဲစဉ်မရှိ/ပျက်နေသော 3D ဘောင်ချာ (Orphan Vouchers)',
-      description: `Active 3D ပွဲစဉ်စာရင်းထဲတွင် မရှိသော roundId ကို ညွှန်းနေသည့် Active 3D ဘောင်ချာ ${orphan3DVouchers.length} စောင် တွေ့ရှိသည်`,
+      title: 'ပွဲစဉ်မရှိ/ပျက်နေသော အိုးစည်လေး ဘောင်ချာ (Orphan Vouchers)',
+      description: `Active အိုးစည်လေး ပွဲစဉ်စာရင်းထဲတွင် မရှိသော roundId ကို ညွှန်းနေသည့် Active အိုးစည်လေး ဘောင်ချာ ${orphan3DVouchers.length} စောင် တွေ့ရှိသည်`,
       affectedIds: orphan3DVouchers.slice(0, 15).map((v) => v.voucherNo || v.id),
       totalAffected: orphan3DVouchers.length
     });
@@ -512,8 +512,8 @@ export async function runReadOnlyDataIntegrityAudit(): Promise<ReadOnlyDataInteg
       category: 'orphan_reference',
       severity: 'high',
       key: STORAGE_KEYS.FORWARD_SLIPS,
-      title: 'ပွဲစဉ်မရှိ/ပျက်နေသော 3D အထက်တင် (Orphan Forward Slips)',
-      description: `Active 3D ပွဲစဉ်စာရင်းထဲတွင် မရှိသော roundId ကို ညွှန်းနေသည့် Active 3D အထက်တင် ${orphan3DForwards.length} ခု တွေ့ရှိသည်`,
+      title: 'ပွဲစဉ်မရှိ/ပျက်နေသော အိုးစည်လေး အထက်တင် (Orphan Forward Slips)',
+      description: `Active အိုးစည်လေး ပွဲစဉ်စာရင်းထဲတွင် မရှိသော roundId ကို ညွှန်းနေသည့် Active အိုးစည်လေး အထက်တင် ${orphan3DForwards.length} ခု တွေ့ရှိသည်`,
       affectedIds: orphan3DForwards.slice(0, 15).map((f) => f.slipNo || f.id),
       totalAffected: orphan3DForwards.length
     });
@@ -532,8 +532,8 @@ export async function runReadOnlyDataIntegrityAudit(): Promise<ReadOnlyDataInteg
       category: 'orphan_reference',
       severity: 'high',
       key: STORAGE_KEYS.VOUCHERS_2D,
-      title: 'ပွဲစဉ်မရှိ/ပျက်နေသော 2D ဘောင်ချာ (Orphan Vouchers)',
-      description: `Active 2D ပွဲစဉ်စာရင်းထဲတွင် မရှိသော roundId ကို ညွှန်းနေသည့် Active 2D ဘောင်ချာ ${orphan2DVouchers.length} စောင် တွေ့ရှိသည်`,
+      title: 'ပွဲစဉ်မရှိ/ပျက်နေသော ဇီးကွက် ဘောင်ချာ (Orphan Vouchers)',
+      description: `Active ဇီးကွက် ပွဲစဉ်စာရင်းထဲတွင် မရှိသော roundId ကို ညွှန်းနေသည့် Active ဇီးကွက် ဘောင်ချာ ${orphan2DVouchers.length} စောင် တွေ့ရှိသည်`,
       affectedIds: orphan2DVouchers.slice(0, 15).map((v) => v.voucherNo || v.id),
       totalAffected: orphan2DVouchers.length
     });
@@ -549,8 +549,8 @@ export async function runReadOnlyDataIntegrityAudit(): Promise<ReadOnlyDataInteg
       category: 'orphan_reference',
       severity: 'high',
       key: STORAGE_KEYS.FORWARD_SLIPS_2D,
-      title: 'ပွဲစဉ်မရှိ/ပျက်နေသော 2D အထက်တင် (Orphan Forward Slips)',
-      description: `Active 2D ပွဲစဉ်စာရင်းထဲတွင် မရှိသော roundId ကို ညွှန်းနေသည့် Active 2D အထက်တင် ${orphan2DForwards.length} ခု တွေ့ရှိသည်`,
+      title: 'ပွဲစဉ်မရှိ/ပျက်နေသော ဇီးကွက် အထက်တင် (Orphan Forward Slips)',
+      description: `Active ဇီးကွက် ပွဲစဉ်စာရင်းထဲတွင် မရှိသော roundId ကို ညွှန်းနေသည့် Active ဇီးကွက် အထက်တင် ${orphan2DForwards.length} ခု တွေ့ရှိသည်`,
       affectedIds: orphan2DForwards.slice(0, 15).map((f) => f.slipNo || f.id),
       totalAffected: orphan2DForwards.length
     });
@@ -695,8 +695,8 @@ export async function runReadOnlyDataIntegrityAudit(): Promise<ReadOnlyDataInteg
       category: 'broken_link',
       severity: 'medium',
       key: DELETED_2D_ROUNDS_KEY,
-      title: '2D Deleted Rounds စာရင်း မကိုက်ညီမှု ရှိနေသည်',
-      description: `2d_ledger_deleted_rounds_v1 ထဲတွင် Active ဖြစ်နေသေးသော roundId သို့မဟုတ် string မဟုတ်သည့် တန်ဖိုး ${badDeleted2DEntries.length} ခု တွေ့ရှိသည်`,
+      title: 'ဇီးကွက် Deleted Rounds စာရင်း မကိုက်ညီမှု ရှိနေသည်',
+      description: `Deleted rounds စာရင်းထဲတွင် Active ဖြစ်နေသေးသော roundId သို့မဟုတ် string မဟုတ်သည့် တန်ဖိုး ${badDeleted2DEntries.length} ခု တွေ့ရှိသည်`,
       affectedIds: badDeleted2DEntries.slice(0, 10).map(String),
       totalAffected: badDeleted2DEntries.length
     });
@@ -711,8 +711,8 @@ export async function runReadOnlyDataIntegrityAudit(): Promise<ReadOnlyDataInteg
       category: 'broken_link',
       severity: 'info',
       key: STORAGE_KEYS.ACTIVE_ROUND_ID,
-      title: '3D Active Round ID သည် ဖျက်/ပျောက်နေသော ပွဲစဉ်ကို ညွှန်းနေသည်',
-      description: `3d_ledger_active_round_id_v1="${active3DPtr}" သည် လက်ရှိ Active 3D ပွဲစဉ်များထဲတွင် မရှိပါ`,
+      title: 'အိုးစည်လေး Active Round ID သည် ဖျက်/ပျောက်နေသော ပွဲစဉ်ကို ညွှန်းနေသည်',
+      description: `Active Round Pointer ("${active3DPtr}") သည် လက်ရှိ Active အိုးစည်လေး ပွဲစဉ်များထဲတွင် မရှိပါ`,
       affectedIds: [active3DPtr],
       totalAffected: 1
     });
@@ -724,8 +724,8 @@ export async function runReadOnlyDataIntegrityAudit(): Promise<ReadOnlyDataInteg
       category: 'broken_link',
       severity: 'info',
       key: STORAGE_KEYS.ACTIVE_ROUND_ID_2D,
-      title: '2D Active Round ID သည် ဖျက်/ပျောက်နေသော ပွဲစဉ်ကို ညွှန်းနေသည်',
-      description: `2d_ledger_active_round_id_v1="${active2DPtr}" သည် လက်ရှိ Active 2D ပွဲစဉ်များထဲတွင် မရှိပါ`,
+      title: 'ဇီးကွက် Active Round ID သည် ဖျက်/ပျောက်နေသော ပွဲစဉ်ကို ညွှန်းနေသည်',
+      description: `Active Round Pointer ("${active2DPtr}") သည် လက်ရှိ Active ဇီးကွက် ပွဲစဉ်များထဲတွင် မရှိပါ`,
       affectedIds: [active2DPtr],
       totalAffected: 1
     });
@@ -735,12 +735,12 @@ export async function runReadOnlyDataIntegrityAudit(): Promise<ReadOnlyDataInteg
   // 6. Legacy non-UUID IDs & Missing updatedAt Timestamps
   // ------------------------------------------------------------------
   const schemaCollections: Array<{ key: string; label: string; items: any[] }> = [
-    { key: STORAGE_KEYS.ROUNDS, label: '3D ပွဲစဉ်များ', items: rawRounds3D },
-    { key: STORAGE_KEYS.VOUCHERS, label: '3D ဘောင်ချာများ', items: rawVouchers3D },
-    { key: STORAGE_KEYS.FORWARD_SLIPS, label: '3D အထက်တင်', items: rawForwards3D },
-    { key: STORAGE_KEYS.ROUNDS_2D, label: '2D ပွဲစဉ်များ', items: rawRounds2D },
-    { key: STORAGE_KEYS.VOUCHERS_2D, label: '2D ဘောင်ချာများ', items: rawVouchers2D },
-    { key: STORAGE_KEYS.FORWARD_SLIPS_2D, label: '2D အထက်တင်', items: rawForwards2D },
+    { key: STORAGE_KEYS.ROUNDS, label: 'အိုးစည်လေး ပွဲစဉ်များ', items: rawRounds3D },
+    { key: STORAGE_KEYS.VOUCHERS, label: 'အိုးစည်လေး ဘောင်ချာများ', items: rawVouchers3D },
+    { key: STORAGE_KEYS.FORWARD_SLIPS, label: 'အိုးစည်လေး အထက်တင်', items: rawForwards3D },
+    { key: STORAGE_KEYS.ROUNDS_2D, label: 'ဇီးကွက် ပွဲစဉ်များ', items: rawRounds2D },
+    { key: STORAGE_KEYS.VOUCHERS_2D, label: 'ဇီးကွက် ဘောင်ချာများ', items: rawVouchers2D },
+    { key: STORAGE_KEYS.FORWARD_SLIPS_2D, label: 'ဇီးကွက် အထက်တင်', items: rawForwards2D },
     { key: STORAGE_KEYS.MATCHES_FOOTBALL, label: 'ဘောလုံးပွဲစဉ်များ', items: rawMatchesFB },
     { key: STORAGE_KEYS.SLIPS_FOOTBALL, label: 'ဘောလုံး စလစ်များ', items: rawSlipsFB },
     { key: STORAGE_KEYS.FORWARD_SLIPS_FOOTBALL, label: 'ဘောလုံး အထက်တင်', items: rawForwardsFB }

@@ -817,7 +817,7 @@ export function exportLotteryDataToExcel(
   }
 
   // Export the workbook
-  const fileName = `3D_Ledger_${round.name.replace(/[^a-zA-Z0-9]/g, '_')}_${getLocalDateString()}.xlsx`;
+  const fileName = `Osi_Ledger_${round.name.replace(/[^a-zA-Z0-9]/g, '_')}_${getLocalDateString()}.xlsx`;
   XLSX.writeFile(wb, fileName);
 }
 
@@ -845,7 +845,7 @@ export async function parseExcelToRoundData3D(file: File): Promise<{
     const rows: any[] = XLSX.utils.sheet_to_json(sheet);
     if (!rows || rows.length === 0) return null;
 
-    let roundName = file.name.replace(/\.[^/.]+$/, '').replace(/3D_Ledger_/g, '').replace(/_/g, ' ');
+    let roundName = file.name.replace(/\.[^/.]+$/, '').replace(/(?:3D|Osi)_Ledger_/g, '').replace(/_/g, ' ');
     let winningNumber: string | undefined = undefined;
     let multiplier = 600;
     let toddMultiplier = 100;
