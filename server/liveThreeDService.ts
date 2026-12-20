@@ -1,4 +1,5 @@
-import { Router, Request, Response } from 'express';
+import express from 'express';
+import type { Request, Response } from 'express';
 
 export interface ThreeDHistoryRow {
   date: string;
@@ -79,8 +80,8 @@ async function fetchGloByDate(day: number, month: number, year: number): Promise
   }
 }
 
-export function createLiveThreeDRouter(): Router {
-  const router = Router();
+export function createLiveThreeDRouter() {
+  const router = express.Router();
 
   router.get('/3d/history', async (_req: Request, res: Response) => {
     try {
